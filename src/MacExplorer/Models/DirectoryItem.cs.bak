@@ -1,0 +1,140 @@
+using System;
+using System.IO;
+
+namespace MacExplorer.Models;
+
+/// <summary>
+/// Represents a directory/folder in the file system
+/// </summary>
+public class DirectoryItem : FileSystemObject
+{
+    public DirectoryItem(string path)
+    {
+        Path = path;
+        LoadDirectoryInfo();
+    }
+
+    public DirectoryItem(string name, string path, DateTime dateModified, DateTime dateCreated, DateTime dateAccessed, FileAttributes attributes)
+    {
+        Name = name;
+        Path = path;
+        DateModified = dateModified;
+        DateCreated = dateCreated;
+        DateAccessed = dateAccessed;
+        Attributes = attributes;
+        IsFile = false;
+        IsFolder = true;
+        LoadDirectoryInfo();
+    }
+
+    private void LoadDirectoryInfo()
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(Path))
+                return;
+
+            if (!Directory.Exists(Path))
+                return;
+
+            var directoryInfo = new DirectoryInfo(Path);
+
+            Name = directoryInfo.Name;
+            DateModified = directoryInfo.LastWriteTime;
+            DateCreated = directoryInfo.CreationTime;
+            DateAccessed = directoryInfo.LastAccessTime;
+            Attributes = directoryInfo.Attributes;
+            IsHidden = (Attributes & FileAttributes.Hidden) == FileAttributes.Hidden;
+            IsSystem = (Attributes & FileAttributes.System) == FileAttributes.System;
+
+            // Calculate child count
+            ChildCount = CalculateChildCount();
+            HasSubdirectories = HasSubfolders();
+            IsRoot = IsRootDirectory(Path);
+            Type = "Folder";
+            CanPreview = false;
+            Icon = "folder";
+        }
+        catch
+        {
+            // If we can't read directory info, use defaults
+            Name = System.IO.Path.GetFileName(Path);
+            Type = "Folder";
+            CanPreview = false;
+            Icon = "folder";
+        }
+    }
+
+    public int ChildCount { get; private set; }
+    public bool HasSubdirectories { get; private set; }
+    public bool IsRoot { get; private set; }
+
+    private int CalculateChildCount()
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(Path) || !Directory.Exists(Path))
+                return 0;
+
+            var files = Directory.GetFiles(Path);
+            var directories = Directory.GetDirectories(Path);
+            return files.Length + directories.Length;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private bool HasSubfolders()
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(Path) || !Directory.Exists(Path))
+                return false;
+
+            return Directory.GetDirectories(Path).Length > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private bool IsRootDirectory(string path)
+    {
+        if (string.IsNullOrEmpty(path))
+            return false;
+
+        var normalizedPath = path.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
+        var root = System.IO.Path.GetPathRoot(path);
+
+        return normalizedPath.Equals(root, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public string[] GetDirectories()
+    {
+        try
+        {
+            return Directory.GetDirectories(Path);
+        }
+        catch
+        {
+            return Array.Empty<string>();
+        }
+    }
+
+    public string[] GetFiles(string? searchPattern = null)
+    {
+        try
+        {
+            return string.IsNullOrEmpty(searchPattern)
+                ? Directory.GetFiles(Path)
+                : Directory.GetFiles(Path, searchPattern);
+        }
+        catch
+        {
+            return Array.Empty<string>();
+        }
+    }
+}

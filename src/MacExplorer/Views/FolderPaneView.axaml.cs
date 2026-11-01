@@ -1,0 +1,649 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Linq;
+using Avalonia;
+using Avalonia.Collections;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Data;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Markup.Xaml;
+using Avalonia.Media;
+using Avalonia.Controls.Shapes;
+using MacExplorer.Input;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using MacExplorer.Models;
+using MacExplorer.Services;
+using MacExplorer.ViewModels;
+
+namespace MacExplorer.Views;
+
+public sealed class FileOpenRequestedEventArgs : EventArgs
+{
+    public FileOpenRequestedEventArgs(FileSystemObject item) => Item = item;
+    public FileSystemObject Item { get; }
+}
+
+/// <summary>
+/// A pane owns three independent selection models. Only the visible model writes to
+/// the browser; switching presentations restores selection by exact filesystem path.
+/// </summary>
+public partial class FolderPaneView : UserControl
+{
+    public static readonly StyledProperty<int> ViewModeIndexProperty =
+        AvaloniaProperty.Register<FolderPaneView, int>(nameof(ViewModeIndex));
+    public static readonly StyledProperty<bool> IsActiveProperty =
+        AvaloniaProperty.Register<FolderPaneView, bool>(nameof(IsActive));
+
+    public int ViewModeIndex { get => GetValue(ViewModeIndexProperty); set => SetValue(ViewModeIndexProperty, value); }
+    public bool IsActive { get => GetValue(IsActiveProperty); set => SetValue(IsActiveProperty, value); }
+
+    public event EventHandler? Activated;
+    public event EventHandler<FileOpenRequestedEventArgs>? OpenRequested;
+    public event EventHandler? RenameRequested;
+    public event EventHandler? DeleteRequested;
+    public event EventHandler? TrashRequested;
+    public event EventHandler? PropertiesRequested;
+    public event EventHandler? NewFolderRequested;
+
+    private readonly DataGrid _details;
+    private readonly ListBox _list;
+    private readonly ListBox _icons;
+    private readonly Border _activeIndicator;
+    private readonly IComparer _nameComparer = new FolderNameComparer();
+    private FileBrowserViewModel? _browser;
+    private INotifyCollectionChanged? _selectionSource;
+    private DataGridCollectionView? _items;
+    private bool _syncing;
+    private bool _selectionSyncQueued;
+    private int _anchorIndex = -1;
+    private int _targetIndex = -1;
+
+    public FolderPaneView()
+    {
+        AvaloniaXamlLoader.Load(this);
+        _details = this.FindControl<DataGrid>("Details")!;
+        _list = this.FindControl<ListBox>("List")!;
+        _icons = this.FindControl<ListBox>("Icons")!;
+        _activeIndicator = this.FindControl<Border>("ActiveIndicator")!;
+        _details.Columns[0].CustomSortComparer = _nameComparer;
+        _details.SelectionChanged += (_, _) => SelectionChanged(_details);
+        _list.SelectionChanged += (_, _) => SelectionChanged(_list);
+        _icons.SelectionChanged += (_, _) => SelectionChanged(_icons);
+        AddHandler(KeyDownEvent, OnPaneKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(PointerPressedEvent, OnPanePointerPressed, RoutingStrategies.Tunnel, true);
+        // GotFocus bubbles; a tunnel-only subscription never activates keyboard-entered panes.
+        AddHandler(GotFocusEvent, (_, e) =>
+        {
+            Activate();
+            if (ReferenceEquals(e.Source, this)) VisibleView.Focus();
+        }, RoutingStrategies.Bubble, true);
+        AddHandler(DoubleTappedEvent, OnDoubleTapped, RoutingStrategies.Bubble);
+        DataContextChanged += (_, _) => AttachBrowser(DataContext as FileBrowserViewModel);
+        UpdatePresentation();
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        AttachBrowser(DataContext as FileBrowserViewModel);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        AttachBrowser(null);
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (_details is null) return; // Styled properties can change while XAML loads.
+        if (change.Property == ViewModeIndexProperty) UpdatePresentation();
+        if (change.Property == IsActiveProperty) _activeIndicator.Opacity = IsActive ? 1 : 0;
+    }
+
+    private Control VisibleView => ViewModeIndex switch { 1 => _list, 2 => _icons, _ => _details };
+    private IList VisibleSelection => VisibleView == _details ? _details.SelectedItems :
+        ((ListBox)VisibleView).SelectedItems!;
+
+    public bool OpenSelectionContextMenu()
+    {
+        Activate();
+        var selected = _browser?.SelectedItems.FirstOrDefault();
+        var target = VisibleView;
+        if (selected is not null)
+            target = VisibleView.GetVisualDescendants().OfType<Control>()
+                .FirstOrDefault(control => control.DataContext is FileSystemObject item
+                    && PathSafety.Comparer.Equals(item.Path, selected.Path)) ?? target;
+        if (VisibleView.ContextMenu is not { } menu) return false;
+        menu.Open(target);
+        return true;
+    }
+
+    private void UpdatePresentation()
+    {
+        var hadFocus = _details.IsKeyboardFocusWithin || _list.IsKeyboardFocusWithin || _icons.IsKeyboardFocusWithin;
+        var paths = SelectedPaths();
+        _syncing = true;
+        _anchorIndex = -1;
+        _targetIndex = -1;
+        try
+        {
+            _details.IsVisible = ViewModeIndex is not 1 and not 2;
+            _list.IsVisible = ViewModeIndex == 1;
+            _icons.IsVisible = ViewModeIndex == 2;
+            // Hidden controls do not keep simultaneous selection. They cannot clear
+            // the browser when their items or visibility subsequently change.
+            _details.SelectedItems.Clear();
+            _list.SelectedItems?.Clear();
+            _icons.SelectedItems?.Clear();
+            RestoreVisibleSelection(paths);
+            _activeIndicator.Opacity = IsActive ? 1 : 0;
+        }
+        finally { _syncing = false; }
+        // Hiding the focused presentation must not strand keyboard shortcuts on
+        // an invisible control (or move focus to unrelated window chrome).
+        if (hadFocus) VisibleView.Focus();
+    }
+
+    private HashSet<string> SelectedPaths() => new(
+        _browser?.SelectedItems.Select(item => item.Path) ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
+
+    private void AttachBrowser(FileBrowserViewModel? browser)
+    {
+        if (ReferenceEquals(browser, _browser)) return;
+        if (_browser is not null) _browser.PropertyChanged -= BrowserPropertyChanged;
+        if (_selectionSource is not null) _selectionSource.CollectionChanged -= BrowserSelectionChanged;
+        _browser = browser;
+        _selectionSource = browser?.SelectedItems;
+        if (_browser is not null) _browser.PropertyChanged += BrowserPropertyChanged;
+        if (_selectionSource is not null) _selectionSource.CollectionChanged += BrowserSelectionChanged;
+        ReplaceItemsSource();
+        foreach (var host in new Control[] { _details, _list, _icons })
+            host.ContextMenu = browser is null ? null : CreateContextMenu(browser);
+    }
+
+    private void BrowserPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(FileBrowserViewModel.Files)) ReplaceItemsSource();
+        if (e.PropertyName == nameof(FileBrowserViewModel.SelectedItems))
+        {
+            if (_selectionSource is not null) _selectionSource.CollectionChanged -= BrowserSelectionChanged;
+            _selectionSource = _browser?.SelectedItems;
+            if (_selectionSource is not null) _selectionSource.CollectionChanged += BrowserSelectionChanged;
+            SyncFromBrowser();
+        }
+    }
+
+    private void ReplaceItemsSource()
+    {
+        var hadFocus = _details.IsKeyboardFocusWithin || _list.IsKeyboardFocusWithin || _icons.IsKeyboardFocusWithin;
+        var paths = SelectedPaths();
+        _syncing = true;
+        _anchorIndex = -1;
+        _targetIndex = -1;
+        try
+        {
+            _items = _browser is null ? null : new DataGridCollectionView(_browser.Files);
+            // Sorting is a view concern, shared by all three presentations. The
+            // browser's source collection is never reordered or mutated here.
+            _items?.SortDescriptions.Add(DataGridSortDescription.FromComparer(_nameComparer));
+            _details.ItemsSource = _items;
+            _list.ItemsSource = _items;
+            _icons.ItemsSource = _items;
+            RestoreVisibleSelection(paths);
+        }
+        finally { _syncing = false; }
+        if (hadFocus && !IsKeyboardFocusWithin) VisibleView.Focus();
+    }
+
+    private void BrowserSelectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        // A VM Select All may emit one notification per item. Coalesce the burst
+        // instead of repeatedly restoring an ever-growing visual selection.
+        if (_syncing || _selectionSyncQueued) return;
+        _selectionSyncQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _selectionSyncQueued = false;
+            SyncFromBrowser();
+        });
+    }
+
+    private void SyncFromBrowser()
+    {
+        if (_syncing) return;
+        _syncing = true;
+        try { RestoreVisibleSelection(SelectedPaths()); }
+        finally { _syncing = false; }
+    }
+
+    private void RestoreVisibleSelection(HashSet<string> paths)
+    {
+        var selection = VisibleSelection;
+        selection.Clear();
+        if (_browser is null) return;
+        foreach (var item in _browser.Files.Where(item => paths.Contains(item.Path))) selection.Add(item);
+    }
+
+    private void SelectionChanged(Control source)
+    {
+        if (_syncing || _browser is null || !ReferenceEquals(source, VisibleView)) return;
+        // Snapshot first: the VM can synchronously notify while updating its collection.
+        var selected = VisibleSelection.Cast<FileSystemObject>().ToArray();
+        _syncing = true;
+        try { _browser.SetSelectedItems(selected); }
+        finally { _syncing = false; }
+    }
+
+    private void Activate() => Activated?.Invoke(this, EventArgs.Empty);
+
+    private List<FileSystemObject> GetDisplayItems()
+    {
+        if (_items is not null)
+            return _items.Cast<FileSystemObject>().ToList();
+        return _browser?.Files.ToList() ?? new List<FileSystemObject>();
+    }
+
+    private void ScrollItemIntoView(FileSystemObject item)
+    {
+        if (VisibleView == _details) _details.ScrollIntoView(item, null);
+        else if (VisibleView == _list) _list.ScrollIntoView(item);
+        else if (VisibleView == _icons) _icons.ScrollIntoView(item);
+    }
+
+    private void SelectSingle(FileSystemObject item)
+    {
+        _syncing = true;
+        try
+        {
+            VisibleSelection.Clear();
+            VisibleSelection.Add(item);
+            if (VisibleView is DataGrid grid) grid.SelectedItem = item;
+            else if (VisibleView is ListBox box) box.SelectedItem = item;
+        }
+        finally { _syncing = false; }
+        SelectionChanged(VisibleView);
+        ScrollItemIntoView(item);
+    }
+
+    private void SelectRange(int fromIndex, int toIndex)
+    {
+        var items = GetDisplayItems();
+        if (items.Count == 0) return;
+        fromIndex = Math.Clamp(fromIndex, 0, items.Count - 1);
+        toIndex = Math.Clamp(toIndex, 0, items.Count - 1);
+        var start = Math.Min(fromIndex, toIndex);
+        var end = Math.Max(fromIndex, toIndex);
+        _syncing = true;
+        try
+        {
+            VisibleSelection.Clear();
+            for (var i = start; i <= end; i++)
+            {
+                VisibleSelection.Add(items[i]);
+            }
+        }
+        finally { _syncing = false; }
+        SelectionChanged(VisibleView);
+        ScrollItemIntoView(items[toIndex]);
+    }
+
+    private void OnPaneKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Handled) return;
+        var top = TopLevel.GetTopLevel(this);
+        var focused = top?.FocusManager?.GetFocusedElement() as Control;
+        if (focused is TextBox or NumericUpDown or ComboBox
+            || focused?.GetVisualAncestors().Any(c => c is TextBox or NumericUpDown or ComboBox) == true)
+            return;
+
+        var items = GetDisplayItems();
+        if (items.Count == 0) return;
+
+        // Shift + Up/Down (Requirement 2 & 3: select multiple items)
+        if (e.KeyModifiers == KeyModifiers.Shift && (e.Key == Key.Up || e.Key == Key.Down))
+        {
+            if (_anchorIndex < 0 || _anchorIndex >= items.Count)
+            {
+                var cur = VisibleSelection.Cast<FileSystemObject>().FirstOrDefault();
+                _anchorIndex = cur is not null ? Math.Max(0, items.IndexOf(cur)) : 0;
+                _targetIndex = _anchorIndex;
+            }
+            else if (_targetIndex < 0 || _targetIndex >= items.Count)
+            {
+                _targetIndex = _anchorIndex;
+            }
+
+            if (e.Key == Key.Down)
+                _targetIndex = Math.Min(items.Count - 1, _targetIndex + 1);
+            else if (e.Key == Key.Up)
+                _targetIndex = Math.Max(0, _targetIndex - 1);
+
+            SelectRange(_anchorIndex, _targetIndex);
+            e.Handled = true;
+            return;
+        }
+
+        // Shift + Left/Right in Icon view
+        if (ViewModeIndex == 2 && e.KeyModifiers == KeyModifiers.Shift && (e.Key == Key.Left || e.Key == Key.Right))
+        {
+            if (_anchorIndex < 0 || _anchorIndex >= items.Count)
+            {
+                var cur = VisibleSelection.Cast<FileSystemObject>().FirstOrDefault();
+                _anchorIndex = cur is not null ? Math.Max(0, items.IndexOf(cur)) : 0;
+                _targetIndex = _anchorIndex;
+            }
+            else if (_targetIndex < 0 || _targetIndex >= items.Count)
+            {
+                _targetIndex = _anchorIndex;
+            }
+
+            if (e.Key == Key.Right)
+                _targetIndex = Math.Min(items.Count - 1, _targetIndex + 1);
+            else if (e.Key == Key.Left)
+                _targetIndex = Math.Max(0, _targetIndex - 1);
+
+            SelectRange(_anchorIndex, _targetIndex);
+            e.Handled = true;
+            return;
+        }
+
+        // Plain Up/Down arrow navigation (Requirement 6)
+        if (e.KeyModifiers == KeyModifiers.None && (e.Key == Key.Up || e.Key == Key.Down))
+        {
+            var cur = VisibleSelection.Cast<FileSystemObject>().FirstOrDefault();
+            int curIndex = cur is not null ? items.IndexOf(cur) : -1;
+            int nextIndex;
+            if (curIndex < 0)
+            {
+                nextIndex = e.Key == Key.Down ? 0 : items.Count - 1;
+            }
+            else
+            {
+                nextIndex = e.Key == Key.Down ? Math.Min(items.Count - 1, curIndex + 1) : Math.Max(0, curIndex - 1);
+            }
+            _anchorIndex = nextIndex;
+            _targetIndex = nextIndex;
+            SelectSingle(items[nextIndex]);
+            e.Handled = true;
+            return;
+        }
+
+        // Plain Left/Right arrow navigation in Icon view
+        if (ViewModeIndex == 2 && e.KeyModifiers == KeyModifiers.None && (e.Key == Key.Left || e.Key == Key.Right))
+        {
+            var cur = VisibleSelection.Cast<FileSystemObject>().FirstOrDefault();
+            int curIndex = cur is not null ? items.IndexOf(cur) : -1;
+            int nextIndex = curIndex < 0
+                ? (e.Key == Key.Right ? 0 : items.Count - 1)
+                : (e.Key == Key.Right ? Math.Min(items.Count - 1, curIndex + 1) : Math.Max(0, curIndex - 1));
+            _anchorIndex = nextIndex;
+            _targetIndex = nextIndex;
+            SelectSingle(items[nextIndex]);
+            e.Handled = true;
+            return;
+        }
+
+        // Home and End keys
+        if (e.KeyModifiers == KeyModifiers.None && (e.Key == Key.Home || e.Key == Key.End))
+        {
+            int target = e.Key == Key.Home ? 0 : items.Count - 1;
+            _anchorIndex = target;
+            _targetIndex = target;
+            SelectSingle(items[target]);
+            e.Handled = true;
+            return;
+        }
+
+        // Space key: toggle selection of current item
+        if (e.KeyModifiers == KeyModifiers.None && e.Key == Key.Space)
+        {
+            if (_targetIndex >= 0 && _targetIndex < items.Count)
+            {
+                var item = items[_targetIndex];
+                _syncing = true;
+                try
+                {
+                    if (VisibleSelection.Cast<FileSystemObject>().Any(x => x.Path == item.Path))
+                    {
+                        var match = VisibleSelection.Cast<FileSystemObject>().FirstOrDefault(x => x.Path == item.Path);
+                        if (match is not null) VisibleSelection.Remove(match);
+                    }
+                    else
+                    {
+                        VisibleSelection.Add(item);
+                    }
+                }
+                finally { _syncing = false; }
+                SelectionChanged(VisibleView);
+                e.Handled = true;
+                return;
+            }
+        }
+
+        // Jump-to-Letter / Type-to-Select (Requirement 1: press 'a' and it highlights the next item that starts with 'a')
+        if (e.KeyModifiers == KeyModifiers.None || e.KeyModifiers == KeyModifiers.Shift)
+        {
+            char? ch = null;
+            if (e.Key >= Key.A && e.Key <= Key.Z)
+                ch = (char)('a' + (e.Key - Key.A));
+            else if (e.Key >= Key.D0 && e.Key <= Key.D9)
+                ch = (char)('0' + (e.Key - Key.D0));
+            else if (e.Key >= Key.NumPad0 && e.Key <= Key.NumPad9)
+                ch = (char)('0' + (e.Key - Key.NumPad0));
+
+            if (ch.HasValue)
+            {
+                var cur = VisibleSelection.Cast<FileSystemObject>().FirstOrDefault();
+                int currentIndex = cur is not null ? items.IndexOf(cur) : -1;
+                int targetIndex = -1;
+
+                // Search from currentIndex + 1 to end
+                for (int i = currentIndex + 1; i < items.Count; i++)
+                {
+                    if (items[i].Name.StartsWith(ch.Value.ToString(), StringComparison.CurrentCultureIgnoreCase))
+                    {
+                        targetIndex = i;
+                        break;
+                    }
+                }
+
+                // If not found, wrap around from 0 to currentIndex
+                if (targetIndex < 0)
+                {
+                    for (int i = 0; i <= currentIndex && i < items.Count; i++)
+                    {
+                        if (items[i].Name.StartsWith(ch.Value.ToString(), StringComparison.CurrentCultureIgnoreCase))
+                        {
+                            targetIndex = i;
+                            break;
+                        }
+                    }
+                }
+
+                if (targetIndex >= 0)
+                {
+                    _anchorIndex = targetIndex;
+                    _targetIndex = targetIndex;
+                    SelectSingle(items[targetIndex]);
+                    e.Handled = true;
+                    return;
+                }
+            }
+        }
+    }
+
+    private void OnPanePointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        Activate();
+        if (!IsKeyboardFocusWithin) VisibleView.Focus();
+        var point = e.GetCurrentPoint(this);
+        var item = ItemAt(e.Source);
+
+        if (point.Properties.IsRightButtonPressed)
+        {
+            if (item is null) return;
+            if (!VisibleSelection.Cast<FileSystemObject>().Any(selected => selected.Path == item.Path))
+            {
+                SelectSingle(item);
+                var items = GetDisplayItems();
+                _anchorIndex = items.IndexOf(item);
+                _targetIndex = _anchorIndex;
+            }
+            e.Handled = true;
+            return;
+        }
+
+        if (point.Properties.IsLeftButtonPressed && item is not null)
+        {
+            if (e.ClickCount == 2)
+            {
+                if (_browser?.IsBusy != true)
+                {
+                    OpenRequested?.Invoke(this, new FileOpenRequestedEventArgs(item));
+                    e.Handled = true;
+                    return;
+                }
+            }
+
+            var items = GetDisplayItems();
+            var itemIndex = items.IndexOf(item);
+            var isPrimary = OperatingSystem.IsMacOS()
+                ? e.KeyModifiers.HasFlag(KeyModifiers.Meta)
+                : e.KeyModifiers.HasFlag(KeyModifiers.Control);
+
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+            {
+                if (_anchorIndex < 0 || _anchorIndex >= items.Count)
+                    _anchorIndex = itemIndex;
+                _targetIndex = itemIndex;
+                SelectRange(_anchorIndex, _targetIndex);
+                e.Handled = true;
+            }
+            else if (isPrimary)
+            {
+                _syncing = true;
+                try
+                {
+                    if (VisibleSelection.Cast<FileSystemObject>().Any(x => x.Path == item.Path))
+                    {
+                        var matching = VisibleSelection.Cast<FileSystemObject>().FirstOrDefault(x => x.Path == item.Path);
+                        if (matching is not null) VisibleSelection.Remove(matching);
+                    }
+                    else
+                    {
+                        VisibleSelection.Add(item);
+                    }
+                }
+                finally { _syncing = false; }
+                SelectionChanged(VisibleView);
+                _anchorIndex = itemIndex;
+                _targetIndex = itemIndex;
+                e.Handled = true;
+            }
+            else
+            {
+                _anchorIndex = itemIndex;
+                _targetIndex = itemIndex;
+                SelectSingle(item);
+                e.Handled = true;
+            }
+        }
+    }
+
+    private static FileSystemObject? ItemAt(object? source)
+    {
+        if (source is not Visual visual) return null;
+        return visual.GetVisualAncestors().Prepend(visual)
+            .OfType<Control>().FirstOrDefault(control => control is DataGridRow or ListBoxItem)?.DataContext as FileSystemObject;
+    }
+
+    private void OnDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        var item = ItemAt(e.Source);
+        if (item is null || _browser?.IsBusy != false) return;
+        Activate();
+        OpenRequested?.Invoke(this, new FileOpenRequestedEventArgs(item));
+        e.Handled = true;
+    }
+
+    private ContextMenu CreateContextMenu(FileBrowserViewModel browser)
+    {
+        var menu = new ContextMenu { DataContext = browser };
+        menu.Opening += (_, _) => Activate();
+        var open = ActionItem(browser, "Open", ExplorerAction.Open, "IconFile", "CanRename", () =>
+        {
+            if (browser.SelectedItems.Count == 1)
+                OpenRequested?.Invoke(this, new FileOpenRequestedEventArgs(browser.SelectedItems[0]));
+        });
+        menu.Items.Add(open);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(CommandItem(browser, "Cut", ExplorerAction.Cut, "IconCut", "CutCommand"));
+        menu.Items.Add(CommandItem(browser, "Copy", ExplorerAction.Copy, "IconCopy", "CopyCommand"));
+        menu.Items.Add(CommandItem(browser, "Paste", ExplorerAction.Paste, "IconPaste", "PasteCommand"));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(ActionItem(browser, "Rename…", ExplorerAction.Rename, "IconRename", "CanRename", () => RenameRequested?.Invoke(this, EventArgs.Empty)));
+        menu.Items.Add(ActionItem(browser, "Move to Trash", ExplorerAction.Delete, "IconDelete", "CanOperateOnSelection", () => TrashRequested?.Invoke(this, EventArgs.Empty)));
+        menu.Items.Add(ActionItem(browser, "Permanently delete…", ExplorerAction.PermanentDelete, "IconDelete", "CanOperateOnSelection", () => DeleteRequested?.Invoke(this, EventArgs.Empty)));
+        menu.Items.Add(ActionItem(browser, "Properties", ExplorerAction.Properties, "IconFile", "CanRename", () => PropertiesRequested?.Invoke(this, EventArgs.Empty)));
+        menu.Items.Add(new Separator());
+        var newFolder = ActionItem(browser, "New folder…", ExplorerAction.NewFolder, "IconNewFolder", null, () => NewFolderRequested?.Invoke(this, EventArgs.Empty));
+        newFolder.Bind(IsEnabledProperty, new Binding("!IsBusy") { Source = browser });
+        menu.Items.Add(newFolder);
+        return menu;
+    }
+
+    private MenuItem MenuItem(string header, ExplorerAction action, string iconKey)
+    {
+        var icon = new Path
+        {
+            Data = (Geometry)this.FindResource(iconKey)!, Width = 16, Height = 16,
+            Stretch = Stretch.Uniform, StrokeThickness = 1.6,
+            StrokeLineCap = PenLineCap.Round, StrokeJoin = PenLineJoin.Round
+        };
+        icon.Bind(Shape.StrokeProperty, this.GetResourceObservable("ExplorerTextBrush"));
+        var label = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), MinWidth = 230 };
+        label.Children.Add(new TextBlock { Text = header });
+        var hint = new TextBlock { Text = ExplorerShortcuts.GetHint(action), Margin = new Thickness(20, 0, 0, 0), Opacity = 0.65 };
+        Grid.SetColumn(hint, 1);
+        label.Children.Add(hint);
+        var item = new MenuItem { Header = label, Icon = icon };
+        AutomationProperties.SetName(item, header);
+        return item;
+    }
+
+    private MenuItem ActionItem(FileBrowserViewModel browser, string header, ExplorerAction shortcut,
+        string iconKey, string? availability, Action action)
+    {
+        var item = MenuItem(header, shortcut, iconKey);
+        if (availability is not null) item.Bind(IsEnabledProperty, new Binding(availability) { Source = browser });
+        item.Click += (_, _) => { Activate(); action(); };
+        return item;
+    }
+
+    private MenuItem CommandItem(FileBrowserViewModel browser, string header, ExplorerAction shortcut,
+        string iconKey, string command)
+    {
+        var item = MenuItem(header, shortcut, iconKey);
+        // Popup roots do not inherit a reliable pane DataContext. Always target the owner.
+        item.Bind(Avalonia.Controls.MenuItem.CommandProperty, new Binding(command) { Source = browser });
+        return item;
+    }
+
+    private sealed class FolderNameComparer : IComparer
+    {
+        public int Compare(object? x, object? y)
+        {
+            if (x is not FileSystemObject left || y is not FileSystemObject right) return 0;
+            var foldersFirst = right.IsFolder.CompareTo(left.IsFolder);
+            return foldersFirst != 0 ? foldersFirst : StringComparer.CurrentCultureIgnoreCase.Compare(left.Name, right.Name);
+        }
+    }
+}

@@ -1,0 +1,79 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using MacExplorer.ViewModels;
+using MacExplorer.Services;
+using Microsoft.Extensions.DependencyInjection;
+using Serilog;
+using System;
+using System.Threading.Tasks;
+
+namespace MacExplorer;
+
+public partial class App : Application
+{
+    // Native backends inspect identity before Initialize loads XAML.
+    public App() => Name = "Mac Explorer";
+
+    public override void Initialize()
+    {
+        Avalonia.Markup.Xaml.AvaloniaXamlLoader.Load(this);
+    }
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        Log.Logger = new LoggerConfiguration()
+            .WriteTo.Console()
+            .CreateLogger();
+        AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.Fatal(e.ExceptionObject as Exception, "Unhandled exception");
+        TaskScheduler.UnobservedTaskException += (s, e) => Log.Error(e.Exception, "Unobserved task exception");
+
+        var services = new ServiceCollection();
+        ConfigureServices(services);
+        var provider = services.BuildServiceProvider();
+
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            MacApplicationIconHelper.TrySetApplicationIcon();
+            var vm = provider.GetRequiredService<MainWindowViewModel>();
+            desktop.MainWindow = new MainWindow(vm);
+        }
+
+        base.OnFrameworkInitializationCompleted();
+    }
+
+    private async void OnAboutClick(object? sender, EventArgs e)
+    {
+        if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime { MainWindow: { } owner }) return;
+        try
+        {
+            await new Dialogs.ExplorerDialogService(owner).ShowMessageAsync("About Mac Explorer",
+                "Mac Explorer\nA keyboard-friendly, dual-pane file manager.");
+        }
+        catch (Exception ex) { Log.Error(ex, "Unable to show About dialog"); }
+    }
+
+    private void ConfigureServices(IServiceCollection services)
+    {
+        services.AddSingleton<IFileSystemService, FileSystemService>();
+        services.AddSingleton<SettingsService>();
+        services.AddSingleton<ExplorerLocations>(provider =>
+        {
+            var defaults = ExplorerLocations.CreateDefault();
+            return provider.GetRequiredService<SettingsService>().Load(defaults).WithFallbacks(defaults);
+        });
+        services.AddSingleton<IClipboardService, ClipboardService>();
+        services.AddSingleton<IFileClipboardProvider, AvaloniaFileClipboardProvider>();
+        services.AddSingleton<ISearchService, SearchService>();
+        services.AddSingleton<IShellOpenService, ShellOpenService>();
+        services.AddSingleton<IUndoRedoService, UndoRedoService>();
+        services.AddSingleton<IDualPaneService, DualPaneService>();
+        services.AddSingleton<IViewModeService, ViewModeService>();
+        services.AddTransient<SidebarViewModel>();
+        services.AddTransient<FileBrowserViewModel>();
+        services.AddTransient<Func<FileBrowserViewModel>>(provider =>
+            () => provider.GetRequiredService<FileBrowserViewModel>());
+        services.AddTransient<MainWindowViewModel>();
+        services.AddTransient<Func<MainWindowViewModel>>(provider => () => provider.GetRequiredService<MainWindowViewModel>());
+    }
+}

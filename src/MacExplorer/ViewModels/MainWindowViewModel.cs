@@ -1,0 +1,588 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Avalonia.Controls;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using MacExplorer.Dialogs;
+using MacExplorer.Input;
+using MacExplorer.Models;
+using MacExplorer.Services;
+
+namespace MacExplorer.ViewModels;
+
+public partial class MainWindowViewModel : ViewModelBase
+{
+    private readonly SidebarViewModel _sidebarViewModel;
+    private readonly IDualPaneService _dualPaneService;
+    private readonly IShellOpenService _shellOpen;
+    private readonly ExplorerLocations _locations;
+    private readonly Func<FileBrowserViewModel>? _browserFactory;
+    private readonly SettingsService? _settingsService;
+    private readonly Dictionary<FileBrowserViewModel, BrowserSubscriptions> _browserSubscriptions = new();
+    private IExplorerDialogService? _dialogs;
+    private bool _initialized;
+    private bool _dialogBusy;
+    private ExplorerTabViewModel _activeTab;
+    private string? _initialPathOverride;
+
+    [ObservableProperty] private string _title = "Mac Explorer";
+    [ObservableProperty] private int _viewModeIndex;
+    [ObservableProperty] private string _addressText = string.Empty;
+    [ObservableProperty] private bool _isAddressEditing;
+    [ObservableProperty] private bool _isDualPaneVisible;
+    [ObservableProperty] private SidebarItem? _selectedSidebarItem;
+    [ObservableProperty] private bool _showStatusMessages = true;
+
+    public SidebarViewModel SidebarViewModel => _sidebarViewModel;
+    public ObservableCollection<ExplorerTabViewModel> Tabs { get; } = new();
+    public ExplorerTabViewModel ActiveTab => _activeTab;
+    public FileBrowserViewModel LeftBrowser => ActiveTab.LeftBrowser;
+    public FileBrowserViewModel RightBrowser => ActiveTab.RightBrowser;
+    public FileBrowserViewModel ActiveBrowser => ActiveTab.ActiveBrowser;
+    public bool IsLeftActive => ActiveTab.IsLeftActive;
+    public bool IsRightActive => ActiveTab.IsRightActive;
+    public ColumnDefinitions FolderColumns => new(IsDualPaneVisible ? "*,5,*" : "*,0,0");
+    public ObservableCollection<FileSystemObject> SelectedFiles => ActiveBrowser.SelectedItems;
+    public ObservableCollection<BreadcrumbItem> Breadcrumbs { get; } = new();
+    public IReadOnlyDictionary<string, string> ShortcutHints => ExplorerShortcuts.Hints;
+    public string SelectionSummary => ActiveBrowser.SelectedItemCount == 0
+        ? string.Empty : $"{ActiveBrowser.SelectedItemCount} selected";
+    public bool IsEmpty => ActiveBrowser.Files.Count == 0;
+    public bool CanCreateNewWindow => _browserFactory is not null;
+    public bool IsDetailsView => ViewModeIndex == 0;
+    public bool IsListView => ViewModeIndex == 1;
+    public bool IsIconView => ViewModeIndex == 2;
+    public bool ShowDotFiles => ActiveBrowser.ShowDotFiles;
+    public event EventHandler? CloseWindowRequested;
+
+    // Retain the existing constructor contract; no navigation or asynchronous work here.
+    public MainWindowViewModel(FileBrowserViewModel fileBrowserViewModel, SidebarViewModel sidebarViewModel,
+        IDualPaneService dualPaneService, FileBrowserViewModel leftBrowser, FileBrowserViewModel rightBrowser,
+        IShellOpenService? shellOpen = null, IExplorerDialogService? dialogs = null, ExplorerLocations? locations = null,
+        Func<FileBrowserViewModel>? browserFactory = null, SettingsService? settingsService = null)
+    {
+        _sidebarViewModel = sidebarViewModel;
+        _dualPaneService = dualPaneService;
+        _shellOpen = shellOpen ?? new ShellOpenService();
+        _dialogs = dialogs;
+        _locations = locations ?? ExplorerLocations.CreateDefault();
+        _browserFactory = browserFactory;
+        _settingsService = settingsService;
+        _activeTab = new ExplorerTabViewModel(leftBrowser, rightBrowser) { IsActive = true };
+        Tabs.Add(_activeTab);
+        Tabs.CollectionChanged += OnTabsChanged;
+        AttachBrowser(leftBrowser);
+        AttachBrowser(rightBrowser);
+        LeftBrowser.ShowDotFiles = _locations.ShowDotFiles;
+        RightBrowser.ShowDotFiles = _locations.ShowDotFiles;
+        LeftBrowser.ShowStatusMessages = _locations.ShowStatusMessages;
+        RightBrowser.ShowStatusMessages = _locations.ShowStatusMessages;
+        ViewModeIndex = Math.Clamp(_locations.ViewModeIndex, 0, 2);
+        IsDualPaneVisible = _locations.IsDualPaneVisible;
+        _showStatusMessages = _locations.ShowStatusMessages;
+        SynchronizeChrome();
+    }
+
+    public void ConfigureDialogs(IExplorerDialogService dialogs)
+    {
+        _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
+        LeftBrowser.ConfigureDialogs(dialogs);
+        RightBrowser.ConfigureDialogs(dialogs);
+        UpdateCommands();
+    }
+
+    public void Dispose()
+    {
+        Tabs.CollectionChanged -= OnTabsChanged;
+        foreach (var tab in Tabs)
+        {
+            DetachBrowser(tab.LeftBrowser);
+            DetachBrowser(tab.RightBrowser);
+        }
+    }
+
+    public async Task InitializeAsync()
+    {
+        if (_initialized) return;
+        _initialized = true;
+        try
+        {
+            if (string.IsNullOrWhiteSpace(LeftBrowser.CurrentPath))
+                await LeftBrowser.NavigateToAsync(_initialPathOverride ?? _locations.InitialLeftPath);
+            if (IsDualPaneVisible) await InitializeRightAsync();
+        }
+        catch (Exception ex) { LeftBrowser.StatusMessage = ex.Message; _initialized = false; }
+        SynchronizeChrome();
+    }
+
+    public void ActivateBrowser(FileBrowserViewModel browser)
+    {
+        if (browser != LeftBrowser && (browser != RightBrowser || !IsDualPaneVisible)) return;
+        if (!ActiveTab.ActivateBrowser(browser)) return;
+        OnPropertyChanged(nameof(ActiveBrowser));
+        OnPropertyChanged(nameof(IsLeftActive));
+        OnPropertyChanged(nameof(IsRightActive));
+        OnPropertyChanged(nameof(SelectedFiles));
+        SynchronizeChrome();
+    }
+
+    public void SetInitialPath(string path)
+    {
+        if (_initialized) throw new InvalidOperationException("The initial path cannot be changed after initialization.");
+        _initialPathOverride = PathSafety.FullPath(path);
+    }
+
+    public void ActivateTab(ExplorerTabViewModel? tab)
+    {
+        if (tab is null || !Tabs.Contains(tab) || ReferenceEquals(tab, _activeTab)) return;
+        _activeTab.IsActive = false;
+        _activeTab = tab;
+        _activeTab.IsActive = true;
+        OnPropertyChanged(nameof(ActiveTab));
+        OnPropertyChanged(nameof(LeftBrowser));
+        OnPropertyChanged(nameof(RightBrowser));
+        OnPropertyChanged(nameof(ActiveBrowser));
+        OnPropertyChanged(nameof(IsLeftActive));
+        OnPropertyChanged(nameof(IsRightActive));
+        OnPropertyChanged(nameof(SelectedFiles));
+        SynchronizeChrome();
+    }
+
+    [RelayCommand]
+    private void SelectTab(ExplorerTabViewModel? tab) => ActivateTab(tab);
+
+    [RelayCommand(CanExecute = nameof(CanCreateTab))]
+    private async Task NewTabAsync()
+    {
+        if (_browserFactory is null) return;
+        var left = _browserFactory();
+        var right = _browserFactory();
+        left.ShowDotFiles = _locations.ShowDotFiles;
+        right.ShowDotFiles = _locations.ShowDotFiles;
+        left.ShowStatusMessages = _locations.ShowStatusMessages;
+        right.ShowStatusMessages = _locations.ShowStatusMessages;
+        if (_dialogs is not null)
+        {
+            left.ConfigureDialogs(_dialogs);
+            right.ConfigureDialogs(_dialogs);
+        }
+
+        var tab = new ExplorerTabViewModel(left, right);
+        Tabs.Add(tab);
+        AttachBrowser(left);
+        AttachBrowser(right);
+        var sourceTab = ActiveTab;
+        var leftPath = string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath)
+            ? _locations.HomePath : ActiveBrowser.CurrentPath;
+        var rightPath = string.IsNullOrWhiteSpace(sourceTab.RightBrowser.CurrentPath)
+            ? leftPath : sourceTab.RightBrowser.CurrentPath;
+        try
+        {
+            await left.NavigateToAsync(leftPath);
+            await right.NavigateToAsync(rightPath);
+            if (string.IsNullOrWhiteSpace(left.CurrentPath))
+            {
+                Tabs.Remove(tab);
+                DetachBrowser(left);
+                DetachBrowser(right);
+                ActiveBrowser.StatusMessage = left.StatusMessage;
+                return;
+            }
+            ActivateTab(tab);
+        }
+        catch (Exception ex)
+        {
+            Tabs.Remove(tab);
+            DetachBrowser(left);
+            DetachBrowser(right);
+            ActiveBrowser.StatusMessage = $"Could not open new tab: {ex.Message}";
+        }
+    }
+
+    private bool CanCreateTab() => _browserFactory is not null;
+
+    [RelayCommand(CanExecute = nameof(CanCloseTab))]
+    private void CloseTab(ExplorerTabViewModel? tab)
+    {
+        if (tab is null || tab.LeftBrowser.IsBusy || tab.RightBrowser.IsBusy) return;
+        if (Tabs.Count == 1)
+        {
+            CloseWindowRequested?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+        var index = Tabs.IndexOf(tab);
+        var wasActive = ReferenceEquals(tab, ActiveTab);
+        Tabs.Remove(tab);
+        DetachBrowser(tab.LeftBrowser);
+        DetachBrowser(tab.RightBrowser);
+        if (wasActive) ActivateTab(Tabs[Math.Min(index, Tabs.Count - 1)]);
+    }
+
+    private bool CanCloseTab(ExplorerTabViewModel? tab) =>
+        tab is not null && !tab.LeftBrowser.IsBusy && !tab.RightBrowser.IsBusy;
+
+    private void OnTabsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        CloseTabCommand.NotifyCanExecuteChanged();
+        NewTabCommand.NotifyCanExecuteChanged();
+    }
+
+    public bool CloseActiveTab()
+    {
+        if (Tabs.Count <= 1) return false;
+        var closingTab = ActiveTab;
+        CloseTab(closingTab);
+        return !Tabs.Contains(closingTab);
+    }
+
+    public void ActivateAdjacentTab(int offset)
+    {
+        if (Tabs.Count < 2) return;
+        var index = Tabs.IndexOf(ActiveTab);
+        var target = (index + offset + Tabs.Count) % Tabs.Count;
+        ActivateTab(Tabs[target]);
+    }
+
+    public MainWindowViewModel CreateNewWindowViewModel()
+    {
+        if (_browserFactory is null)
+            throw new InvalidOperationException("Creating a new window is unavailable without a folder-browser factory.");
+
+        var left = _browserFactory();
+        var right = _browserFactory();
+        left.ShowDotFiles = _locations.ShowDotFiles;
+        right.ShowDotFiles = _locations.ShowDotFiles;
+        left.ShowStatusMessages = _locations.ShowStatusMessages;
+        right.ShowStatusMessages = _locations.ShowStatusMessages;
+        var viewModel = new MainWindowViewModel(left, new SidebarViewModel(_locations), new DualPaneService(_locations),
+            left, right, _shellOpen, locations: _locations, browserFactory: _browserFactory,
+            settingsService: _settingsService);
+        if (!string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath))
+            viewModel.SetInitialPath(ActiveBrowser.CurrentPath);
+        return viewModel;
+    }
+
+    private void AttachBrowser(FileBrowserViewModel browser)
+    {
+        if (_browserSubscriptions.ContainsKey(browser)) return;
+        PropertyChangedEventHandler propertyChanged = (_, args) =>
+        {
+            if (browser != ActiveBrowser) return;
+            if (args.PropertyName == nameof(FileBrowserViewModel.CurrentPath)) SynchronizeChrome();
+            if (args.PropertyName == nameof(FileBrowserViewModel.SelectedItems)) OnPropertyChanged(nameof(SelectedFiles));
+            OnPropertyChanged(nameof(SelectionSummary));
+            OnPropertyChanged(nameof(IsEmpty));
+            UpdateCommands();
+        };
+        NotifyCollectionChangedEventHandler filesChanged = (_, _) =>
+        {
+            if (browser != ActiveBrowser) return;
+            OnPropertyChanged(nameof(IsEmpty));
+            OnPropertyChanged(nameof(SelectionSummary));
+        };
+        NotifyCollectionChangedEventHandler selectionChanged = (_, _) =>
+        {
+            if (browser != ActiveBrowser) return;
+            OnPropertyChanged(nameof(SelectionSummary));
+            UpdateCommands();
+        };
+        EventHandler<FileOperationCompletedEventArgs> operationCompleted = async (_, args) =>
+        {
+            try
+            {
+                foreach (var peer in Tabs.SelectMany(tab => new[] { tab.LeftBrowser, tab.RightBrowser })
+                             .Where(peer => peer != browser))
+                    await peer.RefreshIfAffectedAsync(args.AffectedDirectories);
+            }
+            catch (Exception ex) { browser.StatusMessage = $"Could not refresh folders: {ex.Message}"; }
+        };
+        browser.PropertyChanged += propertyChanged;
+        browser.Files.CollectionChanged += filesChanged;
+        browser.SelectedItems.CollectionChanged += selectionChanged;
+        browser.FileOperationCompleted += operationCompleted;
+        _browserSubscriptions.Add(browser,
+            new BrowserSubscriptions(propertyChanged, filesChanged, selectionChanged, operationCompleted));
+    }
+
+    private void DetachBrowser(FileBrowserViewModel browser)
+    {
+        if (!_browserSubscriptions.Remove(browser, out var handlers)) return;
+        browser.PropertyChanged -= handlers.PropertyChanged;
+        browser.Files.CollectionChanged -= handlers.FilesChanged;
+        browser.SelectedItems.CollectionChanged -= handlers.SelectionChanged;
+        browser.FileOperationCompleted -= handlers.OperationCompleted;
+        browser.Dispose();
+    }
+
+    private sealed record BrowserSubscriptions(PropertyChangedEventHandler PropertyChanged,
+        NotifyCollectionChangedEventHandler FilesChanged, NotifyCollectionChangedEventHandler SelectionChanged,
+        EventHandler<FileOperationCompletedEventArgs> OperationCompleted);
+
+    private void SynchronizeChrome()
+    {
+        AddressText = ActiveBrowser.CurrentPath;
+        IsAddressEditing = false;
+        var path = ActiveBrowser.CurrentPath;
+        SynchronizeSidebarSelection();
+        Title = string.IsNullOrWhiteSpace(path) ? "Mac Explorer" : $"{new DirectoryInfo(path).Name} — Mac Explorer";
+        Breadcrumbs.Clear();
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            var full = Path.GetFullPath(path);
+            var root = Path.GetPathRoot(full) ?? string.Empty;
+            Breadcrumbs.Add(new BreadcrumbItem(root, root) { ShowSeparator = false });
+            var current = root;
+            foreach (var name in full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            {
+                current = Path.Combine(current, name);
+                Breadcrumbs.Add(new BreadcrumbItem(name, current));
+            }
+        }
+        OnPropertyChanged(nameof(SelectionSummary));
+        OnPropertyChanged(nameof(IsEmpty));
+        UpdateCommands();
+    }
+
+    [RelayCommand]
+    private void EditAddress() => IsAddressEditing = true;
+
+    public void RestoreAddress()
+    {
+        AddressText = ActiveBrowser.CurrentPath;
+        IsAddressEditing = false;
+    }
+
+    private void SynchronizeSidebarSelection()
+    {
+        SelectedSidebarItem = _sidebarViewModel.Items.FirstOrDefault(item =>
+            item.ItemType is SidebarItemType.Folder or SidebarItemType.Cloud && !string.IsNullOrWhiteSpace(item.Path)
+            && !string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath)
+            && PathSafety.Comparer.Equals(PathSafety.FullPath(item.Path), ActiveBrowser.CurrentPath));
+    }
+
+    // Selection is chrome state, not an activation event: the same item can be
+    // activated repeatedly, and programmatic synchronization never navigates.
+    [RelayCommand]
+    private async Task ActivateSidebarItemAsync(SidebarItem? item)
+    {
+        if (item is not { ItemType: SidebarItemType.Folder or SidebarItemType.Cloud, Path.Length: > 0 }) return;
+        var browser = ActiveBrowser;
+        try { await browser.NavigateToAsync(item.Path); }
+        catch (Exception ex) { browser.StatusMessage = ex.Message; }
+        finally { SynchronizeSidebarSelection(); }
+    }
+
+    partial void OnIsDualPaneVisibleChanged(bool value)
+    {
+        _dualPaneService.IsDualPaneEnabled = value;
+        if (!value) ActivateBrowser(LeftBrowser);
+        OnPropertyChanged(nameof(FolderColumns));
+        OnPropertyChanged(nameof(IsRightActive));
+        OnPropertyChanged(nameof(IsLeftActive));
+        PersistUiSettings();
+    }
+
+    partial void OnViewModeIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(IsDetailsView));
+        OnPropertyChanged(nameof(IsListView));
+        OnPropertyChanged(nameof(IsIconView));
+        PersistUiSettings();
+    }
+
+    private void PersistUiSettings()
+    {
+        if (_settingsService is null) return;
+        _locations.ViewModeIndex = Math.Clamp(ViewModeIndex, 0, 2);
+        _locations.IsDualPaneVisible = IsDualPaneVisible;
+        _locations.ShowStatusMessages = ShowStatusMessages;
+        try { _settingsService.Save(_locations); }
+        catch (Exception ex)
+        {
+            ActiveBrowser.StatusMessage = $"Could not save explorer settings: {ex.Message}";
+            Serilog.Log.Error(ex, "Unable to save explorer settings");
+        }
+    }
+
+    [RelayCommand]
+    private async Task NavigateAddressAsync()
+    {
+        var browser = ActiveBrowser;
+        var path = AddressText.Trim();
+        try
+        {
+            if (path == "~") path = _locations.HomePath;
+            else if (path.StartsWith("~/", StringComparison.Ordinal)) path = Path.Combine(_locations.HomePath, path[2..]);
+            await browser.NavigateToAsync(path);
+            if (browser == ActiveBrowser) RestoreAddress();
+        }
+        catch (Exception ex) { browser.StatusMessage = ex.Message; }
+    }
+
+    [RelayCommand]
+    private async Task NavigateBreadcrumbAsync(BreadcrumbItem? breadcrumb)
+    {
+        if (breadcrumb is null) return;
+        var browser = ActiveBrowser;
+        try { await browser.NavigateToAsync(breadcrumb.Path); }
+        catch (Exception ex) { browser.StatusMessage = ex.Message; }
+    }
+
+    private async Task InitializeRightAsync()
+    {
+        if (string.IsNullOrWhiteSpace(RightBrowser.CurrentPath))
+            await RightBrowser.NavigateToAsync(_locations.InitialRightPath);
+    }
+
+    [RelayCommand]
+    private async Task ToggleDualPaneAsync()
+    {
+        try
+        {
+            IsDualPaneVisible = !IsDualPaneVisible;
+            if (IsDualPaneVisible) await InitializeRightAsync();
+        }
+        catch (Exception ex) { ActiveBrowser.StatusMessage = ex.Message; }
+    }
+
+    [RelayCommand]
+    public void ToggleShowDotFiles()
+    {
+        var newValue = !ActiveBrowser.ShowDotFiles;
+        foreach (var tab in Tabs)
+        {
+            tab.LeftBrowser.ShowDotFiles = newValue;
+            tab.RightBrowser.ShowDotFiles = newValue;
+        }
+        _locations.ShowDotFiles = newValue;
+        _settingsService?.Save(_locations);
+        OnPropertyChanged(nameof(ShowDotFiles));
+    }
+
+    partial void OnShowStatusMessagesChanged(bool value)
+    {
+        foreach (var tab in Tabs)
+        {
+            tab.LeftBrowser.ShowStatusMessages = value;
+            tab.RightBrowser.ShowStatusMessages = value;
+        }
+        _locations.ShowStatusMessages = value;
+        PersistUiSettings();
+    }
+
+    [RelayCommand]
+    public void ToggleShowStatusMessages()
+    {
+        ShowStatusMessages = !ShowStatusMessages;
+    }
+
+    private bool CanOpen() => !_dialogBusy && !ActiveBrowser.IsBusy && ActiveBrowser.SelectedItems.Count == 1;
+    private bool CanNewFolder() => _dialogs is not null && !_dialogBusy && !ActiveBrowser.IsBusy && !string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath);
+    private bool CanRename() => _dialogs is not null && !_dialogBusy && ActiveBrowser.CanRename;
+    private bool CanDelete() => _dialogs is not null && !_dialogBusy && ActiveBrowser.CanOperateOnSelection;
+    private bool CanProperties() => _dialogs is not null && !_dialogBusy && !ActiveBrowser.IsBusy && ActiveBrowser.SelectedItems.Count == 1;
+    private void UpdateCommands()
+    {
+        OpenCommand.NotifyCanExecuteChanged();
+        NewFolderCommand.NotifyCanExecuteChanged();
+        RenameCommand.NotifyCanExecuteChanged();
+        DeleteCommand.NotifyCanExecuteChanged();
+        PermanentlyDeleteCommand.NotifyCanExecuteChanged();
+        PropertiesCommand.NotifyCanExecuteChanged();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanOpen))]
+    private async Task OpenAsync()
+    {
+        var browser = ActiveBrowser;
+        var item = browser.SelectedItems.SingleOrDefault();
+        if (item is not null) await OpenItemAsync(browser, item);
+    }
+
+    public async Task OpenItemAsync(FileBrowserViewModel browser, FileSystemObject item)
+    {
+        if (browser != LeftBrowser && (browser != RightBrowser || !IsDualPaneVisible)) return;
+        ActivateBrowser(browser);
+        var path = item.Path;
+        var isFolder = item.IsFolder;
+        try
+        {
+            if (isFolder) await browser.NavigateToAsync(path);
+            else await _shellOpen.OpenAsync(path);
+        }
+        catch (Exception ex) { browser.StatusMessage = $"Unable to open item: {ex.Message}"; }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanNewFolder))]
+    private async Task NewFolderAsync()
+    {
+        var browser = ActiveBrowser;
+        var parent = browser.CurrentPath;
+        await WithDialogAsync(browser, () => _dialogs!.EditNameAsync("New folder", "New folder", "Create",
+            name => browser.CreateFolderInAsync(parent, name)));
+    }
+
+    [RelayCommand(CanExecute = nameof(CanRename))]
+    private async Task RenameAsync()
+    {
+        var browser = ActiveBrowser;
+        var selected = browser.SelectedItems.SingleOrDefault();
+        if (selected is null) return;
+        var path = selected.Path;
+        var name = selected.Name;
+        await WithDialogAsync(browser, () => _dialogs!.EditNameAsync("Rename", name, "Rename",
+            newName => browser.RenameItemAsync(path, newName)));
+    }
+
+    [RelayCommand(CanExecute = nameof(CanDelete))]
+    private async Task DeleteAsync()
+    {
+        var browser = ActiveBrowser;
+        var paths = browser.SelectedItems.Select(item => item.Path).Distinct(StringComparer.Ordinal).ToArray();
+        if (paths.Length == 0) return;
+        await WithDialogAsync(browser, () => browser.DeleteItemsAsync(paths));
+    }
+
+    [RelayCommand(CanExecute = nameof(CanDelete))]
+    private async Task PermanentlyDeleteAsync()
+    {
+        var browser = ActiveBrowser;
+        var paths = browser.SelectedItems.Select(item => item.Path).Distinct(PathSafety.Comparer).ToArray();
+        if (paths.Length == 0) return;
+        await WithDialogAsync(browser, async () =>
+        {
+            if (await _dialogs!.ConfirmPermanentDeleteAsync(paths))
+                await browser.DeleteItemsPermanentlyAsync(paths);
+        });
+    }
+
+    [RelayCommand(CanExecute = nameof(CanProperties))]
+    private async Task PropertiesAsync()
+    {
+        var browser = ActiveBrowser;
+        var selected = browser.SelectedItems.SingleOrDefault();
+        if (selected is not null)
+            await WithDialogAsync(browser, () => _dialogs!.ShowPropertiesAsync(selected.Path));
+    }
+
+    private async Task WithDialogAsync(FileBrowserViewModel browser, Func<Task> action)
+    {
+        if (_dialogs is null || _dialogBusy) return;
+        _dialogBusy = true;
+        UpdateCommands();
+        try { await action(); }
+        catch (Exception ex)
+        {
+            browser.StatusMessage = ex.Message;
+            try { await _dialogs.ShowMessageAsync("Operation failed", ex.Message); }
+            catch (Exception dialogError) { browser.StatusMessage = $"{ex.Message} ({dialogError.Message})"; }
+        }
+        finally { _dialogBusy = false; UpdateCommands(); }
+    }
+}
