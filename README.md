@@ -171,3 +171,8 @@ File operations target the focused folder pane rather than text editors. Address
 | Cancel address/search editing | `Escape` in editor | `Escape` in editor |
 
 On macOS, Control aliases are also recognized for the primary-modifier shortcuts. Keyboard actions use the focused folder pane and do not intercept text-editing shortcuts. Shortcut declarations and headless assertions are not a substitute for target-platform interaction testing.
+
+## License
+
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+
