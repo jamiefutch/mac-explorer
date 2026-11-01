@@ -1,0 +1,215 @@
+#!/bin/bash
+
+# Mac Explorer Packaging Script
+# Builds a release .app bundle and wraps it in a DMG installer
+# with an "Applications" alias so users can drag-and-drop to install.
+#
+# Usage: ./buildscripts/package.sh [osx-arm64|osx-x64] [--pkg-only] [--dmg-only]
+
+set -e
+
+export DOTNET_CLI_HOME="${DOTNET_CLI_HOME:-$HOME}"
+export DOTNET_CLI_TELEMETRY_OPTOUT=1
+export AVALONIA_TELEMETRY_OPTOUT=1
+export AVALONIA_DISABLE_TELEMETRY=1
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
+cd "$PROJECT_ROOT"
+
+PKG_ONLY=false
+DMG_ONLY=false
+RID=""
+
+for arg in "$@"; do
+  case "$arg" in
+    --pkg-only)
+      PKG_ONLY=true
+      ;;
+    --dmg-only)
+      DMG_ONLY=true
+      ;;
+    osx-arm64|osx-x64)
+      RID="$arg"
+      ;;
+    *)
+      if [ -z "$RID" ]; then
+        RID="$arg"
+      fi
+      ;;
+  esac
+done
+
+RID="${RID:-osx-arm64}"
+VERSION="1.0.0"
+BUNDLE_ID="com.macexplorer.app"
+RAW_DIR="artifacts/publish/$RID/raw"
+PUBLISH_DIR="artifacts/publish/$RID"
+STAGING_DIR="artifacts/dmg-staging"
+PKG_STAGING="artifacts/pkg-staging"
+APP_NAME="MacExplorer.app"
+DMG_NAME="MacExplorer-$VERSION-$(echo "$RID" | sed 's/osx-//').dmg"
+PKG_NAME="MacExplorer-$VERSION-$(echo "$RID" | sed 's/osx-//').pkg"
+ICON="src/MacExplorer/Assets/MacExplorer.icns"
+
+echo "Packaging Mac Explorer $VERSION for $RID..."
+
+# Clean previous outputs
+rm -rf "$PUBLISH_DIR" "$STAGING_DIR" "$PKG_STAGING"
+mkdir -p "$RAW_DIR" "$STAGING_DIR" artifacts
+
+# Publish self-contained release
+echo "Publishing..."
+dotnet publish src/MacExplorer/MacExplorer.csproj \
+  --configuration Release \
+  --runtime "$RID" \
+  --self-contained true \
+  --output "$RAW_DIR"
+
+# Assemble the .app bundle
+echo "Assembling $APP_NAME..."
+BUNDLE="$PUBLISH_DIR/$APP_NAME"
+MACOS_DIR="$BUNDLE/Contents/MacOS"
+RES_DIR="$BUNDLE/Contents/Resources"
+mkdir -p "$MACOS_DIR" "$RES_DIR"
+
+# Everything in the publish output goes beside the executable (standard for
+# self-contained .NET bundles); strip symbols to slim the bundle.
+cp -R "$RAW_DIR/"* "$MACOS_DIR/"
+rm -f "$MACOS_DIR"/*.pdb
+rm -rf "$RAW_DIR"
+
+cat > "$BUNDLE/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>Mac Explorer</string>
+  <key>CFBundleDisplayName</key>
+  <string>Mac Explorer</string>
+  <key>CFBundleIdentifier</key>
+  <string>$BUNDLE_ID</string>
+  <key>CFBundleVersion</key>
+  <string>$VERSION</string>
+  <key>CFBundleShortVersionString</key>
+  <string>$VERSION</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleExecutable</key>
+  <string>MacExplorer</string>
+  <key>CFBundleIconFile</key>
+  <string>MacExplorer</string>
+  <key>CFBundleIconName</key>
+  <string>MacExplorer</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>14.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>
+PLIST
+
+cp "$ICON" "$RES_DIR/MacExplorer.icns"
+
+# Clean up any metadata/AppleDouble files before signing
+find "$BUNDLE" -name ".DS_Store" -delete 2>/dev/null || true
+find "$BUNDLE" -name "._*" -delete 2>/dev/null || true
+
+# Ad-hoc sign (required for Gatekeeper on Apple Silicon; replace with
+# a Developer ID identity for distribution outside the App Store)
+echo "Signing (ad-hoc)..."
+codesign --force --deep --sign - "$BUNDLE"
+codesign --verify --deep --strict --verbose=2 "$BUNDLE"
+
+# Build native macOS installer package (.pkg) that installs or updates in-place
+if [ "$DMG_ONLY" != true ]; then
+  echo "Creating PKG installer..."
+  PKG_ROOT="$PKG_STAGING/root"
+  PKG_SCRIPTS="$PKG_STAGING/scripts"
+
+  rm -rf "$PKG_STAGING"
+  mkdir -p "$PKG_ROOT/Applications" "$PKG_SCRIPTS"
+  cp -R "$BUNDLE" "$PKG_ROOT/Applications/"
+
+  # Preinstall script: gracefully quit any running instance of MacExplorer before replacing files
+  cat > "$PKG_SCRIPTS/preinstall" <<'PREINSTALL'
+#!/bin/bash
+if pgrep -x "MacExplorer" >/dev/null 2>&1; then
+  echo "Closing running MacExplorer instance for upgrade..."
+  pkill -x "MacExplorer" 2>/dev/null || true
+  for i in {1..10}; do
+    if ! pgrep -x "MacExplorer" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.5
+  done
+  if pgrep -x "MacExplorer" >/dev/null 2>&1; then
+    pkill -9 -x "MacExplorer" 2>/dev/null || true
+  fi
+fi
+exit 0
+PREINSTALL
+  chmod +x "$PKG_SCRIPTS/preinstall"
+
+  # Postinstall script: clear quarantine and register with LaunchServices
+  cat > "$PKG_SCRIPTS/postinstall" <<'POSTINSTALL'
+#!/bin/bash
+TARGET="/Applications/MacExplorer.app"
+if [ -d "$TARGET" ]; then
+  xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null || true
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$TARGET" 2>/dev/null || true
+fi
+exit 0
+POSTINSTALL
+  chmod +x "$PKG_SCRIPTS/postinstall"
+
+  rm -f "artifacts/$PKG_NAME"
+  pkgbuild \
+    --root "$PKG_ROOT" \
+    --scripts "$PKG_SCRIPTS" \
+    --identifier "$BUNDLE_ID" \
+    --version "$VERSION" \
+    --install-location "/" \
+    "artifacts/$PKG_NAME" 2> >(grep -v "write: Permission denied" >&2)
+
+  rm -rf "$PKG_STAGING"
+fi
+
+DMG_CREATED=false
+if [ "$PKG_ONLY" != true ]; then
+  # Stage the DMG contents
+  cp -R "$BUNDLE" "$STAGING_DIR/"
+  ln -s /Applications "$STAGING_DIR/Applications"
+
+  # Create the DMG
+  echo "Creating DMG..."
+  rm -f "artifacts/$DMG_NAME"
+  if create-dmg \
+    --volname "Mac Explorer" \
+    --window-size 640 400 \
+    --icon "$APP_NAME" 170 190 \
+    --app-drop-link 470 190 \
+    --hide-extension "$APP_NAME" \
+    "artifacts/$DMG_NAME" \
+    "$STAGING_DIR" 2>/dev/null; then
+    DMG_CREATED=true
+  else
+    echo "Note: create-dmg skipped or restricted (hdiutil virtual disk operations require unsandboxed execution)."
+  fi
+
+  rm -rf "$STAGING_DIR"
+fi
+
+echo ""
+echo "Done! Packaged Mac Explorer $VERSION for $RID:"
+if [ "$DMG_ONLY" != true ] && [ -f "artifacts/$PKG_NAME" ]; then
+  echo "  - PKG installer (installs/updates in-place): artifacts/$PKG_NAME"
+fi
+if [ "$PKG_ONLY" != true ] && [ "$DMG_CREATED" = true ]; then
+  echo "  - DMG installer (drag-and-drop):           artifacts/$DMG_NAME"
+fi
+echo ""
+echo "To install or update:"
+echo "  - Open artifacts/$PKG_NAME to install or upgrade via macOS Installer"
+echo "  - Or run: ./buildscripts/install.sh $RID"

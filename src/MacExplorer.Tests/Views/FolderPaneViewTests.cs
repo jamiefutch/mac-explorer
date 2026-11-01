@@ -1,0 +1,380 @@
+using System;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using MacExplorer.Converters;
+using MacExplorer.Models;
+using MacExplorer.Views;
+using SkiaSharp;
+using Xunit;
+
+namespace MacExplorer.Tests.Views;
+
+public class FolderPaneViewTests
+{
+    [AvaloniaFact]
+    public void IconThumbnailLoadsSupportedImagesAndIgnoresOtherFiles()
+    {
+        using var directory = new TemporaryDirectory();
+        var imagePath = directory.File("preview.png");
+        using (var bitmap = new SKBitmap(1, 1))
+        using (var image = SKImage.FromBitmap(bitmap))
+        using (var png = image.Encode(SKEncodedImageFormat.Png, 100))
+            File.WriteAllBytes(imagePath, png.ToArray());
+        Assert.True(File.Exists(imagePath));
+        using var directThumbnail = new Bitmap(imagePath);
+        var textPath = directory.File("notes.txt");
+        var converter = new FileThumbnailConverter();
+
+        using var thumbnail = converter.Convert(imagePath, typeof(Bitmap), null, CultureInfo.InvariantCulture) as Bitmap;
+
+        Assert.NotNull(thumbnail);
+        Assert.Null(converter.Convert(textPath, typeof(Bitmap), null, CultureInfo.InvariantCulture));
+        Assert.True(new FileItem(imagePath).HasImagePreview);
+        Assert.False(new FileItem(textPath).HasImagePreview);
+    }
+
+    [AvaloniaFact]
+    public async Task IconViewShowsImageThumbnailsAndFileIconsForOtherItems()
+    {
+        using var directory = new TemporaryDirectory();
+        var imagePath = directory.File("preview.png");
+        using (var bitmap = new SKBitmap(1, 1))
+        using (var image = SKImage.FromBitmap(bitmap))
+        using (var png = image.Encode(SKEncodedImageFormat.Png, 100))
+            File.WriteAllBytes(imagePath, png.ToArray());
+        var textPath = directory.File("notes.txt");
+
+        var fixture = new ExplorerFixture();
+        var browser = fixture.Browser();
+        fixture.Listings[fixture.Root] = new FileSystemObject[] { new FileItem(imagePath), new FileItem(textPath) };
+        await browser.NavigateToAsync(fixture.Root);
+
+        var pane = new FolderPaneView { DataContext = browser, ViewModeIndex = 2 };
+        var window = new Window { Width = 900, Height = 500, Content = pane };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+
+            var icons = pane.FindControl<ListBox>("Icons")!;
+            var thumbnail = icons.GetVisualDescendants().OfType<Image>().Single(image => image.IsVisible);
+
+            Assert.IsType<Bitmap>(thumbnail.Source);
+            Assert.Single(icons.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Where(path => path.IsVisible));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task MultiSelectionSurvivesAllPresentationsAndHiddenSelectorsCannotClearIt()
+    {
+        var f = new ExplorerFixture();
+        var browser = f.Browser();
+        var first = f.File("one.txt");
+        var second = f.File("two.txt");
+        f.Listings[f.Root] = new FileSystemObject[] { first, second };
+        await browser.NavigateToAsync(f.Root);
+        var pane = new FolderPaneView { DataContext = browser };
+        var window = new Window { Width = 900, Height = 500, Content = pane };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var details = pane.FindControl<DataGrid>("Details")!;
+            var list = pane.FindControl<ListBox>("List")!;
+            var icons = pane.FindControl<ListBox>("Icons")!;
+            details.SelectedItems.Add(first);
+            details.SelectedItems.Add(second);
+            Assert.Equal(2, browser.SelectedItemCount);
+            pane.ViewModeIndex = 1;
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(details.IsVisible);
+            Assert.True(list.IsVisible);
+            Assert.Equal(2, list.SelectedItems!.Count);
+            Assert.Empty(details.SelectedItems);
+            Assert.Equal(2, browser.SelectedItemCount);
+            pane.ViewModeIndex = 2;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(icons.IsVisible);
+            Assert.False(list.IsVisible);
+            Assert.Equal(2, icons.SelectedItems!.Count);
+            Assert.Empty(list.SelectedItems!);
+            icons.SelectedItems.Remove(first);
+            Assert.Same(second, browser.SelectedFile);
+            // Selection in a hidden view is not authoritative.
+            list.SelectedItems!.Add(first);
+            list.SelectedItems.Clear();
+            Assert.Same(second, browser.SelectedFile);
+            pane.ViewModeIndex = 0;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Same(second, Assert.Single(details.SelectedItems.Cast<FileSystemObject>()));
+            Assert.Empty(icons.SelectedItems!);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task RefreshRebindsRetainedSelectionToNewInstancesInVisiblePresentation()
+    {
+        var f = new ExplorerFixture();
+        var browser = f.Browser();
+        var first = f.File("keep.txt");
+        f.Listings[f.Root] = new FileSystemObject[] { first };
+        await browser.NavigateToAsync(f.Root);
+        var pane = new FolderPaneView { DataContext = browser, ViewModeIndex = 1 };
+        var window = new Window { Width = 900, Height = 500, Content = pane };
+        try
+        {
+            window.Show();
+            browser.SetSelectedItems(new[] { first });
+            Dispatcher.UIThread.RunJobs();
+            var replacement = f.File("keep.txt");
+            f.Listings[f.Root] = new FileSystemObject[] { replacement };
+            await browser.RefreshCommand.ExecuteAsync(null);
+            Dispatcher.UIThread.RunJobs();
+            var list = pane.FindControl<ListBox>("List")!;
+            Assert.Same(replacement, browser.SelectedFile);
+            Assert.Same(replacement, Assert.Single(list.SelectedItems!.Cast<FileSystemObject>()));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task DetailsHasRealColumnHeadersAndFolderFirstSortWithoutMutatingSource()
+    {
+        var f = new ExplorerFixture();
+        var browser = f.Browser();
+        var file = f.File("a.txt");
+        var folder = new DirectoryItem(f.Folder("z-folder"));
+        f.Listings[f.Root] = new FileSystemObject[] { file, folder };
+        await browser.NavigateToAsync(f.Root);
+        var pane = new FolderPaneView { DataContext = browser };
+        var window = new Window { Width = 1000, Height = 500, Content = pane };
+        try
+        {
+            window.Show();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            var details = pane.FindControl<DataGrid>("Details")!;
+            Assert.Equal(new[] { "Name", "Date modified", "Type", "Size" }, details.Columns.Select(c => c.Header?.ToString()));
+            Assert.Equal(DataGridHeadersVisibility.Column, details.HeadersVisibility);
+            Assert.True(details.CanUserResizeColumns);
+            Assert.True(details.CanUserSortColumns);
+            Assert.True(details.Bounds.Width > 500);
+            Assert.True(details.Bounds.Height > 100);
+            var renderedHeaders = details.GetVisualDescendants().OfType<DataGridColumnHeader>().Where(h => h.IsVisible).ToArray();
+            Assert.True(renderedHeaders.Length >= 4, "DataGrid Fluent template must materialize the four headers.");
+            Assert.All(renderedHeaders, header => Assert.True(header.Bounds.Height >= 30));
+            Assert.Same(folder, details.ItemsSource.Cast<FileSystemObject>().First());
+            Assert.Same(file, browser.Files[0]);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(0, "Details")]
+    [InlineData(1, "List")]
+    [InlineData(2, "Icons")]
+    public void EmptyPaneKeyboardEntryAndPresentationSwitchKeepFocus(int mode, string name)
+    {
+        var pane = new FolderPaneView { DataContext = new ExplorerFixture().Browser(), ViewModeIndex = mode };
+        var window = new Window { Width = 900, Height = 500, Content = pane };
+        var activations = 0;
+        pane.Activated += (_, _) => activations++;
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(pane.Focus(Avalonia.Input.NavigationMethod.Tab));
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(pane.FindControl<Control>(name)!.IsKeyboardFocusWithin);
+            Assert.True(activations > 0);
+            foreach (var (nextMode, nextName) in new[] { (0, "Details"), (1, "List"), (2, "Icons") })
+            {
+                pane.ViewModeIndex = nextMode;
+                Dispatcher.UIThread.RunJobs();
+                Assert.True(pane.FindControl<Control>(nextName)!.IsKeyboardFocusWithin);
+            }
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task JumpToLetterSelectsNextMatchingItemAndCycles()
+    {
+        var f = new ExplorerFixture();
+        var browser = f.Browser();
+        var apple = f.File("apple.txt");
+        var archive = f.File("archive.zip");
+        var avocado = f.File("avocado.png");
+        var banana = f.File("banana.txt");
+        f.Listings[f.Root] = new FileSystemObject[] { apple, archive, avocado, banana };
+        await browser.NavigateToAsync(f.Root);
+
+        var pane = new FolderPaneView { DataContext = browser, ViewModeIndex = 0 };
+        var window = new Window { Width = 900, Height = 500, Content = pane };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var details = pane.FindControl<DataGrid>("Details")!;
+            Assert.True(details.Focus());
+            Dispatcher.UIThread.RunJobs();
+
+            // Press 'a' -> should select first item starting with 'a' (apple)
+            window.KeyPressQwerty(PhysicalKey.A, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.A, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("apple.txt", browser.SelectedFile?.Name);
+
+            // Press 'a' -> should select next item starting with 'a' (archive)
+            window.KeyPressQwerty(PhysicalKey.A, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.A, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("archive.zip", browser.SelectedFile?.Name);
+
+            // Press 'a' -> should select next item starting with 'a' (avocado)
+            window.KeyPressQwerty(PhysicalKey.A, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.A, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("avocado.png", browser.SelectedFile?.Name);
+
+            // Press 'a' -> should cycle back to apple.txt
+            window.KeyPressQwerty(PhysicalKey.A, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.A, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("apple.txt", browser.SelectedFile?.Name);
+
+            // Press 'b' -> should select banana.txt
+            window.KeyPressQwerty(PhysicalKey.B, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.B, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("banana.txt", browser.SelectedFile?.Name);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task ShiftArrowDownAndUpExtendsAndShrinksSelectionRange()
+    {
+        var f = new ExplorerFixture();
+        var browser = f.Browser();
+        var file0 = f.File("file0.txt");
+        var file1 = f.File("file1.txt");
+        var file2 = f.File("file2.txt");
+        var file3 = f.File("file3.txt");
+        var file4 = f.File("file4.txt");
+        f.Listings[f.Root] = new FileSystemObject[] { file0, file1, file2, file3, file4 };
+        await browser.NavigateToAsync(f.Root);
+
+        var pane = new FolderPaneView { DataContext = browser, ViewModeIndex = 0 };
+        var window = new Window { Width = 900, Height = 500, Content = pane };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var details = pane.FindControl<DataGrid>("Details")!;
+            Assert.True(details.Focus());
+            browser.SetSelectedItems(new[] { file1 });
+            Dispatcher.UIThread.RunJobs();
+
+            // Press Shift+Down -> expands selection to file1 and file2
+            window.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.Shift);
+            window.KeyReleaseQwerty(PhysicalKey.ArrowDown, RawInputModifiers.Shift);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(2, browser.SelectedItemCount);
+            Assert.Contains(file1, browser.SelectedItems);
+            Assert.Contains(file2, browser.SelectedItems);
+
+            // Press Shift+Down -> expands selection to file1, file2, file3
+            window.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.Shift);
+            window.KeyReleaseQwerty(PhysicalKey.ArrowDown, RawInputModifiers.Shift);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(3, browser.SelectedItemCount);
+            Assert.Contains(file3, browser.SelectedItems);
+
+            // Press Shift+Up -> shrinks selection back to file1 and file2
+            window.KeyPressQwerty(PhysicalKey.ArrowUp, RawInputModifiers.Shift);
+            window.KeyReleaseQwerty(PhysicalKey.ArrowUp, RawInputModifiers.Shift);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(2, browser.SelectedItemCount);
+            Assert.DoesNotContain(file3, browser.SelectedItems);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task ArrowDownOnUnselectedPaneSelectsFirstItem()
+    {
+        var f = new ExplorerFixture();
+        var browser = f.Browser();
+        var file0 = f.File("file0.txt");
+        var file1 = f.File("file1.txt");
+        f.Listings[f.Root] = new FileSystemObject[] { file0, file1 };
+        await browser.NavigateToAsync(f.Root);
+
+        var pane = new FolderPaneView { DataContext = browser, ViewModeIndex = 0 };
+        var window = new Window { Width = 900, Height = 500, Content = pane };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var details = pane.FindControl<DataGrid>("Details")!;
+            Assert.True(details.Focus());
+            Assert.Empty(browser.SelectedItems);
+
+            // Press Down arrow -> selects first item
+            window.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("file0.txt", browser.SelectedFile?.Name);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task DoubleClickItemTriggersOpenRequested()
+    {
+        var f = new ExplorerFixture();
+        var browser = f.Browser();
+        var file0 = f.File("file0.txt");
+        f.Listings[f.Root] = new FileSystemObject[] { file0 };
+        await browser.NavigateToAsync(f.Root);
+
+        var pane = new FolderPaneView { DataContext = browser, ViewModeIndex = 1 };
+        var window = new Window { Width = 900, Height = 500, Content = pane };
+        FileSystemObject? opened = null;
+        pane.OpenRequested += (_, e) => opened = e.Item;
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var list = pane.FindControl<ListBox>("List")!;
+            Assert.True(list.Focus());
+
+            var container = list.ContainerFromIndex(0) as ListBoxItem;
+            Assert.NotNull(container);
+
+            var pointer = new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, true);
+            var properties = new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed);
+            var args = new PointerPressedEventArgs(container, pointer, container, new Point(5, 5), 0, properties, KeyModifiers.None, 2);
+            container.RaiseEvent(args);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Same(file0, opened);
+        }
+        finally { window.Close(); }
+    }
+}

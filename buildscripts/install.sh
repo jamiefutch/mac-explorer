@@ -1,0 +1,134 @@
+#!/bin/bash
+
+# Installs or updates Mac Explorer in /Applications.
+# Automatically detects existing installs, terminates any running instance safely,
+# and installs the latest packaged app bundle or native PKG installer.
+#
+# Usage:
+#   ./buildscripts/install.sh [osx-arm64|osx-x64] [--pkg] [--user]
+#
+# Options:
+#   osx-arm64 | osx-x64  Target architecture (default: osx-arm64)
+#   --pkg                Install via native macOS installer package (.pkg)
+#   --user               Install to ~/Applications instead of /Applications
+
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
+cd "$PROJECT_ROOT"
+
+USE_PKG=false
+USER_INSTALL=false
+RID=""
+
+for arg in "$@"; do
+  case "$arg" in
+    --pkg)
+      USE_PKG=true
+      ;;
+    --user)
+      USER_INSTALL=true
+      ;;
+    osx-arm64|osx-x64)
+      RID="$arg"
+      ;;
+    *)
+      if [ -z "$RID" ]; then
+        RID="$arg"
+      fi
+      ;;
+  esac
+done
+
+RID="${RID:-osx-arm64}"
+APP_NAME="MacExplorer.app"
+APP_PATH="artifacts/publish/$RID/$APP_NAME"
+
+if [ "$USER_INSTALL" = true ]; then
+  INSTALL_DIR="$HOME/Applications"
+else
+  INSTALL_DIR="/Applications"
+fi
+TARGET="$INSTALL_DIR/$APP_NAME"
+
+# Build/package if the app bundle is missing
+if [ ! -d "$APP_PATH" ]; then
+  echo "App bundle not found at $APP_PATH."
+  echo "Running ./buildscripts/package.sh $RID first..."
+  ./buildscripts/package.sh "$RID"
+fi
+
+if [ ! -d "$APP_PATH" ]; then
+  echo "Error: Failed to find or assemble $APP_PATH."
+  exit 1
+fi
+
+NEW_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_PATH/Contents/Info.plist" 2>/dev/null || echo "1.0.0")
+
+# Stop running instance if open
+if pgrep -x "MacExplorer" >/dev/null 2>&1; then
+  echo "MacExplorer is currently running."
+  echo "Closing running instance to allow install/update..."
+  pkill -x "MacExplorer" 2>/dev/null || true
+  for i in {1..10}; do
+    if ! pgrep -x "MacExplorer" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.5
+  done
+  if pgrep -x "MacExplorer" >/dev/null 2>&1; then
+    echo "Force terminating running MacExplorer instance..."
+    pkill -9 -x "MacExplorer" 2>/dev/null || true
+    sleep 0.5
+  fi
+fi
+
+if [ "$USE_PKG" = true ]; then
+  ARCH_SUFFIX="$(echo "$RID" | sed 's/osx-//')"
+  PKG_PATH="artifacts/MacExplorer-$NEW_VERSION-$ARCH_SUFFIX.pkg"
+  if [ ! -f "$PKG_PATH" ]; then
+    echo "PKG not found at $PKG_PATH. Running package.sh..."
+    ./buildscripts/package.sh "$RID"
+  fi
+  echo "Installing via macOS Installer package: $PKG_PATH ..."
+  sudo installer -pkg "$PKG_PATH" -target /
+else
+  if [ -d "$TARGET" ]; then
+    OLD_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$TARGET/Contents/Info.plist" 2>/dev/null || echo "unknown")
+    echo "Existing installation detected at $TARGET (version: $OLD_VERSION)."
+    echo "Updating to version $NEW_VERSION ..."
+
+    # Safe atomic replacement: copy to temp directory in /Applications then swap
+    TMP_TARGET="$INSTALL_DIR/$APP_NAME.install.tmp.$$"
+    rm -rf "$TMP_TARGET"
+
+    if ! ditto "$APP_PATH" "$TMP_TARGET" 2>/dev/null; then
+      echo "Error: Unable to write to $INSTALL_DIR."
+      echo "Try running with sudo (e.g. sudo ./buildscripts/install.sh $RID) or use --user (install to ~/Applications)."
+      exit 1
+    fi
+
+    rm -rf "$TARGET"
+    mv "$TMP_TARGET" "$TARGET"
+    echo "Successfully updated MacExplorer ($OLD_VERSION -> $NEW_VERSION)."
+  else
+    echo "Performing fresh install of MacExplorer $NEW_VERSION to $TARGET ..."
+    if ! ditto "$APP_PATH" "$TARGET" 2>/dev/null; then
+      echo "Error: Unable to write to $INSTALL_DIR."
+      echo "Try running with sudo (e.g. sudo ./buildscripts/install.sh $RID) or use --user (install to ~/Applications)."
+      exit 1
+    fi
+    echo "Successfully installed MacExplorer."
+  fi
+
+  # Clear quarantine attribute
+  xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null || true
+
+  # Refresh LaunchServices database
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$TARGET" 2>/dev/null || true
+fi
+
+echo ""
+echo "Installation complete!"
+echo "Launch with: open -a MacExplorer"

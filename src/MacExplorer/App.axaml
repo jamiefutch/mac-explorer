@@ -1,0 +1,23 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:fluent="using:Avalonia.Themes.Fluent"
+             x:Class="MacExplorer.App"
+             Name="Mac Explorer"
+             RequestedThemeVariant="Default">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="avares://MacExplorer/Styles/ExplorerResources.axaml" />
+      </ResourceDictionary.MergedDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+  <NativeMenu.Menu>
+    <NativeMenu>
+      <NativeMenuItem Header="About Mac Explorer…" Click="OnAboutClick" />
+    </NativeMenu>
+  </NativeMenu.Menu>
+  <Application.Styles>
+    <fluent:FluentTheme />
+    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml" />
+  </Application.Styles>
+</Application>
