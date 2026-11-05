@@ -334,7 +334,8 @@ public partial class MainWindow : Window
             ExplorerAction.PermanentDelete => vm.PermanentlyDeleteCommand,
             ExplorerAction.Undo => browser.UndoCommand, ExplorerAction.Redo => browser.RedoCommand,
             ExplorerAction.Properties => vm.PropertiesCommand,
-            ExplorerAction.NewFolder => vm.NewFolderCommand, _ => null
+            ExplorerAction.NewFolder => vm.NewFolderCommand,
+            ExplorerAction.ClearMessages => browser.ClearMessagesCommand, _ => null
         };
         if (command is not null) await ExplorerShortcuts.ExecuteAsync(command);
     }
@@ -401,6 +402,7 @@ public partial class MainWindow : Window
         _statusMessagesMenu = ActionMenu("Status Messages", ExplorerAction.ToggleStatusMessages);
         _statusMessagesMenu.ToggleType = NativeMenuItemToggleType.CheckBox;
         view.Items.Add(_statusMessagesMenu);
+        view.Items.Add(ActionMenu("Clear Messages", ExplorerAction.ClearMessages));
         view.Items.Add(ActionMenu("Refresh", ExplorerAction.Refresh));
         root.Items.Add(new NativeMenuItem("View") { Menu = view });
         NativeMenu.SetMenu(this, root);
@@ -437,7 +439,8 @@ public partial class MainWindow : Window
             ExplorerAction.Undo => browser.UndoCommand.CanExecute(null),
             ExplorerAction.Redo => browser.RedoCommand.CanExecute(null),
             ExplorerAction.Copy => browser.CopyCommand.CanExecute(null), ExplorerAction.Cut => browser.CutCommand.CanExecute(null),
-            ExplorerAction.Paste => browser.PasteCommand.CanExecute(null), _ => !browser.IsBusy
+            ExplorerAction.Paste => browser.PasteCommand.CanExecute(null),
+            ExplorerAction.ClearMessages => browser.ClearMessagesCommand.CanExecute(null), _ => !browser.IsBusy
         };
     }
     private void UpdateMenuState()

@@ -31,6 +31,7 @@ public class ExplorerShortcutsTests
     [InlineData(Key.M, KeyModifiers.Control | KeyModifiers.Shift, ExplorerAction.ToggleStatusMessages)]
     [InlineData(Key.F2, KeyModifiers.None, ExplorerAction.Rename)]
     [InlineData(Key.Back, KeyModifiers.None, ExplorerAction.Up)]
+    [InlineData(Key.Escape, KeyModifiers.None, ExplorerAction.ClearMessages)]
     public void ExactModifierCatalogResolvesExpectedAction(Key key, KeyModifiers modifiers, ExplorerAction expected)
     {
         Assert.True(ExplorerShortcuts.TryResolve(new KeyEventArgs { Key = key, KeyModifiers = modifiers }, out var action));

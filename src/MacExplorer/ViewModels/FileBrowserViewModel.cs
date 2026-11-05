@@ -55,6 +55,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     public bool HasOperationHistory => HasVisibleOperations;
     public bool HasCompletedOperations => ShowStatusMessages && OperationHistory.Any(op => !op.IsActive);
     public bool HasStatusMessage => ShowStatusMessages && !string.IsNullOrWhiteSpace(StatusMessage);
+    public bool HasDismissibleMessages => HasStatusMessage || HasCompletedOperations;
     public FileSystemObject? SelectedFile => SelectedItems.Count == 1 ? SelectedItems[0] : null;
     public DirectoryItem? SelectedDirectory => SelectedFile as DirectoryItem;
     public int SelectedItemCount => SelectedItems.Count;
@@ -135,12 +136,14 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(HasStatusMessage));
         ClearCompletedOperationsCommand.NotifyCanExecuteChanged();
         ClearStatusCommand.NotifyCanExecuteChanged();
+        ClearMessagesCommand.NotifyCanExecuteChanged();
     }
     partial void OnCurrentPathChanged(string value) => NotifyAvailability();
     partial void OnStatusMessageChanged(string value)
     {
         OnPropertyChanged(nameof(HasStatusMessage));
         ClearStatusCommand.NotifyCanExecuteChanged();
+        ClearMessagesCommand.NotifyCanExecuteChanged();
     }
     private void OnOperationHistoryChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
@@ -149,6 +152,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(HasOperationHistory));
         OnPropertyChanged(nameof(HasCompletedOperations));
         ClearCompletedOperationsCommand.NotifyCanExecuteChanged();
+        ClearMessagesCommand.NotifyCanExecuteChanged();
     }
     partial void OnSearchQueryChanged(string value)
     {
@@ -201,6 +205,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         CancelOperationCommand.NotifyCanExecuteChanged();
         ClearCompletedOperationsCommand.NotifyCanExecuteChanged();
         ClearStatusCommand.NotifyCanExecuteChanged();
+        ClearMessagesCommand.NotifyCanExecuteChanged();
     }
 
     [RelayCommand(CanExecute = nameof(CanCancelOperation))]
@@ -306,6 +311,14 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     [RelayCommand(CanExecute = nameof(HasStatusMessage))]
     public void ClearStatus()
     {
+        StatusMessage = string.Empty;
+    }
+
+    /// <summary>Dismisses the status text and all completed operation cards; active operations keep running.</summary>
+    [RelayCommand(CanExecute = nameof(HasDismissibleMessages))]
+    public void ClearMessages()
+    {
+        ClearCompletedOperations();
         StatusMessage = string.Empty;
     }
 

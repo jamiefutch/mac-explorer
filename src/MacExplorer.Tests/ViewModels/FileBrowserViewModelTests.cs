@@ -230,6 +230,29 @@ public class FileBrowserViewModelTests
     }
 
     [AvaloniaFact]
+    public async Task ClearMessagesClearsStatusAndCompletedOperations()
+    {
+        var f = new ExplorerFixture();
+        var vm = f.Browser();
+        await vm.NavigateToAsync(f.Root);
+
+        Assert.False(vm.ClearMessagesCommand.CanExecute(null));
+
+        await vm.DeleteItemsAsync(new[] { f.File("remove.txt").Path });
+
+        Assert.True(vm.HasStatusMessage);
+        Assert.True(vm.HasCompletedOperations);
+        Assert.True(vm.ClearMessagesCommand.CanExecute(null));
+
+        vm.ClearMessagesCommand.Execute(null);
+
+        Assert.Equal(string.Empty, vm.StatusMessage);
+        Assert.Empty(vm.OperationHistory);
+        Assert.False(vm.HasCompletedOperations);
+        Assert.False(vm.ClearMessagesCommand.CanExecute(null));
+    }
+
+    [AvaloniaFact]
     public async Task WhenShowStatusMessagesIsFalseCompletedOperationsAndStatusMessagesAreHidden()
     {
         var f = new ExplorerFixture();
