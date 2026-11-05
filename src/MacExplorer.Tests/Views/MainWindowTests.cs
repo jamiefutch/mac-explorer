@@ -337,6 +337,56 @@ public class MainWindowTests
     }
 
     [AvaloniaFact]
+    public async Task EscapeClearsMessagesOnlyWhenNotEditing()
+    {
+        var f = new ExplorerFixture();
+        var left = f.Browser();
+        var right = f.Browser();
+        await left.NavigateToAsync(f.Root);
+        var vm = new MainWindowViewModel(left, new SidebarViewModel(), Mock.Of<IDualPaneService>(), left, right);
+        var window = new MainWindow(vm);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var leftPane = window.FindControl<FolderPaneView>("LeftPane")!;
+            var selector = leftPane.GetVisualDescendants().OfType<Control>()
+                .First(c => (c is DataGrid or ListBox) && c.IsEffectivelyVisible);
+            Assert.True(selector.Focus());
+
+            await left.DeleteItemsAsync(new[] { f.File("trash.txt").Path });
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(left.HasStatusMessage);
+            Assert.True(left.HasCompletedOperations);
+
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(string.Empty, left.StatusMessage);
+            Assert.Empty(left.OperationHistory);
+            Assert.False(left.HasCompletedOperations);
+
+            // While a text editor has focus, Escape belongs to the editor.
+            left.StatusMessage = "Still here";
+            var search = window.FindControl<TextBox>("SearchTextBox")!;
+            Assert.True(search.Focus());
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("Still here", left.StatusMessage);
+
+            // ComboBox focus also counts as editing; Escape must not clear.
+            var viewCombo = window.GetVisualDescendants().OfType<ComboBox>().First();
+            Assert.True(viewCombo.Focus());
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("Still here", left.StatusMessage);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public async Task ToggleStatusMessagesToolbarButtonTogglesSettingAndVisibility()
     {
         var f = new ExplorerFixture();

@@ -12,7 +12,7 @@ public enum ExplorerAction
     FocusAddress, FocusSearch, Back, Forward, Up, Refresh, Copy, Cut, Paste,
     SelectAll, Rename, NewFolder, Open, Delete, PermanentDelete, Undo, Redo,
     NewTab, CloseTab, NextTab, PreviousTab, NewWindow, Properties, ContextMenu,
-    ToggleHiddenFiles, ToggleStatusMessages
+    ToggleHiddenFiles, ToggleStatusMessages, ClearMessages
 }
 
 /// <summary>One exact-modifier shortcut catalog for execution and visible hints.</summary>
@@ -39,7 +39,8 @@ public static class ExplorerShortcuts
         ["NextTab"] = "Ctrl+Tab", ["PreviousTab"] = "Ctrl+Shift+Tab",
         ["NewWindow"] = $"{Primary}N", ["Properties"] = "Alt+Enter", ["ContextMenu"] = "Shift+F10",
         ["ToggleHiddenFiles"] = IsMacOS ? "⌘⇧." : "Ctrl+H",
-        ["ToggleStatusMessages"] = IsMacOS ? "⌘⇧M" : "Ctrl+Shift+M"
+        ["ToggleStatusMessages"] = IsMacOS ? "⌘⇧M" : "Ctrl+Shift+M",
+        ["ClearMessages"] = "Esc"
     };
 
     public static string GetHint(string action) => Hints.TryGetValue(action, out var hint) ? hint : string.Empty;
@@ -84,6 +85,7 @@ public static class ExplorerShortcuts
                 ? new KeyGesture(Key.OemPeriod, KeyModifiers.Meta | KeyModifiers.Shift)
                 : new KeyGesture(Key.H, KeyModifiers.Control),
             ExplorerAction.ToggleStatusMessages => new KeyGesture(Key.M, PrimaryModifiers | KeyModifiers.Shift),
+            ExplorerAction.ClearMessages => new KeyGesture(Key.Escape),
             _ => null
         };
     }
@@ -179,7 +181,7 @@ public static class ExplorerShortcuts
         {
             Key.F5 => ExplorerAction.Refresh, Key.F2 => ExplorerAction.Rename,
             Key.Enter => ExplorerAction.Open, Key.Delete when !IsMacOS => ExplorerAction.Delete,
-            Key.Back => ExplorerAction.Up, _ => null
+            Key.Back => ExplorerAction.Up, Key.Escape => ExplorerAction.ClearMessages, _ => null
         };
         if (plain is not { } result) return false;
         action = result;
