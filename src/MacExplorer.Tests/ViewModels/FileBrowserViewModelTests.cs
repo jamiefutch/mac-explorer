@@ -325,6 +325,7 @@ public class FileBrowserViewModelTests
         var f = new ExplorerFixture();
         var vm = f.Browser();
         await vm.NavigateToAsync(f.Root);
+        await vm.NavigateToAsync(f.Folder("first"));
         vm.SetSelectedItems(new[] { f.File("selected.txt") });
         await f.Clipboard.Object.CopyAsync(new[] { f.File("copied.txt").Path });
         var completion = new TaskCompletionSource<IEnumerable<object>>();
@@ -336,7 +337,9 @@ public class FileBrowserViewModelTests
         Assert.True(vm.IsBusy);
         Assert.True(vm.IsWorking);
         Assert.False(vm.CanGoUp);
-        Assert.False(vm.CanGoBack);
+        // History stays available while busy: Back/Forward presses queue instead of dropping.
+        Assert.True(vm.CanGoBack);
+        Assert.True(vm.GoBackCommand.CanExecute(null));
         Assert.False(vm.CanOperateOnSelection);
         Assert.False(vm.CanRename);
         Assert.False(vm.CanPaste);
@@ -410,6 +413,88 @@ public class FileBrowserViewModelTests
         await vm.NavigateToAsync(f.Folder("missing"));
         await vm.GoBackCommand.ExecuteAsync(null);
         Assert.Equal(a, vm.CurrentPath);
+    }
+
+    [AvaloniaFact]
+    public async Task BackAndForwardRestoreEachFoldersPriorSelectionAndRequestReveal()
+    {
+        var f = new ExplorerFixture();
+        var vm = f.Browser();
+        var a = f.Folder("A");
+        var b = f.Folder("B");
+        var picked = f.File("A/picked.txt");
+        var also = f.File("A/also.txt");
+        f.Listings[a] = new FileSystemObject[] { picked, also, f.File("A/unselected.txt") };
+        var chosen = f.File("B/chosen.txt");
+        f.Listings[b] = new FileSystemObject[] { chosen };
+        await vm.NavigateToAsync(a);
+        vm.SetSelectedItems(new[] { picked, also });
+        await vm.NavigateToAsync(b);
+        Assert.Empty(vm.SelectedItems);
+        vm.SetSelectedItems(new[] { chosen });
+        var reveals = 0;
+        vm.RevealSelectionRequested += (_, _) => reveals++;
+
+        await vm.GoBackCommand.ExecuteAsync(null);
+
+        Assert.Equal(a, vm.CurrentPath);
+        Assert.Equal(new[] { picked.Path, also.Path }, vm.SelectedItems.Select(x => x.Path));
+        Assert.Equal(1, reveals);
+
+        await vm.GoForwardCommand.ExecuteAsync(null);
+
+        Assert.Equal(b, vm.CurrentPath);
+        Assert.Same(chosen, Assert.Single(vm.SelectedItems));
+        Assert.Equal(2, reveals);
+    }
+
+    [AvaloniaFact]
+    public async Task BackSelectsNothingAndDoesNotRevealWhenThePriorSelectionNoLongerExists()
+    {
+        var f = new ExplorerFixture();
+        var vm = f.Browser();
+        var a = f.Folder("A");
+        var b = f.Folder("B");
+        var gone = f.File("A/gone.txt");
+        f.Listings[a] = new FileSystemObject[] { gone };
+        await vm.NavigateToAsync(a);
+        vm.SetSelectedItems(new[] { gone });
+        await vm.NavigateToAsync(b);
+        // The previously selected item was deleted while away.
+        f.Listings[a] = new FileSystemObject[] { f.File("A/new.txt") };
+        var revealed = false;
+        vm.RevealSelectionRequested += (_, _) => revealed = true;
+
+        await vm.GoBackCommand.ExecuteAsync(null);
+
+        Assert.Equal(a, vm.CurrentPath);
+        Assert.Empty(vm.SelectedItems);
+        Assert.False(revealed);
+    }
+
+    [AvaloniaFact]
+    public async Task SelectionMadeInSearchResultsIsNotRestoredByBack()
+    {
+        var f = new ExplorerFixture();
+        var vm = f.Browser();
+        var a = f.Folder("A");
+        var b = f.Folder("B");
+        f.Listings[a] = new FileSystemObject[] { f.File("A/top.txt") };
+        var deep = f.File("A/nested/deep.txt");
+        f.Search.Setup(x => x.SearchAsync("deep", a, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new object[] { deep });
+        await vm.NavigateToAsync(a);
+        vm.SearchQuery = "deep";
+        await vm.SearchCommand.ExecuteAsync(null);
+        Assert.Same(deep, Assert.Single(vm.Files));
+        vm.SetSelectedItems(new[] { deep });
+
+        await vm.NavigateToAsync(b);
+        await vm.GoBackCommand.ExecuteAsync(null);
+
+        // The recorded path is a search result, not a child of the listing: no restore.
+        Assert.Equal(a, vm.CurrentPath);
+        Assert.Empty(vm.SelectedItems);
     }
 
     [AvaloniaFact]

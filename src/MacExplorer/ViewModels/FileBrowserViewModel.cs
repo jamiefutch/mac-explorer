@@ -29,6 +29,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private long? _deferredSearchGeneration;
     private long _clipboardGeneration;
     private CancellationTokenSource? _operationCancellation;
+    private readonly Queue<int> _pendingHistoryMoves = new();
     private bool _suppressQuery;
     private bool _suppressSelection;
     private bool _hasClipboard;
@@ -68,8 +69,11 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             : "This folder is empty.";
     public string BusyMessage => IsSearching ? "Searching this folder…" : "Loading folder…";
     public bool IsBusy => IsWorking || IsSearching;
-    public bool CanGoBack => !IsBusy && _history.CanGoBack;
-    public bool CanGoForward => !IsBusy && _history.CanGoForward;
+    // History availability is independent of the busy state: presses during a folder
+    // load queue instead of being dropped (see RequestHistoryMoveAsync), so rapid
+    // Back/Forward presses chain through the whole stack rather than being swallowed.
+    public bool CanGoBack => _history.CanGoBack;
+    public bool CanGoForward => _history.CanGoForward;
     public bool CanGoUp => !IsBusy && !string.IsNullOrWhiteSpace(CurrentPath) && _fileSystemService.GetParentPath(CurrentPath) != null;
     public bool CanOperateOnSelection => !IsBusy && SelectedItems.Count > 0;
     public bool CanRename => !IsBusy && SelectedItems.Count == 1;
@@ -81,6 +85,12 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private bool CanNavigate => !IsBusy;
     private bool CanUseFolder => !IsBusy && !string.IsNullOrWhiteSpace(CurrentPath);
     public event EventHandler<FileOperationCompletedEventArgs>? FileOperationCompleted;
+    /// <summary>
+    /// Raised after Back/Forward restores a selection so the view can scroll it
+    /// into view. Parameterless: the view reads the surviving SelectedItems,
+    /// which already excludes paths missing from the fresh listing.
+    /// </summary>
+    public event EventHandler? RevealSelectionRequested;
 
     public FileBrowserViewModel(IFileSystemService fileSystemService, IClipboardService clipboardService,
         ISearchService searchService, IUndoRedoService undoRedoService)
@@ -124,8 +134,16 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(ShowEmptyState));
         OnPropertyChanged(nameof(EmptyStateMessage));
     }
-    partial void OnIsSearchingChanged(bool value) => NotifyAvailability();
-    partial void OnIsWorkingChanged(bool value) => NotifyAvailability();
+    partial void OnIsSearchingChanged(bool value)
+    {
+        NotifyAvailability();
+        DrainPendingHistoryMoves();
+    }
+    partial void OnIsWorkingChanged(bool value)
+    {
+        NotifyAvailability();
+        DrainPendingHistoryMoves();
+    }
     partial void OnShowDotFilesChanged(bool value) => ReplaceFiles(_listing);
     partial void OnShowStatusMessagesChanged(bool value)
     {
@@ -326,16 +344,53 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     public Task NavigateToAsync(string path) => NavigateCoreAsync(path, 0, CancellationToken.None);
     public Task NavigateToAsync(string path, CancellationToken cancellationToken) =>
         NavigateCoreAsync(path, 0, cancellationToken);
-    [RelayCommand(CanExecute = nameof(CanGoBack))]
-    private Task GoBackAsync() => NavigateCoreAsync(_history.PeekBack(), -1, CancellationToken.None);
-    [RelayCommand(CanExecute = nameof(CanGoForward))]
-    private Task GoForwardAsync() => NavigateCoreAsync(_history.PeekForward(), 1, CancellationToken.None);
+    // Concurrent executions are required: the command layer (toolbar button and
+    // ExplorerShortcuts.ExecuteAsync) drops presses while CanExecute is false, and
+    // the default blocks re-entry while a history move is in flight — swallowing
+    // rapid Back/Forward presses before they can reach the queue.
+    [RelayCommand(CanExecute = nameof(CanGoBack), AllowConcurrentExecutions = true)]
+    private Task GoBackAsync() => RequestHistoryMoveAsync(-1);
+    [RelayCommand(CanExecute = nameof(CanGoForward), AllowConcurrentExecutions = true)]
+    private Task GoForwardAsync() => RequestHistoryMoveAsync(1);
     [RelayCommand(CanExecute = nameof(CanGoUp))]
     private Task UpAsync() => NavigateCoreAsync(_fileSystemService.GetParentPath(CurrentPath), 0, CancellationToken.None);
 
-    private async Task NavigateCoreAsync(string? path, int historyDirection, CancellationToken cancellationToken)
+    /// <summary>
+    /// Back/Forward presses are never dropped. While a folder load is in flight the
+    /// request queues and drains when the pane goes idle, so rapid presses chain
+    /// through the entire history stack. An active search does not queue: navigation
+    /// stops it synchronously.
+    /// </summary>
+    private Task RequestHistoryMoveAsync(int direction)
+    {
+        if (!IsWorking) return RunHistoryMoveAsync(direction);
+        const int maxQueuedMoves = 8;
+        if (_pendingHistoryMoves.Count < maxQueuedMoves) _pendingHistoryMoves.Enqueue(direction);
+        return Task.CompletedTask;
+    }
+
+    private Task RunHistoryMoveAsync(int direction)
+    {
+        var entry = direction < 0 ? _history.PeekBack() : _history.PeekForward();
+        return NavigateCoreAsync(entry?.Path, direction, CancellationToken.None, entry);
+    }
+
+    private void DrainPendingHistoryMoves()
+    {
+        if (IsBusy || _pendingHistoryMoves.Count == 0) return;
+        var direction = _pendingHistoryMoves.Dequeue();
+        _ = RunHistoryMoveAsync(direction);
+    }
+
+    private async Task NavigateCoreAsync(string? path, int historyDirection, CancellationToken cancellationToken,
+        HistoryEntry? restoreEntry = null)
     {
         if (IsWorking || string.IsNullOrWhiteSpace(path)) return;
+        // Snapshot the outgoing folder's selection before anything mutates it; a
+        // later Back/Forward restores it. Also drop any stale preferred selection
+        // left by a deferred mutation refresh so it cannot override that restore.
+        _history.RecordSelection(SelectedItems.Select(x => x.Path));
+        _preferredSelection = null;
         StopSearch();
         // Clear the previous folder's query before loading, never after an await:
         // text entered while loading belongs to the new search request.
@@ -352,16 +407,24 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             var same = PathSafety.Comparer.Equals(target, CurrentPath);
             CurrentPath = target;
             _listing = loaded;
-            ReplaceFiles(loaded, same ? null : Array.Empty<string>());
+            ReplaceFiles(loaded, restoreEntry is not null
+                ? restoreEntry.SelectedPaths
+                : same ? null : Array.Empty<string>());
             StatusMessage = string.Empty;
+            // The view owns scrolling; reveal only a selection restored from history.
+            if (restoreEntry is not null && SelectedItems.Count > 0)
+                RevealSelectionRequested?.Invoke(this, EventArgs.Empty);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            _pendingHistoryMoves.Clear();
             ReplaceFiles(_listing);
             return;
         }
         catch (Exception ex)
         {
+            // A failed move must not replay the queue against the same broken target.
+            _pendingHistoryMoves.Clear();
             ReplaceFiles(_listing);
             StatusMessage = $"Unable to open folder: {ex.Message}";
         }

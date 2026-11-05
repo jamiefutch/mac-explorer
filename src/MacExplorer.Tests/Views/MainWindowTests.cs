@@ -337,6 +337,56 @@ public class MainWindowTests
     }
 
     [AvaloniaFact]
+    public async Task BackRestoresListingSelectionAndFocusWithRealFileSystem()
+    {
+        using var temp = new TemporaryDirectory();
+        temp.Folder("docs");
+        temp.File("docs/inside.txt");
+        temp.File("readme.txt");
+        var service = new FileSystemService();
+        var f = new ExplorerFixture();
+        var left = new FileBrowserViewModel(service, f.Clipboard.Object, f.Search.Object,
+            new UndoRedoService(service));
+        var right = new FileBrowserViewModel(service, f.Clipboard.Object, f.Search.Object,
+            new UndoRedoService(service));
+        await left.NavigateToAsync(temp.Path);
+        var vm = new MainWindowViewModel(left, new SidebarViewModel(), Mock.Of<IDualPaneService>(), left, right);
+        var window = new MainWindow(vm);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(0, vm.ViewModeIndex); // Details, the default presentation.
+
+            // Double-click flow against the real filesystem listing: select, then open.
+            var docs = System.IO.Path.Combine(temp.Path, "docs");
+            var docsItem = left.Files.Single(x => x.Path == docs);
+            left.SetSelectedItems(new[] { docsItem });
+            await vm.OpenItemAsync(left, docsItem);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(docs, left.CurrentPath);
+            Assert.Empty(left.SelectedItems);
+
+            // Alt+Left through the window: the real keyboard Back path.
+            window.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.Alt);
+            window.KeyReleaseQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.Alt);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(temp.Path, left.CurrentPath);
+            Assert.Equal(docs, left.SelectedFile?.Path);
+
+            var leftPane = window.FindControl<FolderPaneView>("LeftPane")!;
+            var details = leftPane.FindControl<DataGrid>("Details")!;
+            var selected = details.SelectedItems.Cast<FileSystemObject>().ToArray();
+            Assert.Single(selected);
+            Assert.Equal(docs, selected[0].Path);
+            // The restored row is the active item: focus returns to the listing.
+            Assert.True(details.IsKeyboardFocusWithin);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public async Task EscapeClearsMessagesOnlyWhenNotEditing()
     {
         var f = new ExplorerFixture();

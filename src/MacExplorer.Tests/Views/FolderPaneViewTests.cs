@@ -345,6 +345,46 @@ public class FolderPaneViewTests
     }
 
     [AvaloniaFact]
+    public async Task BackRestoresSelectionInVisiblePresentationAndScrollsItIntoView()
+    {
+        var f = new ExplorerFixture();
+        var browser = f.Browser();
+        var a = f.Folder("A");
+        var b = f.Folder("B");
+        var items = Enumerable.Range(0, 200).Select(i => (FileSystemObject)f.File($"A/file{i:D3}.txt")).ToArray();
+        f.Listings[a] = items;
+        f.Listings[b] = new FileSystemObject[] { f.File("B/only.txt") };
+        await browser.NavigateToAsync(a);
+        var pane = new FolderPaneView { DataContext = browser, ViewModeIndex = 1 };
+        var window = new Window { Width = 900, Height = 500, Content = pane };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var list = pane.FindControl<ListBox>("List")!;
+            // A row far beyond the realized container range.
+            browser.SetSelectedItems(new[] { items[150] });
+            Dispatcher.UIThread.RunJobs();
+
+            await browser.NavigateToAsync(b);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Empty(browser.SelectedItems);
+
+            await browser.GoBackCommand.ExecuteAsync(null);
+            // The reveal scroll is posted for after layout; flush the dispatcher.
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Same(items[150], browser.SelectedFile);
+            Assert.Same(items[150], Assert.Single(list.SelectedItems!.Cast<FileSystemObject>()));
+            // Scrolled into view: the far row now has a realized container.
+            Assert.NotNull(list.ContainerFromItem(items[150]));
+            // The restored row is the active item: keyboard focus is back in the listing.
+            Assert.True(list.IsKeyboardFocusWithin);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public async Task DoubleClickItemTriggersOpenRequested()
     {
         var f = new ExplorerFixture();
