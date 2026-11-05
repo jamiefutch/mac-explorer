@@ -436,6 +436,8 @@ public partial class MainWindow : Window
             ExplorerAction.Delete => vm.DeleteCommand.CanExecute(null), ExplorerAction.NewFolder => vm.NewFolderCommand.CanExecute(null),
             ExplorerAction.PermanentDelete => vm.PermanentlyDeleteCommand.CanExecute(null),
             ExplorerAction.Properties => vm.PropertiesCommand.CanExecute(null),
+            ExplorerAction.Back => browser.GoBackCommand.CanExecute(null),
+            ExplorerAction.Forward => browser.GoForwardCommand.CanExecute(null),
             ExplorerAction.Undo => browser.UndoCommand.CanExecute(null),
             ExplorerAction.Redo => browser.RedoCommand.CanExecute(null),
             ExplorerAction.Copy => browser.CopyCommand.CanExecute(null), ExplorerAction.Cut => browser.CutCommand.CanExecute(null),

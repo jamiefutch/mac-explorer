@@ -146,7 +146,16 @@ public partial class FolderPaneView : UserControl
             RestoreVisibleSelection(paths);
             _activeIndicator.Opacity = IsActive ? 1 : 0;
         }
-        finally { _syncing = false; }
+        finally
+        {
+            // Same deferred-reset hazard as ReplaceItemsSource: hold the guard past the
+            // presentation change, then re-assert the browser's selection.
+            Dispatcher.UIThread.Post(() =>
+            {
+                _syncing = false;
+                SyncFromBrowser();
+            }, DispatcherPriority.Background);
+        }
         // Hiding the focused presentation must not strand keyboard shortcuts on
         // an invisible control (or move focus to unrelated window chrome).
         if (hadFocus) VisibleView.Focus();
@@ -158,15 +167,41 @@ public partial class FolderPaneView : UserControl
     private void AttachBrowser(FileBrowserViewModel? browser)
     {
         if (ReferenceEquals(browser, _browser)) return;
-        if (_browser is not null) _browser.PropertyChanged -= BrowserPropertyChanged;
+        if (_browser is not null)
+        {
+            _browser.PropertyChanged -= BrowserPropertyChanged;
+            _browser.RevealSelectionRequested -= BrowserRevealSelectionRequested;
+        }
         if (_selectionSource is not null) _selectionSource.CollectionChanged -= BrowserSelectionChanged;
         _browser = browser;
         _selectionSource = browser?.SelectedItems;
-        if (_browser is not null) _browser.PropertyChanged += BrowserPropertyChanged;
+        if (_browser is not null)
+        {
+            _browser.PropertyChanged += BrowserPropertyChanged;
+            _browser.RevealSelectionRequested += BrowserRevealSelectionRequested;
+        }
         if (_selectionSource is not null) _selectionSource.CollectionChanged += BrowserSelectionChanged;
         ReplaceItemsSource();
         foreach (var host in new Control[] { _details, _list, _icons })
             host.ContextMenu = browser is null ? null : CreateContextMenu(browser);
+    }
+
+    private void BrowserRevealSelectionRequested(object? sender, EventArgs e)
+    {
+        // Containers for the freshly replaced ItemsSource are not realized yet;
+        // scroll and focus only after layout or both silently no-op.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_browser is null) return;
+            var selected = new HashSet<string>(_browser.SelectedItems.Select(item => item.Path), PathSafety.Comparer);
+            // Resolve in display order so a multi-selection reveals its first visible row.
+            var target = GetDisplayItems().FirstOrDefault(item => selected.Contains(item.Path));
+            if (target is null) return;
+            ScrollItemIntoView(target);
+            // Back/Forward is user-initiated; give the listing keyboard focus so the
+            // restored row is the active item, not a passive highlight behind the toolbar.
+            VisibleView.Focus();
+        }, DispatcherPriority.Loaded);
     }
 
     private void BrowserPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -199,7 +234,19 @@ public partial class FolderPaneView : UserControl
             _icons.ItemsSource = _items;
             RestoreVisibleSelection(paths);
         }
-        finally { _syncing = false; }
+        finally
+        {
+            // The DataGrid reports an ItemsSource swap's selection reset asynchronously,
+            // after this method returns. An unguarded view→browser clear at that point
+            // wipes a selection the browser just restored (e.g. a Back/Forward history
+            // restore). Keep guarding through the deferred window, then re-assert the
+            // browser's authoritative selection.
+            Dispatcher.UIThread.Post(() =>
+            {
+                _syncing = false;
+                SyncFromBrowser();
+            }, DispatcherPriority.Background);
+        }
         if (hadFocus && !IsKeyboardFocusWithin) VisibleView.Focus();
     }
 
