@@ -15,6 +15,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MacExplorer.Converters;
 using MacExplorer.Models;
+using MacExplorer.Services;
 using MacExplorer.Views;
 using SkiaSharp;
 using Xunit;
@@ -168,7 +169,10 @@ public class FolderPaneViewTests
             window.UpdateLayout();
             Dispatcher.UIThread.RunJobs();
             var details = pane.FindControl<DataGrid>("Details")!;
-            Assert.Equal(new[] { "Name", "Date modified", "Type", "Size" }, details.Columns.Select(c => c.Header?.ToString()));
+            Assert.Equal(new[] { "Name", "Date modified", "Type", "Size", "Date created", "Date accessed", "Path", "Extension", "Attributes" },
+                details.Columns.Select(c => c.Header?.ToString()));
+            Assert.Equal(new[] { "Name", "Date modified", "Type", "Size" },
+                details.Columns.Where(c => c.IsVisible).Select(c => c.Header?.ToString()));
             Assert.Equal(DataGridHeadersVisibility.Column, details.HeadersVisibility);
             Assert.True(details.CanUserResizeColumns);
             Assert.True(details.CanUserSortColumns);
@@ -179,6 +183,30 @@ public class FolderPaneViewTests
             Assert.All(renderedHeaders, header => Assert.True(header.Bounds.Height >= 30));
             Assert.Same(folder, details.ItemsSource.Cast<FileSystemObject>().First());
             Assert.Same(file, browser.Files[0]);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task DetailsColumnVisibilityCanShowMetadataAndAlwaysKeepsNameVisible()
+    {
+        var f = new ExplorerFixture();
+        var browser = f.Browser();
+        await browser.NavigateToAsync(f.Root);
+        var pane = new FolderPaneView { DataContext = browser };
+        var window = new Window { Width = 1000, Height = 500, Content = pane };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            pane.ApplyVisibleColumns(new[] { ExplorerColumnCatalog.Name, ExplorerColumnCatalog.Path });
+            Dispatcher.UIThread.RunJobs();
+
+            var columns = pane.FindControl<DataGrid>("Details")!.Columns;
+            Assert.True(columns.Single(column => column.Header?.ToString() == "Name").IsVisible);
+            Assert.True(columns.Single(column => column.Header?.ToString() == "Path").IsVisible);
+            Assert.False(columns.Single(column => column.Header?.ToString() == "Date modified").IsVisible);
+            Assert.False(columns.Single(column => column.Header?.ToString() == "Type").IsVisible);
         }
         finally { window.Close(); }
     }

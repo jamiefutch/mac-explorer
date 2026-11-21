@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Avalonia.Headless.XUnit;
 using MacExplorer.Dialogs;
@@ -14,6 +15,59 @@ namespace MacExplorer.Tests.ViewModels;
 
 public class MainWindowViewModelTests
 {
+    [AvaloniaFact]
+    public void ColumnVisibilityDefaultsTogglesResetsAndSynchronizesAcrossWindows()
+    {
+        var f = new ExplorerFixture();
+        var locations = new ExplorerLocations();
+        var left = f.Browser();
+        var first = new MainWindowViewModel(left, new SidebarViewModel(), Mock.Of<IDualPaneService>(),
+            left, f.Browser(), locations: locations);
+        var secondLeft = f.Browser();
+        var second = new MainWindowViewModel(secondLeft, new SidebarViewModel(), Mock.Of<IDualPaneService>(),
+            secondLeft, f.Browser(), locations: locations);
+        try
+        {
+            Assert.Equal(new[] { "Name", "DateModified", "Type", "Size" }, first.VisibleColumns);
+            first.ToggleColumn(ExplorerColumnCatalog.Path);
+            Assert.Contains(ExplorerColumnCatalog.Path, second.VisibleColumns);
+            first.ToggleColumn(ExplorerColumnCatalog.Name);
+            Assert.Contains(ExplorerColumnCatalog.Name, first.VisibleColumns);
+
+            first.ResetColumns();
+
+            Assert.Equal(ExplorerColumnCatalog.Defaults, first.VisibleColumns);
+            Assert.Equal(ExplorerColumnCatalog.Defaults, locations.VisibleColumns);
+            Assert.Equal(ExplorerColumnCatalog.Defaults, second.VisibleColumns);
+        }
+        finally
+        {
+            first.Dispose();
+            second.Dispose();
+        }
+    }
+
+    [AvaloniaFact]
+    public void InvalidSavedColumnSelectionFallsBackToCurrentDefaults()
+    {
+        var defaults = ExplorerLocations.CreateDefault();
+        var locations = new ExplorerLocations { VisibleColumns = new List<string> { "unknown" } };
+
+        var loaded = locations.WithFallbacks(defaults);
+
+        Assert.Equal(ExplorerColumnCatalog.Defaults, loaded.VisibleColumns);
+    }
+
+    [AvaloniaFact]
+    public void SavedColumnSelectionRoundTripsThroughSettingsJson()
+    {
+        var settings = new ExplorerLocations { VisibleColumns = new List<string> { "Name", "Path", "Attributes" } };
+
+        var loaded = JsonSerializer.Deserialize<ExplorerLocations>(JsonSerializer.Serialize(settings));
+
+        Assert.Equal(settings.VisibleColumns, loaded?.VisibleColumns);
+    }
+
     [AvaloniaFact]
     public async Task TabsPreservePaneStateAndCloseWithoutRemovingTheLastTab()
     {
