@@ -96,6 +96,16 @@
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
+            <DataGridTextColumn Header="Date created" Binding="{Binding DateCreated, StringFormat='{}{0:g}'}"
+                                SortMemberPath="DateCreated" Width="165" MinWidth="130" IsVisible="False" />
+            <DataGridTextColumn Header="Date accessed" Binding="{Binding DateAccessed, StringFormat='{}{0:g}'}"
+                                SortMemberPath="DateAccessed" Width="165" MinWidth="130" IsVisible="False" />
+            <DataGridTextColumn Header="Path" Binding="{Binding Path}" SortMemberPath="Path"
+                                Width="300" MinWidth="120" IsVisible="False" />
+            <DataGridTextColumn Header="Extension" Binding="{Binding Extension}" SortMemberPath="Extension"
+                                Width="110" MinWidth="80" IsVisible="False" />
+            <DataGridTextColumn Header="Attributes" Binding="{Binding Attributes}" SortMemberPath="Attributes"
+                                Width="130" MinWidth="90" IsVisible="False" />
           </DataGrid.Columns>
         </DataGrid>
         <!-- Avalonia ListBox defaults to non-focusable; the host must accept

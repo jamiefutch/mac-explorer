@@ -30,6 +30,7 @@ public partial class MainWindow : Window
     private NativeMenuItem? _dualPaneMenu;
     private NativeMenuItem? _statusMessagesMenu;
     private readonly List<NativeMenuItem> _viewItems = new();
+    private readonly Dictionary<string, NativeMenuItem> _columnItems = new(StringComparer.Ordinal);
 
     public MainWindow()
     {
@@ -72,6 +73,7 @@ public partial class MainWindow : Window
         SubscribeBrowsers(vm);
         Title = vm.Title;
         UpdateFolderColumns();
+        ApplyVisibleColumns();
         UpdateMenuState();
     }
 
@@ -83,6 +85,7 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName == nameof(MainWindowViewModel.Title)) Title = vm.Title;
             if (e.PropertyName == nameof(MainWindowViewModel.IsDualPaneVisible)) UpdateFolderColumns();
+            if (e.PropertyName == nameof(MainWindowViewModel.VisibleColumns)) ApplyVisibleColumns();
             if (e.PropertyName == nameof(MainWindowViewModel.ActiveTab))
             {
                 SubscribeBrowsers(vm);
@@ -127,6 +130,13 @@ public partial class MainWindow : Window
         // Grid.ColumnDefinitions is a CLR collection, not an Avalonia bindable property.
         if (this.FindControl<Grid>("FolderGrid") is { } grid && ViewModel is { } vm)
             grid.ColumnDefinitions = vm.FolderColumns;
+    }
+
+    private void ApplyVisibleColumns()
+    {
+        if (ViewModel is not { } vm) return;
+        this.FindControl<FolderPaneView>("LeftPane")?.ApplyVisibleColumns(vm.VisibleColumns);
+        this.FindControl<FolderPaneView>("RightPane")?.ApplyVisibleColumns(vm.VisibleColumns);
     }
 
     private async void OnOpened(object? sender, EventArgs e)
@@ -396,6 +406,27 @@ public partial class MainWindow : Window
             view.Items.Add(item);
         }
         view.Items.Add(new NativeMenuItemSeparator());
+        var columns = new NativeMenu();
+        foreach (var (id, header) in ExplorerColumnCatalog.All)
+        {
+            var item = MenuItem(header, () =>
+            {
+                ViewModel?.ToggleColumn(id);
+                return Task.CompletedTask;
+            });
+            item.ToggleType = NativeMenuItemToggleType.CheckBox;
+            item.IsEnabled = id != ExplorerColumnCatalog.Name;
+            _columnItems[id] = item;
+            columns.Items.Add(item);
+        }
+        columns.Items.Add(new NativeMenuItemSeparator());
+        columns.Items.Add(MenuItem("Reset Columns", () =>
+        {
+            ViewModel?.ResetColumns();
+            return Task.CompletedTask;
+        }));
+        view.Items.Add(new NativeMenuItem("Columns") { Menu = columns });
+        view.Items.Add(new NativeMenuItemSeparator());
         _dualPaneMenu = MenuItem("Dual Pane", async () => { if (ViewModel is { } vm) await ExplorerShortcuts.ExecuteAsync(vm.ToggleDualPaneCommand); });
         _dualPaneMenu.ToggleType = NativeMenuItemToggleType.CheckBox;
         view.Items.Add(_dualPaneMenu);
@@ -449,6 +480,8 @@ public partial class MainWindow : Window
         if (_dualPaneMenu is not null) _dualPaneMenu.IsChecked = ViewModel?.IsDualPaneVisible == true;
         if (_statusMessagesMenu is not null) _statusMessagesMenu.IsChecked = ViewModel?.ShowStatusMessages == true;
         for (var i = 0; i < _viewItems.Count; i++) _viewItems[i].IsChecked = ViewModel?.ViewModeIndex == i;
+        var visibleColumns = ViewModel?.VisibleColumns;
+        foreach (var (id, item) in _columnItems) item.IsChecked = visibleColumns?.Contains(id) == true;
     }
 
     // Compatibility for command surfaces while the UI lane replaces its markup.
