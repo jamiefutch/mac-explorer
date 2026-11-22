@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
 
 namespace MacExplorer.Services;
 
@@ -20,6 +21,15 @@ public sealed class ExplorerLocations
     public bool IsDualPaneVisible { get; set; }
     public bool ShowDotFiles { get; set; }
     public bool ShowStatusMessages { get; set; } = true;
+    /// <summary>Visible Details columns. Null means this setting was not saved by an older version.</summary>
+    public List<string>? VisibleColumns { get; set; }
+    public event EventHandler? VisibleColumnsChanged;
+
+    public void SetVisibleColumns(IEnumerable<string> columns)
+    {
+        VisibleColumns = ExplorerColumnCatalog.Normalize(columns);
+        VisibleColumnsChanged?.Invoke(this, EventArgs.Empty);
+    }
 
     /// <summary>Create platform-known folder defaults for paths not configured by the user.</summary>
     public static ExplorerLocations CreateDefault()
@@ -60,7 +70,8 @@ public sealed class ExplorerLocations
         ViewModeIndex = Math.Clamp(ViewModeIndex, 0, 2),
         IsDualPaneVisible = IsDualPaneVisible,
         ShowDotFiles = ShowDotFiles,
-        ShowStatusMessages = ShowStatusMessages
+        ShowStatusMessages = ShowStatusMessages,
+        VisibleColumns = VisibleColumns is null ? null : ExplorerColumnCatalog.Normalize(VisibleColumns)
     };
 
     private static string GetPath(Environment.SpecialFolder folder, string fallback)
