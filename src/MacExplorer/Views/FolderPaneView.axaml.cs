@@ -55,6 +55,12 @@ public partial class FolderPaneView : UserControl
             Dispatcher.UIThread.Post(addressBox.SelectAll, DispatcherPriority.Input);
     }
 
+    private void OnAddressPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is TextBox addressBox && addressBox.IsFocused)
+            addressBox.SelectAll();
+    }
+
     public event EventHandler? Activated;
     public event EventHandler<FileOpenRequestedEventArgs>? OpenRequested;
     public event EventHandler? RenameRequested;
