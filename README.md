@@ -180,9 +180,11 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ## Color themes
 
-Choose **View → Color Theme** to select System or a VS Code-inspired Dark Modern, Light Modern, Dark+, or Light+ theme. System follows the operating system appearance. Your selection is saved between sessions and shared by open windows.
+Choose **View → Color Theme** to select System, a VS Code-inspired theme (Dark Modern, Light Modern, Dark+, or Light+), or one of 41 Rex-inspired themes. System follows the operating system appearance. Your selection is saved between sessions and shared by open windows.
 
-Choose **Edit Themes…** to open the per-user `MacExplorer/themes.json` file in the application data directory (on macOS, `~/Library/Application Support/MacExplorer/themes.json`). The file is created on first launch. It contains a JSON array; for example:
+The Rex-inspired themes are: Abyssal Trench, Alpine Milk, Basalt Shore, Buttercream Diner, Cathode Amber, Charcoal Atelier, Cinder Peak, Coastal Linen, Cobalt Foundry, Ember Hollow, Glacier Mint, Heliotrope Haze, Ink Meridian, Ivory Gallery, Juniper Smoke, Lavender Postcard, Merino Dark, Merino Light, Midnight Tundra, Misty Forest, Moss Cathedral, Neon Arcade, Newsprint Fog, Nocturne Rose, Orchard Breeze, Oxblood Library, Peach Veranda, Petrol Lagoon, Phosphor Archive, Polar Aurora, Porcelain Morning, Roasted Umber, Saffron Nightfall, Silver Point Dark, Silver Point Light, Sonoran Dusk, Static Noir, Sunlit Parchment, Terracotta Noon, Velvet Dusk, Whitby Bay. Their terminal palettes have been adapted to the file manager’s surfaces, borders, text, accents, and folder icons.
+
+Choose **Edit Themes…** to open the per-user `MacExplorer/themes.json` file in the application data directory (on macOS, `~/Library/Application Support/MacExplorer/themes.json`). The file is created on first launch with all themes. Existing installations also receive the Rex-inspired themes in the menu without changing their file. To customize one of those themes, add its definition to the file using its `rex-` ID; file definitions override the bundled version. Removing the override restores the bundled version. It contains a JSON array; for example:
 
 ```json
 [
