@@ -7,6 +7,7 @@ A .NET 8 / Avalonia 11 desktop file-browser, with a Windows Explorer-inspired wo
 The current source includes:
 
 - **Navigation & Chrome**: A navigation/address/search row, Quick access sidebar, compact command bar, breadcrumbs with clickable segments, and status area.
+- **Address Bar**: Clicking a pane's address field selects its full path for quick replacement in every tab.
 - **iCloud Drive Integration**: On macOS, an iCloud Drive Quick access item when the local `CloudDocs` folder exists; it browses through the active pane like any other folder and relies on macOS for sync/download behavior.
 - **View Presentations**: Details, List, and Icons presentations with folder-first sorting. Details uses a `DataGrid` with named columns and resizable/sortable headers. Icons view renders image thumbnail previews for supported graphic formats and file-icon fallbacks for other files.
 - **Dual-Pane Browsing**: An optional second folder pane with independent path, history, selection, and active-pane command routing, separable by a splitter.
