@@ -1,0 +1,102 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Media;
+using Avalonia.Styling;
+
+namespace MacExplorer.Services;
+
+public sealed class ThemeDefinition
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Base { get; set; } = "";
+    public Dictionary<string, string> Colors { get; set; } = new();
+}
+
+public sealed class ThemeService
+{
+    private static readonly string[] Keys = { "Chrome", "Surface", "Sidebar", "Border", "Text", "Muted", "Accent", "Folder" };
+    private readonly Application _app;
+    private readonly ExplorerLocations _settings;
+    private readonly SettingsService _storage;
+    public string Path { get; }
+    public IReadOnlyList<ThemeDefinition> Themes { get; private set; } = Defaults();
+    public string SelectedId => _settings.ThemeId;
+    public string? Error { get; private set; }
+    public event EventHandler? Changed;
+    public string? TakeStartupError() { var error = Error; Error = null; return error; }
+
+    public ThemeService(Application app, ExplorerLocations settings, SettingsService storage, string? directory = null)
+    {
+        _app = app; _settings = settings; _storage = storage;
+        Path = System.IO.Path.Combine(directory ?? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MacExplorer"), "themes.json");
+        try
+        {
+            if (!File.Exists(Path)) File.WriteAllText(Path, JsonSerializer.Serialize(Themes, new JsonSerializerOptions { WriteIndented = true }));
+            Reload();
+        }
+        catch (Exception ex) { Error = ex.Message; Apply(); }
+    }
+
+    public void Reload()
+    {
+        try
+        {
+            var themes = JsonSerializer.Deserialize<List<ThemeDefinition>>(File.ReadAllText(Path)) ?? throw new FormatException("Expected a list of themes.");
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var theme in themes)
+            {
+                if (theme is null) throw new FormatException("A theme cannot be null.");
+                if (string.IsNullOrWhiteSpace(theme.Id) || theme.Id.Equals("system", StringComparison.OrdinalIgnoreCase) || !ids.Add(theme.Id) || string.IsNullOrWhiteSpace(theme.Name) || (theme.Base != "Light" && theme.Base != "Dark") || theme.Colors is null)
+                    throw new FormatException("Each theme needs a unique ID, name, and Light or Dark base.");
+                foreach (var key in Keys)
+                    if (!theme.Colors.TryGetValue(key, out var value) || !Color.TryParse(value, out _)) throw new FormatException($"Theme '{theme.Name}' needs a valid {key} color.");
+            }
+            if (SelectedId != "system" && !themes.Any(t => t.Id == SelectedId))
+            {
+                var previous = _settings.ThemeId;
+                _settings.ThemeId = "system";
+                try { _storage.Save(_settings); }
+                catch { _settings.ThemeId = previous; throw; }
+            }
+            Themes = themes;
+            Error = null;
+            Apply(); Changed?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex) { Error = ex.Message; Apply(); }
+    }
+
+    public void Select(string id)
+    {
+        if (id != "system" && !Themes.Any(t => t.Id == id)) return;
+        var previous = _settings.ThemeId;
+        _settings.ThemeId = id;
+        try { _storage.Save(_settings); } catch { _settings.ThemeId = previous; throw; }
+        Apply(); Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void Apply()
+    {
+        var theme = Themes.FirstOrDefault(t => t.Id == SelectedId);
+        foreach (var key in Keys) _app.Resources.Remove("Explorer" + key + "Brush");
+        _app.Resources.Remove("SystemAccentColor");
+        _app.RequestedThemeVariant = theme is null ? ThemeVariant.Default : theme.Base == "Dark" ? ThemeVariant.Dark : ThemeVariant.Light;
+        if (theme is null) return;
+        _app.Resources["SystemAccentColor"] = Color.Parse(theme.Colors["Accent"]);
+        foreach (var key in Keys) _app.Resources["Explorer" + key + "Brush"] = new SolidColorBrush(Color.Parse(theme.Colors[key]));
+    }
+
+    private static List<ThemeDefinition> Defaults()
+    {
+        ThemeDefinition Make(string id, string name, string basis, string[] colors) => new() { Id = id, Name = name, Base = basis, Colors = Keys.Zip(colors, (k, v) => (k, v)).ToDictionary(x => x.k, x => x.v) };
+        return new() {
+            Make("dark-modern", "Dark Modern", "Dark", new[] { "#1F1F1F", "#181818", "#181818", "#383838", "#CCCCCC", "#A0A0A0", "#007ACC", "#DCB67A" }),
+            Make("light-modern", "Light Modern", "Light", new[] { "#F8F8F8", "#FFFFFF", "#F3F3F3", "#D4D4D4", "#242424", "#616161", "#005FB8", "#A66B17" }),
+            Make("dark-plus", "Dark+", "Dark", new[] { "#252526", "#1E1E1E", "#252526", "#454545", "#D4D4D4", "#A0A0A0", "#007ACC", "#D7BA7D" }),
+            Make("light-plus", "Light+", "Light", new[] { "#F3F3F3", "#FFFFFF", "#F3F3F3", "#D4D4D4", "#333333", "#666666", "#006AB1", "#A66B17" }) };
+    }
+}

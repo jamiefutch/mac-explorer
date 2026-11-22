@@ -1,0 +1,131 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Headless.XUnit;
+using Avalonia.Media;
+using MacExplorer.Services;
+using Xunit;
+
+namespace MacExplorer.Tests.Services;
+
+public class ThemeServiceTests
+{
+    [AvaloniaFact]
+    public void StartupFailurePreservesCustomSelectionUntilReload()
+    {
+        var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString());
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var settings = new ExplorerLocations { ThemeId = "custom" };
+            var store = new SettingsService(dir);
+            var path = System.IO.Path.Combine(dir, "themes.json");
+            File.WriteAllText(path, "broken");
+            var service = new ThemeService(Application.Current!, settings, store, dir);
+            Assert.Equal("custom", settings.ThemeId);
+            store.Save(settings);
+            Assert.Equal("custom", store.Load(new ExplorerLocations()).ThemeId);
+            var theme = service.Themes[0];
+            theme.Id = "custom";
+            File.WriteAllText(path, JsonSerializer.Serialize(new[] { theme }));
+            service.Reload();
+            Assert.Null(service.Error);
+            Assert.Equal("custom", service.SelectedId);
+            Assert.Equal(Color.Parse(theme.Colors["Chrome"]), ((SolidColorBrush)Application.Current!.Resources["ExplorerChromeBrush"]!).Color);
+            service.Select("system");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [AvaloniaFact]
+    public void FailedFallbackSaveRetainsThemeState()
+    {
+        var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString());
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var store = new SettingsService(dir);
+            var service = new ThemeService(Application.Current!, new ExplorerLocations(), store, dir);
+            service.Select("dark-plus");
+            File.Delete(System.IO.Path.Combine(dir, "config.json"));
+            Directory.CreateDirectory(System.IO.Path.Combine(dir, "config.json"));
+            File.WriteAllText(service.Path, JsonSerializer.Serialize(service.Themes.Where(t => t.Id != "dark-plus")));
+            var changes = 0;
+            service.Changed += (_, _) => changes++;
+            service.Reload();
+            Assert.NotNull(service.Error);
+            Assert.Equal("dark-plus", service.SelectedId);
+            Assert.Equal(4, service.Themes.Count);
+            Assert.Equal(0, changes);
+            Directory.Delete(System.IO.Path.Combine(dir, "config.json"));
+            service.Reload();
+            Assert.Null(service.Error);
+            Assert.Equal("system", service.SelectedId);
+            Assert.Equal(1, changes);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [AvaloniaFact]
+    public void CreatesDefaultsPersistsSelectionAndRestoresSystem()
+    {
+        var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString());
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var settings = new ExplorerLocations();
+            var store = new SettingsService(dir);
+            var service = new ThemeService(Application.Current!, settings, store, dir);
+            Assert.True(File.Exists(service.Path));
+            Assert.Equal(4, service.Themes.Count);
+            service.Select("dark-modern");
+            Assert.Equal("dark-modern", store.Load(new ExplorerLocations()).ThemeId);
+            Assert.Equal(Color.Parse("#1F1F1F"), ((SolidColorBrush)Application.Current!.Resources["ExplorerChromeBrush"]!).Color);
+            service.Select("system");
+            Assert.False(Application.Current.Resources.ContainsKey("ExplorerChromeBrush"));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [AvaloniaFact]
+    public void InvalidReloadKeepsValidThemesAndRemovingSelectionFallsBack()
+    {
+        var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString());
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var settings = new ExplorerLocations();
+            var service = new ThemeService(Application.Current!, settings, new SettingsService(dir), dir);
+            service.Select("dark-plus");
+            File.WriteAllText(service.Path, "not json");
+            service.Reload();
+            Assert.NotNull(service.Error);
+            Assert.Equal("dark-plus", service.SelectedId);
+            Assert.Equal(4, service.Themes.Count);
+            File.WriteAllText(service.Path, JsonSerializer.Serialize(service.Themes.Where(t => t.Id != "dark-plus")));
+            service.Reload();
+            Assert.Null(service.Error);
+            Assert.Equal("system", service.SelectedId);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [AvaloniaFact]
+    public void InvalidStartupPreservesFileAndUsesDefaults()
+    {
+        var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString());
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = System.IO.Path.Combine(dir, "themes.json");
+            File.WriteAllText(path, "broken");
+            var service = new ThemeService(Application.Current!, new ExplorerLocations(), new SettingsService(dir), dir);
+            Assert.NotNull(service.TakeStartupError());
+            Assert.Equal("broken", File.ReadAllText(path));
+            Assert.Equal(4, service.Themes.Count);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+}

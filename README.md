@@ -177,3 +177,26 @@ On macOS, Control aliases are also recognized for the primary-modifier shortcuts
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
+
+## Color themes
+
+Choose **View → Color Theme** to select System or a VS Code-inspired Dark Modern, Light Modern, Dark+, or Light+ theme. System follows the operating system appearance. Your selection is saved between sessions and shared by open windows.
+
+Choose **Edit Themes…** to open the per-user `MacExplorer/themes.json` file in the application data directory (on macOS, `~/Library/Application Support/MacExplorer/themes.json`). The file is created on first launch. It contains a JSON array; for example:
+
+```json
+[
+  {
+    "Id": "my-dark",
+    "Name": "My Dark",
+    "Base": "Dark",
+    "Colors": {
+      "Chrome": "#1F1F1F", "Surface": "#181818", "Sidebar": "#181818",
+      "Border": "#383838", "Text": "#CCCCCC", "Muted": "#A0A0A0",
+      "Accent": "#007ACC", "Folder": "#DCB67A"
+    }
+  }
+]
+```
+
+Use unique IDs, a `Light` or `Dark` base, and valid colors for all eight keys. Choose **Reload Themes** after saving. Invalid files leave the last valid themes active; correct the file and reload. If a selected theme is removed, System is selected.

@@ -8,9 +8,10 @@ public class SettingsService
 {
     private readonly string _configPath;
 
-    public SettingsService()
+    public SettingsService() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MacExplorer")) { }
+
+    internal SettingsService(string appData)
     {
-        var appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MacExplorer");
         Directory.CreateDirectory(appData);
         _configPath = Path.Combine(appData, "config.json");
     }

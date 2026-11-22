@@ -28,6 +28,8 @@ public partial class MainWindow : Window
     private FileBrowserViewModel? _leftBrowserSubscription;
     private FileBrowserViewModel? _rightBrowserSubscription;
     private NativeMenuItem? _dualPaneMenu;
+    private NativeMenu? _themeMenu;
+    private readonly List<AsyncRelayCommand> _themeCommands = new();
     private NativeMenuItem? _statusMessagesMenu;
     private readonly List<NativeMenuItem> _viewItems = new();
     private readonly Dictionary<string, NativeMenuItem> _columnItems = new(StringComparer.Ordinal);
@@ -52,6 +54,7 @@ public partial class MainWindow : Window
         AddHandler(GotFocusEvent, (_, _) => UpdateMenuState(), RoutingStrategies.Bubble);
         Activated += OnWindowActivated;
         CreateNativeMenus();
+        if (App.Themes is { } themes) { themes.Changed += OnThemesChanged; Closed += (_, _) => themes.Changed -= OnThemesChanged; }
     }
 
     public MainWindow(MainWindowViewModel viewModel) : this() => DataContext = viewModel;
@@ -142,6 +145,8 @@ public partial class MainWindow : Window
     {
         MacApplicationIconHelper.TrySetApplicationIcon();
         ConfigureViewModel();
+        if (App.Themes?.TakeStartupError() is { } themeError)
+            await _dialogs.ShowMessageAsync("Could not load themes", $"{themeError}\n\nEdit themes.json and choose Reload Themes to try again.");
         await RunGuardedAsync(async () => { if (ViewModel is { } vm) await vm.InitializeAsync(); });
         if (FocusedControl is null || ReferenceEquals(FocusedControl, this)) FocusActivePane();
         if (Program.ScreenshotPath is { } capturePath)
@@ -418,6 +423,9 @@ public partial class MainWindow : Window
         edit.Items.Add(ActionMenu("Select All", ExplorerAction.SelectAll));
         root.Items.Add(new NativeMenuItem("Edit") { Menu = edit });
         var view = new NativeMenu();
+        _themeMenu = new NativeMenu();
+        view.Items.Add(new NativeMenuItem("Color Theme") { Menu = _themeMenu });
+        PopulateThemeMenu();
         foreach (var (name, index) in new[] { ("Details", 0), ("List", 1), ("Icons", 2) })
         {
             var item = MenuItem(name, () => { if (ViewModel is { } vm) vm.ViewModeIndex = index; return Task.CompletedTask; });
@@ -457,6 +465,38 @@ public partial class MainWindow : Window
         view.Items.Add(ActionMenu("Refresh", ExplorerAction.Refresh));
         root.Items.Add(new NativeMenuItem("View") { Menu = view });
         NativeMenu.SetMenu(this, root);
+    }
+
+    private void OnThemesChanged(object? sender, EventArgs e) => PopulateThemeMenu();
+
+    private void PopulateThemeMenu()
+    {
+        if (_themeMenu is null || App.Themes is not { } themes) return;
+        _themeMenu.Items.Clear();
+        foreach (var command in _themeCommands) _menuCommands.Remove(command);
+        _themeCommands.Clear();
+        NativeMenuItem ThemeItem(string label, Func<Task> action)
+        {
+            var item = MenuItem(label, action);
+            _themeCommands.Add((AsyncRelayCommand)item.Command!);
+            return item;
+        }
+        void AddTheme(string id, string name)
+        {
+            var item = ThemeItem(name, () => { themes.Select(id); return Task.CompletedTask; });
+            item.ToggleType = NativeMenuItemToggleType.Radio;
+            item.IsChecked = themes.SelectedId == id;
+            _themeMenu.Items.Add(item);
+        }
+        AddTheme("system", "System");
+        foreach (var theme in themes.Themes) AddTheme(theme.Id, theme.Name);
+        _themeMenu.Items.Add(new NativeMenuItemSeparator());
+        _themeMenu.Items.Add(ThemeItem("Edit Themes…", () => new ShellOpenService().OpenAsync(themes.Path)));
+        _themeMenu.Items.Add(ThemeItem("Reload Themes", async () =>
+        {
+            themes.Reload();
+            if (themes.Error is { } error) await _dialogs.ShowMessageAsync("Could not load themes", error);
+        }));
     }
 
     private NativeMenuItem MenuItem(string label, Func<Task> execute, Func<bool>? canExecute = null)

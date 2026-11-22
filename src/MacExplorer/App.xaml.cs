@@ -12,6 +12,7 @@ namespace MacExplorer;
 
 public partial class App : Application
 {
+    public static ThemeService? Themes { get; private set; }
     // Native backends inspect identity before Initialize loads XAML.
     public App() => Name = "Mac Explorer";
 
@@ -31,6 +32,8 @@ public partial class App : Application
         var services = new ServiceCollection();
         ConfigureServices(services);
         var provider = services.BuildServiceProvider();
+
+        Themes = new ThemeService(this, provider.GetRequiredService<ExplorerLocations>(), provider.GetRequiredService<SettingsService>());
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
