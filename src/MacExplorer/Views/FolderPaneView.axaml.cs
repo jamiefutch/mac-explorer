@@ -43,6 +43,12 @@ public partial class FolderPaneView : UserControl
     public int ViewModeIndex { get => GetValue(ViewModeIndexProperty); set => SetValue(ViewModeIndexProperty, value); }
     public bool IsActive { get => GetValue(IsActiveProperty); set => SetValue(IsActiveProperty, value); }
 
+    private async void OnAddressKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (TopLevel.GetTopLevel(this) is MainWindow window)
+            await window.HandlePaneAddressKeyAsync(this, e);
+    }
+
     public event EventHandler? Activated;
     public event EventHandler<FileOpenRequestedEventArgs>? OpenRequested;
     public event EventHandler? RenameRequested;
