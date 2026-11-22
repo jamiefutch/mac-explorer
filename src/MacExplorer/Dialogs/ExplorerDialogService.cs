@@ -16,11 +16,17 @@ public sealed class ExplorerDialogService : IExplorerDialogService
     private readonly Window _owner;
     public ExplorerDialogService(Window owner) => _owner = owner ?? throw new ArgumentNullException(nameof(owner));
 
-    private static Window Create(string title) => new()
+    private static Window Create(string title)
     {
-        Title = title, Width = 460, SizeToContent = SizeToContent.Height,
-        CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner
-    };
+        var window = new Window
+        {
+            Title = title, Width = 460, SizeToContent = SizeToContent.Height,
+            CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        window.Bind(Window.BackgroundProperty, new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("ExplorerSurfaceBrush"));
+        window.Bind(Window.ForegroundProperty, new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("ExplorerTextBrush"));
+        return window;
+    }
 
     public async Task EditNameAsync(string title, string initialName, string acceptLabel, Func<string, Task> apply)
     {

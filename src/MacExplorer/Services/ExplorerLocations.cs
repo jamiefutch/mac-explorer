@@ -17,6 +17,7 @@ public sealed class ExplorerLocations
     public string ICloudDrivePath { get; set; } = string.Empty;
     public string InitialLeftPath { get; set; } = string.Empty;
     public string InitialRightPath { get; set; } = string.Empty;
+    public string ThemeId { get; set; } = "system";
     public int ViewModeIndex { get; set; }
     public bool IsDualPaneVisible { get; set; }
     public bool ShowDotFiles { get; set; }
@@ -67,6 +68,7 @@ public sealed class ExplorerLocations
         ICloudDrivePath = Resolve(ICloudDrivePath, defaults.ICloudDrivePath),
         InitialLeftPath = Resolve(InitialLeftPath, defaults.InitialLeftPath),
         InitialRightPath = Resolve(InitialRightPath, defaults.InitialRightPath),
+        ThemeId = ThemeId ?? "system",
         ViewModeIndex = Math.Clamp(ViewModeIndex, 0, 2),
         IsDualPaneVisible = IsDualPaneVisible,
         ShowDotFiles = ShowDotFiles,
