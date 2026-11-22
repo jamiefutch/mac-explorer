@@ -683,7 +683,7 @@ public partial class FolderPaneView : UserControl
     {
         var icon = new Path
         {
-            Data = (Geometry)this.FindResource(iconKey)!, Width = 16, Height = 16,
+            Data = (Geometry)Application.Current!.FindResource(iconKey)!, Width = 16, Height = 16,
             Stretch = Stretch.Uniform, StrokeThickness = 1.6,
             StrokeLineCap = PenLineCap.Round, StrokeJoin = PenLineJoin.Round
         };
