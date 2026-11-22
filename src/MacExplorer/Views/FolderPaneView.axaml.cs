@@ -49,6 +49,12 @@ public partial class FolderPaneView : UserControl
             await window.HandlePaneAddressKeyAsync(this, e);
     }
 
+    private void OnAddressPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is TextBox addressBox)
+            addressBox.SelectAll();
+    }
+
     public event EventHandler? Activated;
     public event EventHandler<FileOpenRequestedEventArgs>? OpenRequested;
     public event EventHandler? RenameRequested;
