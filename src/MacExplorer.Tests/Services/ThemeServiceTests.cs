@@ -13,6 +13,30 @@ namespace MacExplorer.Tests.Services;
 public class ThemeServiceTests
 {
     [AvaloniaFact]
+    public void ExistingFileGetsRexThemesAndCanOverrideThem()
+    {
+        var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString());
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = System.IO.Path.Combine(dir, "themes.json");
+            File.WriteAllText(path, "[]");
+            var service = new ThemeService(Application.Current!, new ExplorerLocations(), new SettingsService(dir), dir);
+            Assert.Equal("[]", File.ReadAllText(path));
+            Assert.Equal(41, service.Themes.Count);
+            var custom = service.Themes.Single(t => t.Id == "rex-abyssal-trench");
+            custom.Colors["Chrome"] = "#123456";
+            File.WriteAllText(path, JsonSerializer.Serialize(new[] { custom }));
+            service.Reload();
+            Assert.Equal(41, service.Themes.Count);
+            service.Select(custom.Id);
+            Assert.Equal(Color.Parse("#123456"), ((SolidColorBrush)Application.Current!.Resources["ExplorerChromeBrush"]!).Color);
+            service.Select("system");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [AvaloniaFact]
     public void StartupFailurePreservesCustomSelectionUntilReload()
     {
         var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString());
@@ -57,7 +81,7 @@ public class ThemeServiceTests
             service.Reload();
             Assert.NotNull(service.Error);
             Assert.Equal("dark-plus", service.SelectedId);
-            Assert.Equal(4, service.Themes.Count);
+            Assert.Equal(45, service.Themes.Count);
             Assert.Equal(0, changes);
             Directory.Delete(System.IO.Path.Combine(dir, "config.json"));
             service.Reload();
@@ -79,7 +103,7 @@ public class ThemeServiceTests
             var store = new SettingsService(dir);
             var service = new ThemeService(Application.Current!, settings, store, dir);
             Assert.True(File.Exists(service.Path));
-            Assert.Equal(4, service.Themes.Count);
+            Assert.Equal(45, service.Themes.Count);
             service.Select("dark-modern");
             Assert.Equal("dark-modern", store.Load(new ExplorerLocations()).ThemeId);
             Assert.Equal(Color.Parse("#1F1F1F"), ((SolidColorBrush)Application.Current!.Resources["ExplorerChromeBrush"]!).Color);
@@ -103,7 +127,7 @@ public class ThemeServiceTests
             service.Reload();
             Assert.NotNull(service.Error);
             Assert.Equal("dark-plus", service.SelectedId);
-            Assert.Equal(4, service.Themes.Count);
+            Assert.Equal(45, service.Themes.Count);
             File.WriteAllText(service.Path, JsonSerializer.Serialize(service.Themes.Where(t => t.Id != "dark-plus")));
             service.Reload();
             Assert.Null(service.Error);
@@ -124,7 +148,7 @@ public class ThemeServiceTests
             var service = new ThemeService(Application.Current!, new ExplorerLocations(), new SettingsService(dir), dir);
             Assert.NotNull(service.TakeStartupError());
             Assert.Equal("broken", File.ReadAllText(path));
-            Assert.Equal(4, service.Themes.Count);
+            Assert.Equal(45, service.Themes.Count);
         }
         finally { Directory.Delete(dir, true); }
     }

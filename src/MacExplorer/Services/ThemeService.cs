@@ -24,7 +24,7 @@ public sealed class ThemeService
     private readonly ExplorerLocations _settings;
     private readonly SettingsService _storage;
     public string Path { get; }
-    public IReadOnlyList<ThemeDefinition> Themes { get; private set; } = Defaults();
+    public IReadOnlyList<ThemeDefinition> Themes { get; private set; } = AllDefaults();
     public string SelectedId => _settings.ThemeId;
     public string? Error { get; private set; }
     public event EventHandler? Changed;
@@ -56,6 +56,8 @@ public sealed class ThemeService
                 foreach (var key in Keys)
                     if (!theme.Colors.TryGetValue(key, out var value) || !Color.TryParse(value, out _)) throw new FormatException($"Theme '{theme.Name}' needs a valid {key} color.");
             }
+            var userIds = new HashSet<string>(themes.Select(t => t.Id), StringComparer.OrdinalIgnoreCase);
+            themes.AddRange(RexThemes.Create().Where(t => !userIds.Contains(t.Id)));
             if (SelectedId != "system" && !themes.Any(t => t.Id == SelectedId))
             {
                 var previous = _settings.ThemeId;
@@ -88,6 +90,13 @@ public sealed class ThemeService
         if (theme is null) return;
         _app.Resources["SystemAccentColor"] = Color.Parse(theme.Colors["Accent"]);
         foreach (var key in Keys) _app.Resources["Explorer" + key + "Brush"] = new SolidColorBrush(Color.Parse(theme.Colors[key]));
+    }
+
+    private static List<ThemeDefinition> AllDefaults()
+    {
+        var themes = Defaults();
+        themes.AddRange(RexThemes.Create());
+        return themes;
     }
 
     private static List<ThemeDefinition> Defaults()
