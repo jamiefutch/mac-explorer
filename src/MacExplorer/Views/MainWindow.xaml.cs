@@ -354,7 +354,6 @@ public partial class MainWindow : Window
         if (pane is null) return;
         var text = pane.FindControl<TextBox>("PaneAddressTextBox");
         text?.Focus();
-        text?.SelectAll();
     }
 
     public async Task HandlePaneAddressKeyAsync(FolderPaneView pane, KeyEventArgs e)
