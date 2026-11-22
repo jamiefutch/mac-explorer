@@ -1,0 +1,90 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:MacExplorer.Views">
+  <Style Selector="Border.explorerTab:not(.active)">
+    <Setter Property="Background" Value="{DynamicResource ExplorerChromeBrush}" />
+  </Style>
+  <Style Selector="Border.explorerTab:pointerover">
+    <Setter Property="Background" Value="{DynamicResource ExplorerOverlayControlBrush}" />
+  </Style>
+  <Style Selector="Border.explorerTab.active">
+    <Setter Property="Background" Value="{DynamicResource ExplorerRaisedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ExplorerStrongBorderBrush}" />
+  </Style>
+  <Style Selector="views|FolderPaneView.active Border.paneFrame">
+    <Setter Property="BorderBrush" Value="{DynamicResource ExplorerStrongBorderBrush}" />
+  </Style>
+  <Style Selector="views|FolderPaneView:not(.active) Border.paneFrame">
+    <Setter Property="Background" Value="{DynamicResource ExplorerChromeBrush}" />
+  </Style>
+  <Style Selector="views|FolderPaneView:not(.active) DataGrid.fileView, views|FolderPaneView:not(.active) ListBox.fileView">
+    <Setter Property="Background" Value="{DynamicResource ExplorerChromeBrush}" />
+  </Style>
+  <Style Selector="GridSplitter.explorerSplitter:pointerover, GridSplitter.explorerSplitter:focus-visible">
+    <Setter Property="Background" Value="{DynamicResource ExplorerFocusBrush}" />
+  </Style>
+
+  <Style Selector="TextBox">
+    <Setter Property="SelectionBrush" Value="{DynamicResource ExplorerTextSelectionBrush}" />
+    <Setter Property="SelectionForegroundBrush" Value="{DynamicResource ExplorerOnTextSelectionBrush}" />
+    <Setter Property="CaretBrush" Value="{DynamicResource ExplorerTextBrush}" />
+  </Style>
+  <Style Selector="TextBox.address:focus /template/ Border#PART_BorderElement, TextBox.search:focus /template/ Border#PART_BorderElement">
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ExplorerFocusBrush}" />
+  </Style>
+
+  <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ExplorerInactiveSelectionBrush}" />
+  </Style>
+  <Style Selector="ListBox:focus-within ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ExplorerSelectedBrush}" />
+  </Style>
+  <Style Selector="DataGridRow:selected /template/ Rectangle#BackgroundRectangle">
+    <Setter Property="Fill" Value="{DynamicResource ExplorerInactiveSelectionBrush}" />
+  </Style>
+  <Style Selector="DataGrid:focus-within DataGridRow:selected /template/ Rectangle#BackgroundRectangle">
+    <Setter Property="Fill" Value="{DynamicResource ExplorerSelectedBrush}" />
+  </Style>
+  <Style Selector="ListBox:focus-within ListBoxItem:selected TextBlock, DataGrid:focus-within DataGridRow:selected TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource ExplorerOnSelectedBrush}" />
+  </Style>
+  <Style Selector="ListBox:focus-within ListBoxItem:selected Path.icon, ListBox:focus-within ListBoxItem:selected Path.fileIcon, DataGrid:focus-within DataGridRow:selected Path.fileIcon">
+    <Setter Property="Stroke" Value="{DynamicResource ExplorerOnSelectedBrush}" />
+  </Style>
+
+  <Style Selector="ContextMenu">
+    <Setter Property="Background" Value="{DynamicResource ExplorerRaisedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource ExplorerTextBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ExplorerStrongBorderBrush}" />
+  </Style>
+  <Style Selector="Window.explorerDialog">
+    <Setter Property="Background" Value="{DynamicResource ExplorerRaisedBrush}" />
+  </Style>
+  <Style Selector="Window.explorerDialog Button.primary /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ExplorerAccentSolidBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource ExplorerOnAccentBrush}" />
+  </Style>
+  <Style Selector="Window.explorerDialog Button.danger /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ExplorerDangerFillBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource ExplorerOnDangerBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ExplorerDangerBrush}" />
+  </Style>
+  <Style Selector="Window.explorerDialog Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter, Window.explorerDialog Button.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Opacity" Value="0.9" />
+  </Style>
+  <Style Selector="Window.explorerDialog Button.primary:pressed /template/ ContentPresenter#PART_ContentPresenter, Window.explorerDialog Button.danger:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Opacity" Value="0.8" />
+  </Style>
+  <Style Selector="Window.explorerDialog Button.primary:disabled /template/ ContentPresenter#PART_ContentPresenter, Window.explorerDialog Button.danger:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Opacity" Value="0.5" />
+  </Style>
+  <Style Selector="Window.explorerDialog TextBlock.error">
+    <Setter Property="Foreground" Value="{DynamicResource ExplorerOnDangerBrush}" />
+    <Setter Property="Background" Value="{DynamicResource ExplorerDangerFillBrush}" />
+  </Style>
+  <Style Selector="ProgressBar">
+    <Setter Property="Background" Value="{DynamicResource ExplorerBorderBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource ExplorerAccentSolidBrush}" />
+  </Style>
+</Styles>

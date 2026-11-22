@@ -24,16 +24,68 @@ public class ThemeServiceTests
             var service = new ThemeService(Application.Current!, new ExplorerLocations(), new SettingsService(dir), dir);
             Assert.Equal("[]", File.ReadAllText(path));
             Assert.Equal(41, service.Themes.Count);
-            var custom = service.Themes.Single(t => t.Id == "rex-abyssal-trench");
+            var custom = new ThemeDefinition
+            {
+                Id = "rex-abyssal-trench", Name = "Abyssal Trench", Base = "Dark",
+                Colors = new()
+                {
+                    ["Chrome"] = "#111B25", ["Surface"] = "#06101a", ["Sidebar"] = "#0C1721",
+                    ["Border"] = "#313D48", ["Text"] = "#B8CDD9", ["Muted"] = "#8698A4",
+                    ["Accent"] = "#4FE3C1", ["Folder"] = "#D4B25E"
+                }
+            };
             custom.Colors["Chrome"] = "#123456";
-            File.WriteAllText(path, JsonSerializer.Serialize(new[] { custom }));
+            custom.Colors["Hover"] = "#40123456";
+            var contents = JsonSerializer.Serialize(new[] { custom });
+            File.WriteAllText(path, contents);
             service.Reload();
             Assert.Equal(41, service.Themes.Count);
             service.Select(custom.Id);
             Assert.Equal(Color.Parse("#123456"), ((SolidColorBrush)Application.Current!.Resources["ExplorerChromeBrush"]!).Color);
+            Assert.Equal(Color.Parse("#0A141D"), ((SolidColorBrush)Application.Current.Resources["ExplorerSurfaceBrush"]!).Color);
+            Assert.Equal(Color.Parse("#40123456"), ((SolidColorBrush)Application.Current.Resources["ExplorerHoverBrush"]!).Color);
+            Assert.Equal(contents, File.ReadAllText(path));
+            Assert.Equal(custom.Id, new SettingsService(dir).Load(new ExplorerLocations()).ThemeId);
+
+            custom.Colors["Hover"] = "invalid";
+            File.WriteAllText(path, JsonSerializer.Serialize(new[] { custom }));
+            service.Reload();
+            Assert.NotNull(service.Error);
+            Assert.Equal(Color.Parse("#40123456"), ((SolidColorBrush)Application.Current.Resources["ExplorerHoverBrush"]!).Color);
             service.Select("system");
+
         }
         finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void BundledRexPalettesHaveAccessibleTextAndFocusColors()
+    {
+        var themes = RexThemes.Create();
+        Assert.Equal(41, themes.Select(theme => theme.Id).Distinct().Count());
+        foreach (var theme in themes)
+        {
+            Color ColorFor(string role) => Color.Parse(theme.Colors[role]);
+            void Check(string text, string background, double threshold)
+            {
+                var contrast = RexThemes.Contrast(ColorFor(text), ColorFor(background));
+                Assert.True(contrast >= threshold, $"{theme.Id} {text} on {background}: {contrast:F2}");
+            }
+            foreach (var surface in new[] { "Chrome", "Surface", "Sidebar", "Raised" })
+            {
+                Check("Text", surface, 4.5);
+                Check("Muted", surface, 4.5);
+                Check("Focus", surface, 3);
+            }
+            Check("OnSelected", "Selected", 4.5);
+            Check("OnTextSelection", "TextSelection", 4.5);
+            Check("OnAccent", "AccentSolid", 4.5);
+            Check("OnDanger", "DangerFill", 4.5);
+            Assert.InRange(ColorFor("Hover").A, 1, 254);
+        }
+        var abyssal = themes.Single(theme => theme.Id == "rex-abyssal-trench").Colors;
+        Assert.Equal(Color.Parse("#0CB8CDD9"), Color.Parse(abyssal["Hover"]));
+        Assert.Equal(Color.Parse("#0A141D"), Color.Parse(abyssal["Surface"]));
     }
 
     [AvaloniaFact]
