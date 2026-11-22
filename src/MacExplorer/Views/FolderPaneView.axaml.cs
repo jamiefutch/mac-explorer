@@ -63,6 +63,8 @@ public partial class FolderPaneView : UserControl
     private bool _selectionSyncQueued;
     private int _anchorIndex = -1;
     private int _targetIndex = -1;
+    private DataGridColumnHeader? _pressedHeader;
+    private double _pressedHeaderX;
 
     public FolderPaneView()
     {
@@ -84,6 +86,8 @@ public partial class FolderPaneView : UserControl
             if (ReferenceEquals(e.Source, this)) VisibleView.Focus();
         }, RoutingStrategies.Bubble, true);
         AddHandler(DoubleTappedEvent, OnDoubleTapped, RoutingStrategies.Bubble);
+        _details.AddHandler(PointerPressedEvent, OnDetailsPointerPressed, RoutingStrategies.Bubble, true);
+        _details.AddHandler(DoubleTappedEvent, OnDetailsDoubleTapped, RoutingStrategies.Bubble, true);
         DataContextChanged += (_, _) => AttachBrowser(DataContext as FileBrowserViewModel);
         UpdatePresentation();
     }
@@ -124,6 +128,75 @@ public partial class FolderPaneView : UserControl
         if (VisibleView.ContextMenu is not { } menu) return false;
         menu.Open(target);
         return true;
+    }
+
+    public void ApplyVisibleColumns(IEnumerable<string> visibleColumns)
+    {
+        var visible = new HashSet<string>(visibleColumns, StringComparer.Ordinal);
+        foreach (var column in _details.Columns)
+        {
+            var id = ExplorerColumnCatalog.All.FirstOrDefault(candidate => candidate.Header == column.Header.ToString()).Id;
+            column.IsVisible = id is not null && (id == ExplorerColumnCatalog.Name || visible.Contains(id));
+        }
+    }
+
+    private void OnDetailsDoubleTapped(object? sender, RoutedEventArgs e)
+    {
+        var source = e.Source as Control;
+        var header = source is DataGridColumnHeader direct ? direct : source?.GetVisualAncestors().OfType<DataGridColumnHeader>().FirstOrDefault();
+        if (header is null || header.Bounds.Width <= 0 || !ReferenceEquals(header, _pressedHeader)) return;
+        var column = _details.Columns.FirstOrDefault(candidate => candidate.Header?.ToString() == header.Content?.ToString());
+        if (column is null) return;
+        // The DataGrid resize grip occupies the trailing edge; double taps elsewhere remain header sorting.
+        if (_pressedHeaderX < header.Bounds.Width - 8 || _pressedHeaderX > header.Bounds.Width + 1) return;
+        column.Width = new DataGridLength(MeasureColumnContent(column, header));
+        e.Handled = true;
+    }
+
+    private void OnDetailsPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        var source = e.Source as Control;
+        _pressedHeader = source is DataGridColumnHeader direct ? direct : source?.GetVisualAncestors().OfType<DataGridColumnHeader>().FirstOrDefault();
+        _pressedHeaderX = _pressedHeader is null ? double.NaN : e.GetPosition(_pressedHeader).X;
+    }
+
+    private double MeasureColumnContent(DataGridColumn column, DataGridColumnHeader header)
+    {
+        var fontSize = header.FontSize > 0 ? header.FontSize : 12;
+        var fontFamily = header.FontFamily;
+        var measure = new TextBlock { FontFamily = fontFamily, FontSize = fontSize };
+        var widest = MeasureText(measure, column.Header?.ToString() ?? string.Empty);
+        var id = ExplorerColumnCatalog.All.FirstOrDefault(candidate => candidate.Header == column.Header?.ToString()).Id;
+        if (id is null) return Math.Max(column.MinWidth, widest + 24);
+
+        if (_details.ItemsSource is IEnumerable listedItems)
+        foreach (var item in listedItems.OfType<FileSystemObject>())
+        {
+            var text = id switch
+            {
+                ExplorerColumnCatalog.Name => item.Name,
+                ExplorerColumnCatalog.DateModified => item.DateModified.ToString("g"),
+                ExplorerColumnCatalog.Type => item.Type,
+                ExplorerColumnCatalog.Size => item.DisplaySize,
+                ExplorerColumnCatalog.DateCreated => item.DateCreated.ToString("g"),
+                ExplorerColumnCatalog.DateAccessed => item.DateAccessed.ToString("g"),
+                ExplorerColumnCatalog.Path => item.Path,
+                ExplorerColumnCatalog.Extension => item.Extension,
+                ExplorerColumnCatalog.Attributes => item.Attributes.ToString(),
+                _ => string.Empty
+            };
+            var adornment = id == ExplorerColumnCatalog.Name ? 56 : 20;
+            widest = Math.Max(widest, MeasureText(measure, text) + adornment);
+        }
+
+        return Math.Max(column.MinWidth, Math.Ceiling(widest + 4));
+    }
+
+    private static double MeasureText(TextBlock measure, string text)
+    {
+        measure.Text = text;
+        measure.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return measure.DesiredSize.Width;
     }
 
     private void UpdatePresentation()

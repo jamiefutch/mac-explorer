@@ -58,6 +58,7 @@ public partial class MainWindowViewModel : ViewModelBase
     public bool IsDetailsView => ViewModeIndex == 0;
     public bool IsListView => ViewModeIndex == 1;
     public bool IsIconView => ViewModeIndex == 2;
+    public IReadOnlyList<string> VisibleColumns => ExplorerColumnCatalog.Normalize(_locations.VisibleColumns ?? ExplorerColumnCatalog.Defaults);
     public bool ShowDotFiles => ActiveBrowser.ShowDotFiles;
     public event EventHandler? CloseWindowRequested;
 
@@ -72,6 +73,8 @@ public partial class MainWindowViewModel : ViewModelBase
         _shellOpen = shellOpen ?? new ShellOpenService();
         _dialogs = dialogs;
         _locations = locations ?? ExplorerLocations.CreateDefault();
+        _locations.VisibleColumns ??= new List<string>(ExplorerColumnCatalog.Defaults);
+        _locations.VisibleColumnsChanged += OnVisibleColumnsChanged;
         _browserFactory = browserFactory;
         _settingsService = settingsService;
         _activeTab = new ExplorerTabViewModel(leftBrowser, rightBrowser) { IsActive = true };
@@ -99,6 +102,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public void Dispose()
     {
+        _locations.VisibleColumnsChanged -= OnVisibleColumnsChanged;
         Tabs.CollectionChanged -= OnTabsChanged;
         foreach (var tab in Tabs)
         {
@@ -106,6 +110,23 @@ public partial class MainWindowViewModel : ViewModelBase
             DetachBrowser(tab.RightBrowser);
         }
     }
+
+    public void ToggleColumn(string columnId)
+    {
+        if (!ExplorerColumnCatalog.All.Any(column => column.Id == columnId) || columnId == ExplorerColumnCatalog.Name) return;
+        var columns = VisibleColumns.ToList();
+        if (!columns.Remove(columnId)) columns.Add(columnId);
+        _locations.SetVisibleColumns(columns);
+        PersistUiSettings();
+    }
+
+    public void ResetColumns()
+    {
+        _locations.SetVisibleColumns(ExplorerColumnCatalog.Defaults);
+        PersistUiSettings();
+    }
+
+    private void OnVisibleColumnsChanged(object? sender, EventArgs e) => OnPropertyChanged(nameof(VisibleColumns));
 
     public async Task InitializeAsync()
     {
@@ -402,6 +423,7 @@ public partial class MainWindowViewModel : ViewModelBase
         _locations.ViewModeIndex = Math.Clamp(ViewModeIndex, 0, 2);
         _locations.IsDualPaneVisible = IsDualPaneVisible;
         _locations.ShowStatusMessages = ShowStatusMessages;
+        _locations.VisibleColumns = ExplorerColumnCatalog.Normalize(_locations.VisibleColumns);
         try { _settingsService.Save(_locations); }
         catch (Exception ex)
         {
