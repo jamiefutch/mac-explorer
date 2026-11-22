@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using Avalonia;
+using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
 using Avalonia.Styling;
 
@@ -23,6 +24,11 @@ public sealed class ThemeService
     private readonly Application _app;
     private readonly ExplorerLocations _settings;
     private readonly SettingsService _storage;
+    private readonly StyleInclude _rexStyles = new(new Uri("avares://MacExplorer/"))
+    {
+        Source = new Uri("avares://MacExplorer/Styles/RexControls.axaml")
+    };
+    private readonly HashSet<string> _appliedResources = new();
     public string Path { get; }
     public IReadOnlyList<ThemeDefinition> Themes { get; private set; } = AllDefaults();
     public string SelectedId => _settings.ThemeId;
@@ -36,7 +42,7 @@ public sealed class ThemeService
         Path = System.IO.Path.Combine(directory ?? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MacExplorer"), "themes.json");
         try
         {
-            if (!File.Exists(Path)) File.WriteAllText(Path, JsonSerializer.Serialize(Themes, new JsonSerializerOptions { WriteIndented = true }));
+            if (!File.Exists(Path)) File.WriteAllText(Path, JsonSerializer.Serialize(Defaults(), new JsonSerializerOptions { WriteIndented = true }));
             Reload();
         }
         catch (Exception ex) { Error = ex.Message; Apply(); }
@@ -55,7 +61,12 @@ public sealed class ThemeService
                     throw new FormatException("Each theme needs a unique ID, name, and Light or Dark base.");
                 foreach (var key in Keys)
                     if (!theme.Colors.TryGetValue(key, out var value) || !Color.TryParse(value, out _)) throw new FormatException($"Theme '{theme.Name}' needs a valid {key} color.");
+                if (RexThemes.IsImported(theme.Id))
+                    foreach (var (key, value) in theme.Colors)
+                        if (RexThemes.IsColorRole(key) && !Color.TryParse(value, out _))
+                            throw new FormatException($"Theme '{theme.Name}' needs a valid {key} color.");
             }
+            themes = themes.Select(RexThemes.Resolve).ToList();
             var userIds = new HashSet<string>(themes.Select(t => t.Id), StringComparer.OrdinalIgnoreCase);
             themes.AddRange(RexThemes.Create().Where(t => !userIds.Contains(t.Id)));
             if (SelectedId != "system" && !themes.Any(t => t.Id == SelectedId))
@@ -84,12 +95,27 @@ public sealed class ThemeService
     private void Apply()
     {
         var theme = Themes.FirstOrDefault(t => t.Id == SelectedId);
-        foreach (var key in Keys) _app.Resources.Remove("Explorer" + key + "Brush");
-        _app.Resources.Remove("SystemAccentColor");
+        var rex = theme is not null && RexThemes.IsImported(theme.Id);
+        if (!rex) _app.Styles.Remove(_rexStyles);
+
+        var resources = new Dictionary<string, object>();
+        if (theme is not null)
+        {
+            resources["SystemAccentColor"] = Color.Parse(theme.Colors["Accent"]);
+            foreach (var key in Keys)
+                resources["Explorer" + key + "Brush"] = new SolidColorBrush(Color.Parse(theme.Colors[key]));
+            if (rex) RexControlResources.Add(theme, resources);
+        }
+
+        foreach (var key in _appliedResources)
+            if (!resources.ContainsKey(key)) _app.Resources.Remove(key);
+        foreach (var (key, value) in resources)
+            _app.Resources[key] = value;
+        _appliedResources.Clear();
+        _appliedResources.UnionWith(resources.Keys);
+
         _app.RequestedThemeVariant = theme is null ? ThemeVariant.Default : theme.Base == "Dark" ? ThemeVariant.Dark : ThemeVariant.Light;
-        if (theme is null) return;
-        _app.Resources["SystemAccentColor"] = Color.Parse(theme.Colors["Accent"]);
-        foreach (var key in Keys) _app.Resources["Explorer" + key + "Brush"] = new SolidColorBrush(Color.Parse(theme.Colors[key]));
+        if (rex && !_app.Styles.Contains(_rexStyles)) _app.Styles.Add(_rexStyles);
     }
 
     private static List<ThemeDefinition> AllDefaults()

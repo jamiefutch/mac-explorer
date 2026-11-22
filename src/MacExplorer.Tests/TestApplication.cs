@@ -17,10 +17,18 @@ public sealed class TestApplication : Application
 {
     public override void Initialize()
     {
+        Resources.MergedDictionaries.Add(new ResourceInclude(new Uri("avares://MacExplorer/"))
+        {
+            Source = new Uri("avares://MacExplorer/Styles/ExplorerResources.axaml")
+        });
         Styles.Add(new FluentTheme());
         Styles.Add(new StyleInclude(new Uri("avares://MacExplorer.Tests/"))
         {
             Source = new Uri("avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml")
+        });
+        Styles.Add(new StyleInclude(new Uri("avares://MacExplorer/"))
+        {
+            Source = new Uri("avares://MacExplorer/Styles/ExplorerControls.axaml")
         });
     }
 

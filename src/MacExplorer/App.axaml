@@ -19,5 +19,6 @@
   <Application.Styles>
     <fluent:FluentTheme />
     <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml" />
+    <StyleInclude Source="avares://MacExplorer/Styles/ExplorerControls.axaml" />
   </Application.Styles>
 </Application>

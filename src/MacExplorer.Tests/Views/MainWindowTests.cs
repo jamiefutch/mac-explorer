@@ -1,13 +1,17 @@
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MacExplorer.Input;
@@ -22,6 +26,122 @@ namespace MacExplorer.Tests.Views;
 
 public class MainWindowTests
 {
+    [AvaloniaFact]
+    public async Task OpenWindowsApplyAndRemoveRexControlStyles()
+    {
+        var fixture = new ExplorerFixture();
+        var browser = fixture.Browser();
+        await browser.NavigateToAsync(fixture.Root);
+        var rightBrowser = fixture.Browser();
+        await rightBrowser.NavigateToAsync(fixture.Root);
+        var vm = new MainWindowViewModel(browser, new SidebarViewModel(), Mock.Of<IDualPaneService>(), browser, rightBrowser)
+            { IsDualPaneVisible = true };
+        var window = new MainWindow(vm);
+        var secondEditor = new TextBox { Text = "Second window" };
+        var second = new Window { Content = secondEditor };
+        var directory = Directory.CreateTempSubdirectory("MacExplorer-theme-");
+        var settings = new SettingsService(directory.FullName);
+        var themes = new ThemeService(Application.Current!, new ExplorerLocations(), settings, directory.FullName);
+        try
+        {
+            window.Show();
+            second.Show();
+            Dispatcher.UIThread.RunJobs();
+            var pane = window.FindControl<FolderPaneView>("LeftPane")!;
+            var address = pane.FindControl<TextBox>("PaneAddressTextBox")!;
+            var details = pane.FindControl<DataGrid>("Details")!;
+            var inactiveDetails = window.FindControl<FolderPaneView>("RightPane")!.FindControl<DataGrid>("Details")!;
+            var activeTab = window.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("explorerTab"));
+            var initialSelection = Assert.IsAssignableFrom<ISolidColorBrush>(address.SelectionBrush).Color;
+
+            foreach (var id in new[] { "rex-abyssal-trench", "rex-alpine-milk", "rex-neon-arcade", "rex-silver-point-dark", "rex-silver-point-light" })
+            {
+                themes.Select(id);
+                Dispatcher.UIThread.RunJobs();
+                var colors = themes.Themes.Single(theme => theme.Id == id).Colors;
+                void Check(string role, IBrush? brush) =>
+                    Assert.Equal(Color.Parse(colors[role]), Assert.IsAssignableFrom<ISolidColorBrush>(brush).Color);
+                Check("Chrome", window.Background);
+                Check("Surface", details.Background);
+                Check("Chrome", inactiveDetails.Background);
+                Check("Raised", activeTab.Background);
+                Check("TextSelection", address.SelectionBrush);
+                Check("OnTextSelection", secondEditor.SelectionForegroundBrush);
+            }
+
+            themes.Select("dark-modern");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(Color.Parse("#181818"), Assert.IsAssignableFrom<ISolidColorBrush>(activeTab.Background).Color);
+            Assert.False(Application.Current!.Resources.ContainsKey("DataGridRowSelectedBackgroundBrush"));
+            themes.Select("system");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(initialSelection, Assert.IsAssignableFrom<ISolidColorBrush>(address.SelectionBrush).Color);
+        }
+        finally
+        {
+            themes.Select("system");
+            second.Close();
+            window.Close();
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(0, "Details")]
+    [InlineData(1, "List")]
+    [InlineData(2, "Icons")]
+    public async Task RexSelectedRowsUseThemedTextAndDimWhenFocusLeaves(int mode, string name)
+    {
+        var fixture = new ExplorerFixture();
+        var file = fixture.File("selected.txt");
+        fixture.Listings[fixture.Root] = new[] { file };
+        var browser = fixture.Browser();
+        await browser.NavigateToAsync(fixture.Root);
+        var pane = new FolderPaneView { DataContext = browser, ViewModeIndex = mode, IsActive = true };
+        var window = new Window { Content = pane, Width = 550, Height = 420 };
+        var directory = Directory.CreateTempSubdirectory("MacExplorer-theme-");
+        var themes = new ThemeService(Application.Current!, new ExplorerLocations(), new SettingsService(directory.FullName), directory.FullName);
+        try
+        {
+            themes.Select("rex-alpine-milk");
+            window.Show();
+            var view = pane.FindControl<Control>(name)!;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            browser.SetSelectedItems(new[] { file });
+            view.Focus();
+            Dispatcher.UIThread.RunJobs();
+
+            var label = view.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == file.Name);
+            var colors = themes.Themes.Single(theme => theme.Id == themes.SelectedId).Colors;
+            Color Foreground() => Assert.IsAssignableFrom<ISolidColorBrush>(label.Foreground).Color;
+            var row = label.GetVisualAncestors().First(a => a is ListBoxItem or DataGridRow);
+            var rowBackgrounds = row.GetVisualDescendants().Prepend(row).Select(visual => visual switch
+            {
+                Avalonia.Controls.Shapes.Shape shape => shape.Fill,
+                Border border => border.Background,
+                Panel panel => panel.Background,
+                ContentPresenter presenter => presenter.Background,
+                TemplatedControl control => control.Background,
+                _ => null
+            }).OfType<ISolidColorBrush>();
+            Assert.Equal(Color.Parse(colors["OnSelected"]), Foreground());
+            Assert.Contains(rowBackgrounds, brush => brush.Color == Color.Parse(colors["Selected"]));
+
+            pane.FindControl<TextBox>("PaneAddressTextBox")!.Focus();
+            Dispatcher.UIThread.RunJobs();
+            Assert.NotEqual(Color.Parse(colors["OnSelected"]), Foreground());
+            Assert.Contains(rowBackgrounds, brush => brush.Color == Color.Parse(colors["InactiveSelection"]));
+            Assert.Same(file, Assert.Single(browser.SelectedItems));
+        }
+        finally
+        {
+            themes.Select("system");
+            window.Close();
+            directory.Delete(recursive: true);
+        }
+    }
+
     [AvaloniaFact]
     public async Task NavigationAndPaneControlsHaveAccessibleNames()
     {

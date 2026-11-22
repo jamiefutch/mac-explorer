@@ -1,13 +1,92 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using Avalonia.Media;
 
 namespace MacExplorer.Services;
 
-// Palettes adapted from the Rex Beta theme definitions; UI surfaces are derived from the terminal colors.
-internal static class RexThemes
+// The original terminal-derived palettes identify untouched fields in existing themes.json files.
+internal static partial class RexThemes
 {
     private static readonly string[] Keys = { "Chrome", "Surface", "Sidebar", "Border", "Text", "Muted", "Accent", "Folder" };
-    public static List<ThemeDefinition> Create()
+    private static readonly Dictionary<string, ThemeDefinition> Legacy =
+        CreateLegacy().ToDictionary(theme => theme.Id, StringComparer.OrdinalIgnoreCase);
+
+    public static List<ThemeDefinition> Create() => Legacy.Values.Select(Resolve).ToList();
+
+    public static bool IsImported(string id) => Legacy.ContainsKey(id);
+
+    public static ThemeDefinition Resolve(ThemeDefinition theme)
+    {
+        if (!Legacy.TryGetValue(theme.Id, out var legacy)) return theme;
+
+        var colors = Roles.Zip(UiColors[legacy.Id].Split(' '))
+            .ToDictionary(pair => pair.First, pair => pair.Second);
+        var overridden = new HashSet<string>();
+        foreach (var (key, value) in theme.Colors)
+        {
+            if (legacy.Colors.TryGetValue(key, out var original) && Color.Parse(value) == Color.Parse(original))
+                continue;
+            colors[key] = value;
+            overridden.Add(key);
+        }
+
+        // Keep Rex's hue where possible, lifting contrast only on the surfaces used here.
+        void EnsureContrast(string role, double minimum, params string[] backgrounds)
+        {
+            if (overridden.Contains(role)) return;
+            var foreground = Color.Parse(colors[role]);
+            var surfaces = backgrounds.Select(b => Color.Parse(colors[b])).ToArray();
+            var endpoints = new[] { Colors.Black, Colors.White };
+            for (var percent = 0; percent <= 100; percent++)
+            {
+                foreach (var endpoint in endpoints)
+                {
+                    var candidate = Mix(foreground, endpoint, percent / 100.0);
+                    if (surfaces.All(surface => Contrast(candidate, surface) >= minimum))
+                    {
+                        colors[role] = candidate.ToString();
+                        return;
+                    }
+                }
+            }
+        }
+
+        EnsureContrast("Text", 4.5, "Chrome", "Surface", "Sidebar", "Raised");
+        EnsureContrast("Muted", 4.5, "Chrome", "Surface", "Sidebar", "Raised", "OverlayControl");
+        EnsureContrast("OnSelected", 4.5, "Selected");
+        EnsureContrast("OnTextSelection", 4.5, "TextSelection");
+        EnsureContrast("OnAccent", 4.5, "AccentSolid");
+        EnsureContrast("OnDanger", 4.5, "DangerFill");
+        EnsureContrast("Focus", 3, "Chrome", "Surface", "Sidebar", "Raised", "OverlayControl");
+        EnsureContrast("Folder", 3, "Surface");
+
+        return new ThemeDefinition { Id = theme.Id, Name = theme.Name, Base = theme.Base, Colors = colors };
+    }
+
+    internal static Color Mix(Color from, Color to, double amount)
+    {
+        byte Channel(byte a, byte b) => (byte)Math.Round(a + (b - a) * amount);
+        return Color.FromRgb(Channel(from.R, to.R), Channel(from.G, to.G), Channel(from.B, to.B));
+    }
+
+    internal static double Contrast(Color a, Color b)
+    {
+        static double Linear(byte c)
+        {
+            var channel = c / 255.0;
+            return channel <= 0.04045 ? channel / 12.92 : Math.Pow((channel + 0.055) / 1.055, 2.4);
+        }
+
+        static double Luminance(Color c) => 0.2126 * Linear(c.R) + 0.7152 * Linear(c.G) + 0.0722 * Linear(c.B);
+        var first = Luminance(a);
+        var second = Luminance(b);
+        return (Math.Max(first, second) + 0.05) / (Math.Min(first, second) + 0.05);
+    }
+
+    public static bool IsColorRole(string key) => Roles.Contains(key, StringComparer.Ordinal);
+
+    private static List<ThemeDefinition> CreateLegacy()
     {
         ThemeDefinition Make(string id, string name, string basis, string[] colors) => new() { Id = id, Name = name, Base = basis, Colors = Keys.Zip(colors, (k, v) => (k, v)).ToDictionary(x => x.k, x => x.v) };
         return new()

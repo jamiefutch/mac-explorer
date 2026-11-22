@@ -1,0 +1,27 @@
+<Styles xmlns="https://github.com/avaloniaui">
+  <Style Selector="Border.explorerTab, Border.paneFrame">
+    <Setter Property="Background" Value="{DynamicResource ExplorerSurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ExplorerBorderBrush}" />
+  </Style>
+  <Style Selector="DataGrid.fileView, ListBox.fileView">
+    <Setter Property="Background" Value="{DynamicResource ExplorerSurfaceBrush}" />
+  </Style>
+  <Style Selector="GridSplitter.explorerSplitter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="GridSplitter.sidebarSplitter">
+    <Setter Property="Background" Value="{DynamicResource ExplorerBorderBrush}" />
+  </Style>
+  <Style Selector="TextBlock.fileMetadata">
+    <Setter Property="Foreground" Value="{DynamicResource ExplorerMutedBrush}" />
+  </Style>
+  <Style Selector="Path.icon">
+    <Setter Property="Stroke" Value="{DynamicResource ExplorerTextBrush}" />
+  </Style>
+  <Style Selector="Path.sidebarIcon, Path.fileIcon">
+    <Setter Property="Stroke" Value="{DynamicResource ExplorerMutedBrush}" />
+  </Style>
+  <Style Selector="Path.fileIcon.folder">
+    <Setter Property="Stroke" Value="{DynamicResource ExplorerFolderBrush}" />
+  </Style>
+</Styles>
