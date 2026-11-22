@@ -91,7 +91,6 @@ public partial class MainWindow : Window
                 SubscribeBrowsers(vm);
                 Avalonia.Threading.Dispatcher.UIThread.Post(FocusActivePane);
             }
-            if (e.PropertyName == nameof(MainWindowViewModel.IsAddressEditing) && vm.IsAddressEditing) FocusAddressBox();
         }
         UpdateMenuState();
     }
@@ -243,12 +242,6 @@ public partial class MainWindow : Window
         await RunGuardedAsync(() => ExplorerShortcuts.ExecuteAsync(vm.ActivateSidebarItemCommand, item));
     }
 
-    private async void OnAddressKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (ViewModel is not { } vm || e.KeyModifiers != KeyModifiers.None) return;
-        if (e.Key == Key.Enter) { e.Handled = true; await ExecuteCommandAsync(vm.NavigateAddressCommand); FocusActivePane(); }
-        else if (e.Key == Key.Escape) { e.Handled = true; vm.RestoreAddress(); FocusActivePane(); }
-    }
     private async void OnSearchKeyDown(object? sender, KeyEventArgs e)
     {
         if (ViewModel is not { } vm || e.KeyModifiers != KeyModifiers.None) return;
@@ -352,10 +345,37 @@ public partial class MainWindow : Window
 
     private void FocusAddressBox()
     {
-        if (ViewModel is { } vm) vm.IsAddressEditing = true;
-        var text = this.FindControl<TextBox>("AddressTextBox");
+        var pane = FocusedPane ?? ActivePane;
+        if (pane is null) return;
+        var text = pane.FindControl<TextBox>("PaneAddressTextBox");
         text?.Focus();
         text?.SelectAll();
+    }
+
+    public async Task HandlePaneAddressKeyAsync(FolderPaneView pane, KeyEventArgs e)
+    {
+        if (e.KeyModifiers != KeyModifiers.None || pane.DataContext is not FileBrowserViewModel browser
+            || ViewModel is not { } vm) return;
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            await RunGuardedAsync(() => vm.NavigateAddressAsync(browser));
+            FocusPaneContents(pane);
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            vm.RestoreAddress(browser);
+            FocusPaneContents(pane);
+        }
+    }
+
+    public void FocusPaneContents(FolderPaneView pane)
+    {
+        var selector = pane.GetVisualDescendants().OfType<Control>()
+            .FirstOrDefault(control => (control is DataGrid or ListBox) && control.IsVisible
+                && control.GetVisualAncestors().OfType<Control>().All(ancestor => ancestor.IsVisible));
+        if (selector is not null) selector.Focus(); else pane.Focus();
     }
     private void FocusSearchBox()
     {
