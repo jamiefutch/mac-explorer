@@ -58,9 +58,10 @@
       <Setter Property="CornerRadius" Value="4" />
     </Style>
   </Window.Styles>
-  <Grid RowDefinitions="44,44,36,*,Auto,28">
-    <!-- Flat navigation row; the address editor remains scrollable for long paths. -->
-    <Grid Grid.Row="0" ColumnDefinitions="Auto,*,240" Margin="8,5" ColumnSpacing="10">
+  <Grid RowDefinitions="44,36,*,Auto,28">
+    <!-- Toolbar and search share one row; each pane owns its address field. -->
+    <Grid Grid.Row="0" ColumnDefinitions="*,240" Margin="8,5" ColumnSpacing="10">
+      <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
       <StackPanel Orientation="Horizontal" Spacing="2">
         <Button Classes="nav" Command="{Binding ActiveBrowser.GoBackCommand}" IsEnabled="{Binding ActiveBrowser.CanGoBack}"
                 ToolTip.Tip="{x:Static controls:ExplorerUiHints.Back}" AutomationProperties.Name="Back">
@@ -78,45 +79,50 @@
                 ToolTip.Tip="{x:Static controls:ExplorerUiHints.Refresh}" AutomationProperties.Name="Refresh">
           <Path Classes="icon" Data="{StaticResource IconRefresh}" />
         </Button>
+        <Border Width="1" Background="{DynamicResource ExplorerBorderBrush}" Margin="7,4" />
+        <Button Classes="command" Command="{Binding NewFolderCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.NewFolder}">
+          <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconNewFolder}" /><TextBlock Text="New folder" VerticalAlignment="Center" /></StackPanel>
+        </Button>
+        <Border Width="1" Background="{DynamicResource ExplorerBorderBrush}" Margin="7,4" />
+        <Button Classes="command" Command="{Binding ActiveBrowser.CutCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.Cut}" AutomationProperties.Name="Cut">
+          <Path Classes="icon" Data="{StaticResource IconCut}" />
+        </Button>
+        <Button Classes="command" Command="{Binding ActiveBrowser.CopyCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.Copy}" AutomationProperties.Name="Copy">
+          <Path Classes="icon" Data="{StaticResource IconCopy}" />
+        </Button>
+        <Button Classes="command" Command="{Binding ActiveBrowser.PasteCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.Paste}" AutomationProperties.Name="Paste">
+          <Path Classes="icon" Data="{StaticResource IconPaste}" />
+        </Button>
+        <Button Classes="command" Command="{Binding ActiveBrowser.UndoCommand}" ToolTip.Tip="Undo the last file operation" AutomationProperties.Name="Undo">
+          <Path Classes="icon" Data="{StaticResource IconUndo}" />
+        </Button>
+        <Button Classes="command" Command="{Binding ActiveBrowser.RedoCommand}" ToolTip.Tip="Redo the last undone file operation" AutomationProperties.Name="Redo">
+          <Path Classes="icon" Data="{StaticResource IconRedo}" />
+        </Button>
+        <Button Classes="command" Command="{Binding RenameCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.Rename}" AutomationProperties.Name="Rename">
+          <Path Classes="icon" Data="{StaticResource IconRename}" />
+        </Button>
+        <Button Classes="command" Command="{Binding DeleteCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.Delete}" AutomationProperties.Name="Move to Trash">
+          <Path Classes="icon" Data="{StaticResource IconDelete}" />
+        </Button>
+        <Border Width="1" Background="{DynamicResource ExplorerBorderBrush}" Margin="7,4" />
+        <TextBlock Text="View" VerticalAlignment="Center" Foreground="{DynamicResource ExplorerMutedBrush}" Margin="6,0,0,0" />
+        <ComboBox SelectedIndex="{Binding ViewModeIndex, Mode=TwoWay}" Width="108" Height="32" MinHeight="32" Padding="9,4"
+                  AutomationProperties.Name="Folder view">
+          <ComboBoxItem Content="Details" /><ComboBoxItem Content="List" /><ComboBoxItem Content="Icons" />
+        </ComboBox>
+        <Button Classes="command" Command="{Binding ToggleShowDotFilesCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.ToggleHiddenFiles}" AutomationProperties.Name="Toggle hidden files">
+          <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconFile}" /><TextBlock Text="Dot files" VerticalAlignment="Center" /></StackPanel>
+        </Button>
+        <Button Classes="command" Command="{Binding ToggleDualPaneCommand}" ToolTip.Tip="Toggle second folder pane">
+          <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconDualPane}" /><TextBlock Text="Dual pane" VerticalAlignment="Center" /></StackPanel>
+        </Button>
+        <Button Classes="command" Command="{Binding ToggleShowStatusMessagesCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.ToggleStatusMessages}" AutomationProperties.Name="Toggle status messages">
+          <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconMessage}" /><TextBlock Text="Messages" VerticalAlignment="Center" /></StackPanel>
+        </Button>
       </StackPanel>
+      </ScrollViewer>
       <Border Grid.Column="1" BorderBrush="{DynamicResource ExplorerBorderBrush}" BorderThickness="1" CornerRadius="4"
-              Background="{DynamicResource ExplorerSurfaceBrush}">
-        <Grid ColumnDefinitions="32,*">
-          <Button Classes="nav" controls:AddressBarBehavior.EditOnClick="True"
-                  ToolTip.Tip="{x:Static controls:ExplorerUiHints.Address}" AutomationProperties.Name="Edit folder location">
-            <Path Classes="icon" Data="{StaticResource IconFolder}" Stroke="{DynamicResource ExplorerFolderBrush}" />
-          </Button>
-          <Grid Grid.Column="1">
-            <TextBox x:Name="AddressTextBox" Classes="address" Text="{Binding AddressText, Mode=TwoWay}"
-                     IsVisible="{Binding IsAddressEditing}" Watermark="Enter a folder path" KeyDown="OnAddressKeyDown"
-                     ToolTip.Tip="{x:Static controls:ExplorerUiHints.Address}" AutomationProperties.Name="Folder location" />
-            <Grid IsVisible="{Binding !IsAddressEditing}" ColumnDefinitions="*,28">
-              <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
-                            controls:AddressBarBehavior.FollowEnd="True">
-                <ItemsControl ItemsSource="{Binding Breadcrumbs}" VerticalAlignment="Center">
-                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                      <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                        <Path Classes="icon" Data="{StaticResource IconForward}" Width="8" Height="10" Opacity="0.45"
-                              VerticalAlignment="Center" IsVisible="{Binding ShowSeparator}" />
-                        <Button Classes="command" Content="{Binding Name}" Padding="7,0" MaxWidth="180"
-                                Command="{Binding $parent[Window].DataContext.NavigateBreadcrumbCommand}" CommandParameter="{Binding .}"
-                                ToolTip.Tip="{Binding Path}" AutomationProperties.Name="{Binding Name}" />
-                      </StackPanel>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </ScrollViewer>
-              <Button Grid.Column="1" Classes="nav" Width="28" controls:AddressBarBehavior.EditOnClick="True"
-                      ToolTip.Tip="{x:Static controls:ExplorerUiHints.Address}" AutomationProperties.Name="Edit full path">
-                <Path Classes="icon" Data="{StaticResource IconRename}" Width="14" Height="14" Opacity="0.6" />
-              </Button>
-            </Grid>
-          </Grid>
-        </Grid>
-      </Border>
-      <Border Grid.Column="2" BorderBrush="{DynamicResource ExplorerBorderBrush}" BorderThickness="1" CornerRadius="4"
               Background="{DynamicResource ExplorerSurfaceBrush}">
         <Grid ColumnDefinitions="Auto,*,Auto">
           <Path Classes="icon" Data="{StaticResource IconSearch}" Stroke="{DynamicResource ExplorerMutedBrush}" Margin="10,0,2,0" />
@@ -131,56 +137,7 @@
       </Border>
     </Grid>
 
-    <Border Grid.Row="1" BorderBrush="{DynamicResource ExplorerBorderBrush}" BorderThickness="0,1,0,1"
-            Background="{DynamicResource ExplorerSurfaceBrush}" Padding="8,5">
-      <Grid ColumnDefinitions="Auto,*,Auto">
-        <StackPanel Orientation="Horizontal" Spacing="3">
-          <Button Classes="command" Command="{Binding NewFolderCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.NewFolder}">
-            <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconNewFolder}" /><TextBlock Text="New folder" VerticalAlignment="Center" /></StackPanel>
-          </Button>
-          <Border Width="1" Background="{DynamicResource ExplorerBorderBrush}" Margin="7,4" />
-          <Button Classes="command" Command="{Binding ActiveBrowser.CutCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.Cut}" AutomationProperties.Name="Cut">
-            <Path Classes="icon" Data="{StaticResource IconCut}" />
-          </Button>
-          <Button Classes="command" Command="{Binding ActiveBrowser.CopyCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.Copy}" AutomationProperties.Name="Copy">
-            <Path Classes="icon" Data="{StaticResource IconCopy}" />
-          </Button>
-          <Button Classes="command" Command="{Binding ActiveBrowser.PasteCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.Paste}" AutomationProperties.Name="Paste">
-            <Path Classes="icon" Data="{StaticResource IconPaste}" />
-          </Button>
-          <Button Classes="command" Command="{Binding ActiveBrowser.UndoCommand}" ToolTip.Tip="Undo the last file operation" AutomationProperties.Name="Undo">
-            <Path Classes="icon" Data="{StaticResource IconUndo}" />
-          </Button>
-          <Button Classes="command" Command="{Binding ActiveBrowser.RedoCommand}" ToolTip.Tip="Redo the last undone file operation" AutomationProperties.Name="Redo">
-            <Path Classes="icon" Data="{StaticResource IconRedo}" />
-          </Button>
-          <Button Classes="command" Command="{Binding RenameCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.Rename}" AutomationProperties.Name="Rename">
-            <Path Classes="icon" Data="{StaticResource IconRename}" />
-          </Button>
-          <Button Classes="command" Command="{Binding DeleteCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.Delete}" AutomationProperties.Name="Move to Trash">
-            <Path Classes="icon" Data="{StaticResource IconDelete}" />
-          </Button>
-        </StackPanel>
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
-          <TextBlock Text="View" VerticalAlignment="Center" Foreground="{DynamicResource ExplorerMutedBrush}" />
-          <ComboBox SelectedIndex="{Binding ViewModeIndex, Mode=TwoWay}" Width="108" Height="32" MinHeight="32" Padding="9,4"
-                    AutomationProperties.Name="Folder view">
-            <ComboBoxItem Content="Details" /><ComboBoxItem Content="List" /><ComboBoxItem Content="Icons" />
-          </ComboBox>
-          <Button Classes="command" Command="{Binding ToggleShowDotFilesCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.ToggleHiddenFiles}" AutomationProperties.Name="Toggle hidden files">
-            <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconFile}" /><TextBlock Text="Dot files" VerticalAlignment="Center" /></StackPanel>
-          </Button>
-          <Button Classes="command" Command="{Binding ToggleDualPaneCommand}" ToolTip.Tip="Toggle second folder pane">
-            <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconDualPane}" /><TextBlock Text="Dual pane" VerticalAlignment="Center" /></StackPanel>
-          </Button>
-          <Button Classes="command" Command="{Binding ToggleShowStatusMessagesCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.ToggleStatusMessages}" AutomationProperties.Name="Toggle status messages">
-            <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconMessage}" /><TextBlock Text="Messages" VerticalAlignment="Center" /></StackPanel>
-          </Button>
-        </StackPanel>
-      </Grid>
-    </Border>
-
-    <Border Grid.Row="2" BorderBrush="{DynamicResource ExplorerBorderBrush}" BorderThickness="0,0,0,1"
+    <Border Grid.Row="1" BorderBrush="{DynamicResource ExplorerBorderBrush}" BorderThickness="0,0,0,1"
             Background="{DynamicResource ExplorerChromeBrush}" Padding="8,2">
       <Grid ColumnDefinitions="*,Auto">
         <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
@@ -216,7 +173,7 @@
       </Grid>
     </Border>
 
-    <Grid Grid.Row="3">
+    <Grid Grid.Row="2">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="184" MinWidth="140" MaxWidth="340" />
         <ColumnDefinition Width="5" />
@@ -266,7 +223,7 @@
                               NewFolderRequested="OnPaneNewFolderRequested" />
       </Grid>
     </Grid>
-    <Border Grid.Row="4" x:Name="OperationsBorder" IsVisible="{Binding ActiveBrowser.HasOperationHistory}"
+    <Border Grid.Row="3" x:Name="OperationsBorder" IsVisible="{Binding ActiveBrowser.HasOperationHistory}"
             BorderBrush="{DynamicResource ExplorerBorderBrush}" BorderThickness="0,1,0,1" Padding="12,6"
             Background="{DynamicResource ExplorerChromeBrush}">
       <Grid RowDefinitions="Auto,*">
@@ -309,7 +266,7 @@
         </ScrollViewer>
       </Grid>
     </Border>
-    <Border Grid.Row="5" BorderBrush="{DynamicResource ExplorerBorderBrush}" BorderThickness="0,1,0,0" Padding="12,0"
+    <Border Grid.Row="4" BorderBrush="{DynamicResource ExplorerBorderBrush}" BorderThickness="0,1,0,0" Padding="12,0"
             Background="{DynamicResource ExplorerChromeBrush}">
       <Grid ColumnDefinitions="*,Auto">
         <DockPanel x:Name="StatusMessageDockPanel" VerticalAlignment="Center" LastChildFill="True"

@@ -41,10 +41,17 @@ public class MainWindowTests
             Assert.NotNull(rightPane);
             Assert.Equal("Left folder pane", AutomationProperties.GetName(leftPane));
             Assert.Equal("Right folder pane", AutomationProperties.GetName(rightPane));
-            var breadcrumbButtons = window.GetVisualDescendants().OfType<Button>()
-                .Where(button => button.CommandParameter is BreadcrumbItem).ToArray();
-            Assert.NotEmpty(breadcrumbButtons);
-            Assert.All(breadcrumbButtons, button => Assert.False(string.IsNullOrWhiteSpace(AutomationProperties.GetName(button))));
+            var addressBars = new[]
+            {
+                leftPane!.FindControl<TextBox>("PaneAddressTextBox"),
+                rightPane!.FindControl<TextBox>("PaneAddressTextBox")
+            };
+            Assert.All(addressBars, textBox =>
+            {
+                Assert.NotNull(textBox);
+                Assert.Equal("Folder location", AutomationProperties.GetName(textBox));
+            });
+            Assert.Null(window.FindControl<TextBox>("AddressTextBox"));
             var homeItem = window.GetVisualDescendants().OfType<Grid>()
                 .First(grid => AutomationProperties.GetName(grid) == "Home");
             Assert.Equal("Home", AutomationProperties.GetName(homeItem));
@@ -145,15 +152,13 @@ public class MainWindowTests
             window.KeyPressQwerty(PhysicalKey.L, primary);
             window.KeyReleaseQwerty(PhysicalKey.L, primary);
             Dispatcher.UIThread.RunJobs();
-            var address = window.FindControl<TextBox>("AddressTextBox")!;
-            Assert.True(vm.IsAddressEditing);
+            var address = rightPane.FindControl<TextBox>("PaneAddressTextBox")!;
             Assert.True(address.IsFocused);
             Assert.Equal(right.CurrentPath, address.Text);
             Assert.Equal(address.Text!.Length, System.Math.Abs(address.SelectionEnd - address.SelectionStart));
             window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             Dispatcher.UIThread.RunJobs();
-            Assert.False(vm.IsAddressEditing);
             Assert.True(selector.IsKeyboardFocusWithin);
             window.KeyPressQwerty(PhysicalKey.F, primary);
             window.KeyReleaseQwerty(PhysicalKey.F, primary);
@@ -187,8 +192,9 @@ public class MainWindowTests
         {
             window.Show();
             Dispatcher.UIThread.RunJobs();
-            if (addressEditor) vm.IsAddressEditing = true;
-            var editor = window.FindControl<TextBox>(addressEditor ? "AddressTextBox" : "SearchTextBox")!;
+            var editor = addressEditor
+                ? window.FindControl<FolderPaneView>("LeftPane")!.FindControl<TextBox>("PaneAddressTextBox")!
+                : window.FindControl<TextBox>("SearchTextBox")!;
             Assert.True(editor.Focus());
             f.FileSystem.Invocations.Clear();
             foreach (var key in new[] { PhysicalKey.ArrowLeft, PhysicalKey.ArrowRight, PhysicalKey.ArrowUp })

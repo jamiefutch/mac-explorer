@@ -347,9 +347,9 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private void SynchronizeChrome()
     {
-        AddressText = ActiveBrowser.CurrentPath;
-        IsAddressEditing = false;
         var path = ActiveBrowser.CurrentPath;
+        AddressText = path;
+        IsAddressEditing = false;
         SynchronizeSidebarSelection();
         Title = string.IsNullOrWhiteSpace(path) ? "Mac Explorer" : $"{new DirectoryInfo(path).Name} — Mac Explorer";
         Breadcrumbs.Clear();
@@ -373,11 +373,8 @@ public partial class MainWindowViewModel : ViewModelBase
     [RelayCommand]
     private void EditAddress() => IsAddressEditing = true;
 
-    public void RestoreAddress()
-    {
-        AddressText = ActiveBrowser.CurrentPath;
-        IsAddressEditing = false;
-    }
+    public void RestoreAddress() => AddressText = ActiveBrowser.CurrentPath;
+    public void RestoreAddress(FileBrowserViewModel browser) => browser.AddressText = browser.CurrentPath;
 
     private void SynchronizeSidebarSelection()
     {
@@ -432,19 +429,26 @@ public partial class MainWindowViewModel : ViewModelBase
         }
     }
 
-    [RelayCommand]
-    private async Task NavigateAddressAsync()
+    public async Task NavigateAddressAsync(FileBrowserViewModel browser)
     {
-        var browser = ActiveBrowser;
-        var path = AddressText.Trim();
+        var path = browser.AddressText.Trim();
         try
         {
             if (path == "~") path = _locations.HomePath;
             else if (path.StartsWith("~/", StringComparison.Ordinal)) path = Path.Combine(_locations.HomePath, path[2..]);
             await browser.NavigateToAsync(path);
-            if (browser == ActiveBrowser) RestoreAddress();
+            RestoreAddress(browser);
         }
         catch (Exception ex) { browser.StatusMessage = ex.Message; }
+    }
+
+    [RelayCommand]
+    private async Task NavigateAddressAsync()
+    {
+        var browser = ActiveBrowser;
+        browser.AddressText = AddressText;
+        await NavigateAddressAsync(browser);
+        AddressText = browser.AddressText;
     }
 
     [RelayCommand]

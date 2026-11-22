@@ -37,6 +37,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private string[]? _preferredSelection;
 
     [ObservableProperty] private string _currentPath = string.Empty;
+    [ObservableProperty] private string _addressText = string.Empty;
     [ObservableProperty] private ObservableCollection<FileSystemObject> _files = new();
     [ObservableProperty] private ObservableCollection<DirectoryItem> _directories = new();
     [ObservableProperty] private ObservableCollection<FileSystemObject> _selectedItems = new();
@@ -138,7 +139,11 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         ClearStatusCommand.NotifyCanExecuteChanged();
         ClearMessagesCommand.NotifyCanExecuteChanged();
     }
-    partial void OnCurrentPathChanged(string value) => NotifyAvailability();
+    partial void OnCurrentPathChanged(string value)
+    {
+        AddressText = value;
+        NotifyAvailability();
+    }
     partial void OnStatusMessageChanged(string value)
     {
         OnPropertyChanged(nameof(HasStatusMessage));
