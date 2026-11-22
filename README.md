@@ -177,3 +177,28 @@ On macOS, Control aliases are also recognized for the primary-modifier shortcuts
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
+
+## Color themes
+
+Choose **View → Color Theme** to select System, a VS Code-inspired theme (Dark Modern, Light Modern, Dark+, or Light+), or one of 41 Rex-inspired themes. System follows the operating system appearance. Your selection is saved between sessions and shared by open windows.
+
+The Rex-inspired themes are: Abyssal Trench, Alpine Milk, Basalt Shore, Buttercream Diner, Cathode Amber, Charcoal Atelier, Cinder Peak, Coastal Linen, Cobalt Foundry, Ember Hollow, Glacier Mint, Heliotrope Haze, Ink Meridian, Ivory Gallery, Juniper Smoke, Lavender Postcard, Merino Dark, Merino Light, Midnight Tundra, Misty Forest, Moss Cathedral, Neon Arcade, Newsprint Fog, Nocturne Rose, Orchard Breeze, Oxblood Library, Peach Veranda, Petrol Lagoon, Phosphor Archive, Polar Aurora, Porcelain Morning, Roasted Umber, Saffron Nightfall, Silver Point Dark, Silver Point Light, Sonoran Dusk, Static Noir, Sunlit Parchment, Terracotta Noon, Velvet Dusk, Whitby Bay. They use the bundled sRGB UI palettes from Rex Beta 0.1.0 (build 2061) with its **Use Theme** appearance as the reference. The colors cover window surfaces, tabs, pane borders, controls, menus, dialogs, and interaction states. Mac Explorer adjusts bundled foreground and focus colors where needed for contrast on its own surfaces.
+
+Choose **Edit Themes…** to open the per-user `MacExplorer/themes.json` file in the application data directory (on macOS, `~/Library/Application Support/MacExplorer/themes.json`). On first launch, Mac Explorer creates the file with the four VS Code-inspired themes and loads the 41 Rex themes from the application bundle. To customize a Rex theme, add its definition using its `rex-` ID (for example, `rex-abyssal-trench`). Existing Rex entries keep their edited colors. Colors matching the original terminal-derived defaults pick up the new palette in memory. Removing the entry restores the bundled version. The file contains a JSON array such as this one.
+
+```json
+[
+  {
+    "Id": "my-dark",
+    "Name": "My Dark",
+    "Base": "Dark",
+    "Colors": {
+      "Chrome": "#1F1F1F", "Surface": "#181818", "Sidebar": "#181818",
+      "Border": "#383838", "Text": "#CCCCCC", "Muted": "#A0A0A0",
+      "Accent": "#007ACC", "Folder": "#DCB67A"
+    }
+  }
+]
+```
+
+Use unique IDs, a `Light` or `Dark` base, and valid colors for all eight keys. Rex entries also accept optional color overrides for `Raised`, `StrongBorder`, `Control`, `Hover`, `Pressed`, `OverlayControl`, `ScrollThumb`, `AccentSolid`, `OnAccent`, `Selected`, `OnSelected`, `InactiveSelection`, `Focus`, `TextSelection`, `OnTextSelection`, `Danger`, `DangerFill`, and `OnDanger`. Use `#AARRGGBB` for translucent colors. Choose **Reload Themes** after saving. Invalid files leave the last valid themes active; correct the file and reload. If a selected theme is removed, System is selected.

@@ -16,11 +16,18 @@ public sealed class ExplorerDialogService : IExplorerDialogService
     private readonly Window _owner;
     public ExplorerDialogService(Window owner) => _owner = owner ?? throw new ArgumentNullException(nameof(owner));
 
-    private static Window Create(string title) => new()
+    private static Window Create(string title)
     {
-        Title = title, Width = 460, SizeToContent = SizeToContent.Height,
-        CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner
-    };
+        var window = new Window
+        {
+            Title = title, Width = 460, SizeToContent = SizeToContent.Height,
+            CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        window.Classes.Add("explorerDialog");
+        window.Bind(Window.BackgroundProperty, window.GetResourceObservable("ExplorerSurfaceBrush"), Avalonia.Data.BindingPriority.Style);
+        window.Bind(Window.ForegroundProperty, new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("ExplorerTextBrush"));
+        return window;
+    }
 
     public async Task EditNameAsync(string title, string initialName, string acceptLabel, Func<string, Task> apply)
     {
@@ -29,6 +36,8 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, IsVisible = false };
         var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 88 };
         var accept = new Button { Content = acceptLabel, IsDefault = true, MinWidth = 88 };
+        error.Classes.Add("error");
+        accept.Classes.Add("primary");
         var busy = false;
         cancel.Click += (_, _) => { if (!busy) dialog.Close(); };
         async Task ApplyAsync()
@@ -91,6 +100,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         var dialog = Create("Permanently delete items?");
         var cancel = new Button { Content = "Cancel", IsCancel = true, IsDefault = true, MinWidth = 88 };
         var delete = new Button { Content = "Delete permanently", MinWidth = 140 };
+        delete.Classes.Add("danger");
         cancel.Click += (_, _) => dialog.Close(false);
         delete.Click += (_, _) => dialog.Close(true);
         dialog.KeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; dialog.Close(false); } };

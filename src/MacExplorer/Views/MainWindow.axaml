@@ -9,9 +9,6 @@
         Background="{DynamicResource ExplorerChromeBrush}" Foreground="{DynamicResource ExplorerTextBrush}">
   <Window.Resources>
     <ResourceDictionary>
-      <ResourceDictionary.MergedDictionaries>
-        <ResourceInclude Source="avares://MacExplorer/Styles/ExplorerResources.axaml" />
-      </ResourceDictionary.MergedDictionaries>
       <converters:ExplorerIconConverter x:Key="SidebarIcon" />
     </ResourceDictionary>
   </Window.Resources>
@@ -35,7 +32,6 @@
       <Setter Property="Width" Value="18" />
       <Setter Property="Height" Value="18" />
       <Setter Property="Stretch" Value="Uniform" />
-      <Setter Property="Stroke" Value="{DynamicResource ExplorerTextBrush}" />
       <Setter Property="StrokeThickness" Value="1.6" />
       <Setter Property="StrokeLineCap" Value="Round" />
       <Setter Property="StrokeJoin" Value="Round" />
@@ -147,8 +143,7 @@
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <DataTemplate>
-                <Border Background="{DynamicResource ExplorerSurfaceBrush}" BorderBrush="{DynamicResource ExplorerBorderBrush}"
-                        BorderThickness="1" CornerRadius="4" Margin="0,1">
+                <Border Classes="explorerTab" Classes.active="{Binding IsActive}" BorderThickness="1" CornerRadius="4" Margin="0,1">
                   <Grid ColumnDefinitions="*,28" RowDefinitions="*,2">
                     <Button Classes="command" Content="{Binding Title}" MinWidth="120" MaxWidth="220"
                             Command="{Binding $parent[Window].DataContext.SelectTabCommand}" CommandParameter="{Binding .}"
@@ -190,7 +185,7 @@
             <ListBox.ItemTemplate>
               <DataTemplate>
                 <Grid ColumnDefinitions="18,*" VerticalAlignment="Center" AutomationProperties.Name="{Binding Name}">
-                  <Path Classes="icon" Data="{Binding Name, Converter={StaticResource SidebarIcon}}" Stroke="{DynamicResource ExplorerMutedBrush}" />
+                  <Path Classes="icon sidebarIcon" Data="{Binding Name, Converter={StaticResource SidebarIcon}}" />
                   <TextBlock Grid.Column="1" Text="{Binding Name}" Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </Grid>
               </DataTemplate>
@@ -198,8 +193,7 @@
           </ListBox>
         </DockPanel>
       </Border>
-      <GridSplitter Grid.Column="1" Width="5" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
-                    Background="{DynamicResource ExplorerBorderBrush}" AutomationProperties.Name="Resize sidebar" />
+      <GridSplitter Grid.Column="1" Width="5" Classes="explorerSplitter sidebarSplitter" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" AutomationProperties.Name="Resize sidebar" />
       <Grid Grid.Column="2" x:Name="FolderGrid" ColumnDefinitions="*,0,0" Margin="8">
         <!-- Pane identities never follow ActiveBrowser: selection stays independent. -->
         <views:FolderPaneView Grid.Column="0" x:Name="LeftPane" DataContext="{Binding LeftBrowser}"
@@ -210,7 +204,7 @@
                               RenameRequested="OnPaneRenameRequested" DeleteRequested="OnPaneDeleteRequested"
                               TrashRequested="OnPaneTrashRequested" PropertiesRequested="OnPanePropertiesRequested"
                               NewFolderRequested="OnPaneNewFolderRequested" />
-        <GridSplitter Grid.Column="1" Width="5" ResizeDirection="Columns" Background="Transparent"
+        <GridSplitter Grid.Column="1" Width="5" Classes="explorerSplitter" ResizeDirection="Columns"
                       IsVisible="{Binding IsDualPaneVisible}" />
         <views:FolderPaneView Grid.Column="2" x:Name="RightPane" DataContext="{Binding RightBrowser}"
                               AutomationProperties.Name="Right folder pane"

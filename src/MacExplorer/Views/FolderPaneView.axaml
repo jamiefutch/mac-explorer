@@ -3,12 +3,9 @@
              xmlns:models="using:MacExplorer.Models"
              xmlns:converters="using:MacExplorer.Converters"
              x:Class="MacExplorer.Views.FolderPaneView"
-             x:Name="Pane" Focusable="True">
+             x:Name="Pane" Classes.active="{Binding IsActive, ElementName=Pane}" Focusable="True">
   <UserControl.Resources>
     <ResourceDictionary>
-      <ResourceDictionary.MergedDictionaries>
-        <ResourceInclude Source="avares://MacExplorer/Styles/ExplorerResources.axaml" />
-      </ResourceDictionary.MergedDictionaries>
       <converters:ExplorerIconConverter x:Key="ItemIcon" />
       <converters:FileThumbnailConverter x:Key="FileThumbnail" />
       <converters:BooleanNegationConverter x:Key="BooleanNegation" />
@@ -17,7 +14,6 @@
     </ResourceDictionary>
   </UserControl.Resources>
   <UserControl.Styles>
-    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml" />
     <Style Selector="DataGridColumnHeader">
       <Setter Property="MinHeight" Value="30" />
       <Setter Property="FontSize" Value="12" />
@@ -38,14 +34,12 @@
       <Setter Property="Margin" Value="3" />
     </Style>
     <Style Selector="ListBox#Icons Path.fileIcon">
-      <Setter Property="Stroke" Value="{DynamicResource ExplorerMutedBrush}" />
       <Setter Property="StrokeThickness" Value="1.6" />
       <Setter Property="StrokeLineCap" Value="Round" />
       <Setter Property="StrokeJoin" Value="Round" />
       <Setter Property="Stretch" Value="Uniform" />
     </Style>
     <Style Selector="Path.fileIcon">
-      <Setter Property="Stroke" Value="{DynamicResource ExplorerMutedBrush}" />
       <Setter Property="StrokeThickness" Value="1.6" />
       <Setter Property="StrokeLineCap" Value="Round" />
       <Setter Property="StrokeJoin" Value="Round" />
@@ -54,8 +48,7 @@
       <Setter Property="Height" Value="18" />
     </Style>
   </UserControl.Styles>
-  <Border x:Name="PaneBorder" BorderBrush="{DynamicResource ExplorerBorderBrush}" BorderThickness="1"
-          Background="{DynamicResource ExplorerSurfaceBrush}">
+  <Border x:Name="PaneBorder" Classes="paneFrame" BorderThickness="1">
     <Grid RowDefinitions="32,2,*">
       <Border Grid.Row="0" Background="{DynamicResource ExplorerChromeBrush}" Padding="8,0">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
@@ -68,10 +61,10 @@
       </Border>
       <Border x:Name="ActiveIndicator" Grid.Row="1" Background="{DynamicResource ExplorerAccentBrush}" />
       <Grid Grid.Row="2">
-        <DataGrid x:Name="Details" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Extended"
+        <DataGrid x:Name="Details" Classes="fileView" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Extended"
                   RowHeight="30" HeadersVisibility="Column" GridLinesVisibility="None" BorderThickness="0"
                   CanUserResizeColumns="True" CanUserSortColumns="True" CanUserReorderColumns="True"
-                  Background="{DynamicResource ExplorerSurfaceBrush}" Foreground="{DynamicResource ExplorerTextBrush}"
+                  Foreground="{DynamicResource ExplorerTextBrush}"
                   HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
           <DataGrid.Columns>
             <DataGridTemplateColumn Header="Name" SortMemberPath="Name" Width="2*" MinWidth="180">
@@ -79,7 +72,7 @@
                 <DataTemplate x:DataType="models:FileSystemObject">
                   <Grid ColumnDefinitions="18,*" Margin="0,0,6,0" VerticalAlignment="Center"
                         Opacity="{Binding IsCut, Converter={StaticResource CutOpacity}}">
-                    <Path Classes="fileIcon" Data="{Binding ., Converter={StaticResource ItemIcon}}" />
+                    <Path Classes="fileIcon" Classes.folder="{Binding IsFolder}" Data="{Binding ., Converter={StaticResource ItemIcon}}" />
                     <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" Margin="8,0,0,0"
                                VerticalAlignment="Center" ToolTip.Tip="{Binding Name}" />
                   </Grid>
@@ -93,7 +86,7 @@
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate x:DataType="models:FileSystemObject">
                   <TextBlock Text="{Binding ., Converter={StaticResource ItemSize}}" HorizontalAlignment="Right"
-                             VerticalAlignment="Center" Foreground="{DynamicResource ExplorerMutedBrush}" />
+                             VerticalAlignment="Center" Classes="fileMetadata" />
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
@@ -111,20 +104,20 @@
         </DataGrid>
         <!-- Avalonia ListBox defaults to non-focusable; the host must accept
              keyboard entry even when there are no focusable item containers. -->
-        <ListBox x:Name="List" Focusable="True" SelectionMode="Multiple" IsVisible="False" BorderThickness="0"
-                 Background="{DynamicResource ExplorerSurfaceBrush}" Foreground="{DynamicResource ExplorerTextBrush}">
+        <ListBox x:Name="List" Classes="fileView" Focusable="True" SelectionMode="Multiple" IsVisible="False" BorderThickness="0"
+                 Foreground="{DynamicResource ExplorerTextBrush}">
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="models:FileSystemObject">
               <Grid ColumnDefinitions="18,*" Opacity="{Binding IsCut, Converter={StaticResource CutOpacity}}">
-                <Path Classes="fileIcon" Data="{Binding ., Converter={StaticResource ItemIcon}}" />
+                <Path Classes="fileIcon" Classes.folder="{Binding IsFolder}" Data="{Binding ., Converter={StaticResource ItemIcon}}" />
                 <TextBlock Grid.Column="1" Text="{Binding Name}" Margin="8,0,0,0" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
               </Grid>
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
-        <ListBox x:Name="Icons" Focusable="True" SelectionMode="Multiple" IsVisible="False" BorderThickness="0"
-                 Background="{DynamicResource ExplorerSurfaceBrush}" Foreground="{DynamicResource ExplorerTextBrush}"
+        <ListBox x:Name="Icons" Classes="fileView" Focusable="True" SelectionMode="Multiple" IsVisible="False" BorderThickness="0"
+                 Foreground="{DynamicResource ExplorerTextBrush}"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
           <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
           <ListBox.ItemTemplate>
@@ -132,7 +125,7 @@
               <StackPanel Width="124" Height="128" Spacing="8" VerticalAlignment="Center"
                           Opacity="{Binding IsCut, Converter={StaticResource CutOpacity}}">
                 <Grid Width="96" Height="92" HorizontalAlignment="Center">
-                  <Path Classes="fileIcon" Data="{Binding ., Converter={StaticResource ItemIcon}}" Width="56" Height="64"
+                  <Path Classes="fileIcon" Classes.folder="{Binding IsFolder}" Data="{Binding ., Converter={StaticResource ItemIcon}}" Width="56" Height="64"
                         HorizontalAlignment="Center" VerticalAlignment="Center"
                         IsVisible="{Binding HasImagePreview, Converter={StaticResource BooleanNegation}}" />
                   <Image Source="{Binding Path, Converter={StaticResource FileThumbnail}}" Stretch="Uniform"
