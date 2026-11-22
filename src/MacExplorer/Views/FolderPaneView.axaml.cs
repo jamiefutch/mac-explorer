@@ -49,10 +49,10 @@ public partial class FolderPaneView : UserControl
             await window.HandlePaneAddressKeyAsync(this, e);
     }
 
-    private void OnAddressPointerPressed(object? sender, PointerPressedEventArgs e)
+    private void OnAddressGotFocus(object? sender, GotFocusEventArgs e)
     {
         if (sender is TextBox addressBox)
-            addressBox.SelectAll();
+            Dispatcher.UIThread.Post(addressBox.SelectAll, DispatcherPriority.Input);
     }
 
     public event EventHandler? Activated;
