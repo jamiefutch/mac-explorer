@@ -228,6 +228,21 @@ public partial class MainWindow : Window
         OnPaneActivated(sender, e);
         await ExecuteCommandAsync(ViewModel?.NewFolderCommand);
     }
+    private async void OnPaneArchiveRequested(object? sender, EventArgs e)
+    {
+        OnPaneActivated(sender, e);
+        if (ViewModel is { } vm) await vm.OpenArchiveAsync(vm.ActiveBrowser);
+    }
+    private async void OnPaneArchiveExtractRequested(object? sender, EventArgs e)
+    {
+        OnPaneActivated(sender, e);
+        if (ViewModel is { } vm) await vm.ExtractArchiveAsync(vm.ActiveBrowser);
+    }
+    private async void OnPaneArchiveCreateRequested(object? sender, EventArgs e)
+    {
+        OnPaneActivated(sender, e);
+        if (ViewModel is { } vm) await vm.CreateArchiveAsync(vm.ActiveBrowser);
+    }
 
     private async void OnSidebarTapped(object? sender, TappedEventArgs e)
     {

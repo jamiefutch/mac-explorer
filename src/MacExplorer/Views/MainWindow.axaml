@@ -203,7 +203,10 @@
                               Activated="OnPaneActivated" OpenRequested="OnPaneOpenRequested"
                               RenameRequested="OnPaneRenameRequested" DeleteRequested="OnPaneDeleteRequested"
                               TrashRequested="OnPaneTrashRequested" PropertiesRequested="OnPanePropertiesRequested"
-                              NewFolderRequested="OnPaneNewFolderRequested" />
+                              NewFolderRequested="OnPaneNewFolderRequested"
+                              ArchiveRequested="OnPaneArchiveRequested"
+                              ArchiveExtractRequested="OnPaneArchiveExtractRequested"
+                              ArchiveCreateRequested="OnPaneArchiveCreateRequested" />
         <GridSplitter Grid.Column="1" Width="5" Classes="explorerSplitter" ResizeDirection="Columns"
                       IsVisible="{Binding IsDualPaneVisible}" />
         <views:FolderPaneView Grid.Column="2" x:Name="RightPane" DataContext="{Binding RightBrowser}"
@@ -214,7 +217,10 @@
                               Activated="OnPaneActivated" OpenRequested="OnPaneOpenRequested"
                               RenameRequested="OnPaneRenameRequested" DeleteRequested="OnPaneDeleteRequested"
                               TrashRequested="OnPaneTrashRequested" PropertiesRequested="OnPanePropertiesRequested"
-                              NewFolderRequested="OnPaneNewFolderRequested" />
+                              NewFolderRequested="OnPaneNewFolderRequested"
+                              ArchiveRequested="OnPaneArchiveRequested"
+                              ArchiveExtractRequested="OnPaneArchiveExtractRequested"
+                              ArchiveCreateRequested="OnPaneArchiveCreateRequested" />
       </Grid>
     </Grid>
     <Border Grid.Row="3" x:Name="OperationsBorder" IsVisible="{Binding ActiveBrowser.HasOperationHistory}"

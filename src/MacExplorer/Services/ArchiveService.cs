@@ -1,0 +1,242 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace MacExplorer.Services;
+
+public sealed class ArchiveService : IArchiveService
+{
+    private readonly IArchiveProcessRunner _runner;
+
+    public ArchiveService(IArchiveProcessRunner? runner = null)
+    {
+        _runner = runner ?? new ArchiveProcessRunner();
+        DetectExecutable();
+    }
+
+    public string? ExecutablePath { get; private set; }
+    public bool IsAvailable => ExecutablePath is not null;
+    public string? DetectionMessage { get; private set; }
+
+    private void DetectExecutable()
+    {
+        foreach (var candidate in new[]
+                 {
+                     "7zz", "7z",
+                     "/opt/homebrew/bin/7zz", "/opt/homebrew/bin/7z",
+                     "/usr/local/bin/7zz", "/usr/local/bin/7z"
+                 })
+        {
+            var resolved = Path.IsPathRooted(candidate) ? (File.Exists(candidate) ? candidate : null) : ResolveFromPath(candidate);
+            if (resolved is not null)
+            {
+                ExecutablePath = resolved;
+                DetectionMessage = null;
+                return;
+            }
+        }
+        ExecutablePath = null;
+        DetectionMessage = "7-Zip is not installed or not available on PATH.";
+    }
+
+    private static string? ResolveFromPath(string name)
+    {
+        foreach (var directory in (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
+                     .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var candidate = Path.Combine(directory, name);
+            if (File.Exists(candidate)) return candidate;
+        }
+        return null;
+    }
+
+    public async Task<ArchiveInfo> ListAsync(string archivePath, CancellationToken cancellationToken = default)
+    {
+        RequireAvailable();
+        var fullArchive = PathSafety.FullPath(archivePath);
+        RequireExistingFile(fullArchive);
+        var result = await _runner.RunAsync(ExecutablePath!, new[] { "l", "-slt", "--", fullArchive }, null, cancellationToken);
+        ThrowForFailure("Could not read archive", result);
+        return new ArchiveInfo(fullArchive, ParseListing(result.StandardOutput));
+    }
+
+    public async Task ExtractAsync(string archivePath, IReadOnlyList<string>? entryPaths, string destination,
+        bool overwrite, IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default)
+    {
+        RequireAvailable();
+        var fullArchive = PathSafety.FullPath(archivePath);
+        var fullDestination = PathSafety.FullPath(destination);
+        RequireExistingFile(fullArchive);
+        ValidateEntryPaths(entryPaths);
+        Directory.CreateDirectory(fullDestination);
+
+        var arguments = new List<string> { "x", overwrite ? "-aoa" : "-aos", $"-o{fullDestination}", "--", fullArchive };
+        if (entryPaths is { Count: > 0 }) arguments.AddRange(entryPaths);
+
+        progress?.Report(new ArchiveProgress(0, entryPaths?.Count ?? 1, "Extracting archive…"));
+        var output = new Progress<string>(_ =>
+            progress?.Report(new ArchiveProgress(0, entryPaths?.Count ?? 1, "Extracting archive…")));
+        var result = await _runner.RunAsync(ExecutablePath!, arguments, output, cancellationToken);
+        ThrowForFailure("Could not extract archive", result);
+        progress?.Report(new ArchiveProgress(entryPaths?.Count ?? 1, entryPaths?.Count ?? 1, "Extraction complete"));
+    }
+
+    public Task CreateAsync(string archivePath, IReadOnlyList<string> sourcePaths, ArchiveFormat format,
+        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default) =>
+        AddCoreAsync(archivePath, sourcePaths, format, "a", progress, cancellationToken);
+
+    public Task AddAsync(string archivePath, IReadOnlyList<string> sourcePaths,
+        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default) =>
+        AddCoreAsync(archivePath, sourcePaths, null, "a", progress, cancellationToken);
+
+    public Task UpdateAsync(string archivePath, IReadOnlyList<string> sourcePaths,
+        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default) =>
+        AddCoreAsync(archivePath, sourcePaths, null, "u", progress, cancellationToken);
+
+    public async Task DeleteAsync(string archivePath, IReadOnlyList<string> entryPaths,
+        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default)
+    {
+        RequireAvailable();
+        var fullArchive = PathSafety.FullPath(archivePath);
+        RequireExistingFile(fullArchive);
+        ValidateEntryPaths(entryPaths);
+        var arguments = new List<string> { "d", "-y", "--", fullArchive };
+        arguments.AddRange(entryPaths);
+        progress?.Report(new ArchiveProgress(0, entryPaths.Count, "Updating archive…"));
+        var result = await _runner.RunAsync(ExecutablePath!, arguments, null, cancellationToken);
+        ThrowForFailure("Could not delete archive entries", result);
+        progress?.Report(new ArchiveProgress(entryPaths.Count, entryPaths.Count, "Archive updated"));
+    }
+
+    private async Task AddCoreAsync(string archivePath, IReadOnlyList<string> sourcePaths, ArchiveFormat? format,
+        string operation, IProgress<ArchiveProgress>? progress, CancellationToken cancellationToken)
+    {
+        RequireAvailable();
+        if (sourcePaths.Count == 0) throw new ArgumentException("Select at least one file or folder.", nameof(sourcePaths));
+        var fullArchive = PathSafety.FullPath(archivePath);
+        var parent = Path.GetDirectoryName(fullArchive);
+        if (parent is null) throw new InvalidOperationException("The archive destination must have a parent folder.");
+        Directory.CreateDirectory(parent);
+
+        var target = format switch
+        {
+            ArchiveFormat.SevenZip => Path.ChangeExtension(fullArchive, ".7z"),
+            ArchiveFormat.Zip => Path.ChangeExtension(fullArchive, ".zip"),
+            _ => fullArchive
+        };
+
+        var arguments = new List<string> { operation, "-y", $"-t{(target.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? "zip" : "7z")}", "--", target };
+        arguments.AddRange(sourcePaths.Select(PathSafety.FullPath));
+
+        progress?.Report(new ArchiveProgress(0, sourcePaths.Count, operation == "u" ? "Updating archive…" : "Creating archive…"));
+        var result = await _runner.RunAsync(ExecutablePath!, arguments, null, cancellationToken);
+        ThrowForFailure(operation == "u" ? "Could not update archive" : "Could not create archive", result);
+        progress?.Report(new ArchiveProgress(sourcePaths.Count, sourcePaths.Count, "Archive updated"));
+    }
+
+    public async Task<ArchiveInstallResult> InstallAsync(IProgress<string>? progress = null, CancellationToken cancellationToken = default)
+    {
+        var brew = FindBrew();
+        if (brew is null)
+            return new ArchiveInstallResult(false, "Homebrew was not found. Install it from https://brew.sh, then run: brew install sevenzip");
+
+        progress?.Report("Installing 7-Zip with Homebrew…");
+        var result = await _runner.RunAsync(brew, new[] { "install", "sevenzip" }, progress, cancellationToken);
+        if (result.ExitCode != 0)
+            return new ArchiveInstallResult(false, $"Homebrew could not install 7-Zip: {FirstError(result)}");
+
+        DetectExecutable();
+        return IsAvailable
+            ? new ArchiveInstallResult(true, "7-Zip installed successfully.")
+            : new ArchiveInstallResult(false, "Homebrew completed, but 7-Zip was not found. Open a new terminal or add 7-Zip to PATH.");
+    }
+
+    private static string? FindBrew()
+    {
+        foreach (var candidate in new[] { "/opt/homebrew/bin/brew", "/usr/local/bin/brew" })
+            if (File.Exists(candidate)) return candidate;
+        return ResolveFromPath("brew");
+    }
+
+    private void RequireAvailable()
+    {
+        if (!IsAvailable)
+            throw new InvalidOperationException(DetectionMessage ?? "7-Zip is not available.");
+    }
+
+    private static void RequireExistingFile(string path)
+    {
+        if (!File.Exists(path)) throw new FileNotFoundException("The archive no longer exists.", path);
+    }
+
+    private static void ValidateEntryPaths(IReadOnlyList<string>? entryPaths)
+    {
+        if (entryPaths is null) return;
+        foreach (var entryPath in entryPaths)
+        {
+            var normalized = entryPath.Replace('\\', '/').TrimStart('/');
+            if (normalized.Length == 0 || normalized.Contains("../", StringComparison.Ordinal)
+                || normalized.Equals("..", StringComparison.Ordinal)
+                || normalized.StartsWith("../", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Unsafe archive entry: {entryPath}");
+        }
+    }
+
+    private static void ThrowForFailure(string action, ArchiveProcessResult result)
+    {
+        if (result.ExitCode == 0) return;
+        throw new InvalidOperationException($"{action}: {FirstError(result)} (exit code {result.ExitCode}).");
+    }
+
+    private static string FirstError(ArchiveProcessResult result)
+    {
+        var message = result.StandardError.Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(message)) return message.Trim();
+        message = result.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
+        return string.IsNullOrWhiteSpace(message) ? "Unknown archive tool error" : message.Trim();
+    }
+
+    private static IReadOnlyList<ArchiveEntry> ParseListing(string output)
+    {
+        var entries = new List<ArchiveEntry>();
+        var blocks = output.Replace("\r\n", "\n").Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
+        foreach (var block in blocks)
+        {
+            string? path = null;
+            long size = 0;
+            bool encrypted = false;
+            bool directory = false;
+            string? attributes = null;
+            DateTime? modified = null;
+            foreach (var line in block.Split('\n'))
+            {
+                var separator = line.IndexOf('=');
+                if (separator < 1) continue;
+                var key = line[..separator].Trim();
+                var value = line[(separator + 1)..].Trim();
+                switch (key)
+                {
+                    case "Path": path = value; break;
+                    case "Size": long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out size); break;
+                    case "Encrypted": encrypted = value == "1" || value.Equals("yes", StringComparison.OrdinalIgnoreCase); break;
+                    case "Folder": directory = value == "+" || value == "1"; break;
+                    case "Attributes": attributes = value; break;
+                    case "Modified":
+                        if (DateTime.TryParse(value, CultureInfo.InvariantCulture,
+                            DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AssumeUniversal, out var parsed))
+                            modified = parsed;
+                        break;
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(path))
+                entries.Add(new ArchiveEntry(path, size, directory || path.EndsWith('/'), encrypted, modified, attributes));
+        }
+        if (entries.Count == 0)
+            throw new InvalidOperationException("The archive is empty or could not be parsed.");
+        return entries;
+    }
+}

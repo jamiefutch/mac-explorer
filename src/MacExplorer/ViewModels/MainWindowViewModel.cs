@@ -21,6 +21,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private readonly SidebarViewModel _sidebarViewModel;
     private readonly IDualPaneService _dualPaneService;
     private readonly IShellOpenService _shellOpen;
+    private readonly IArchiveService _archiveService;
     private readonly ExplorerLocations _locations;
     private readonly Func<FileBrowserViewModel>? _browserFactory;
     private readonly SettingsService? _settingsService;
@@ -66,11 +67,13 @@ public partial class MainWindowViewModel : ViewModelBase
     public MainWindowViewModel(FileBrowserViewModel fileBrowserViewModel, SidebarViewModel sidebarViewModel,
         IDualPaneService dualPaneService, FileBrowserViewModel leftBrowser, FileBrowserViewModel rightBrowser,
         IShellOpenService? shellOpen = null, IExplorerDialogService? dialogs = null, ExplorerLocations? locations = null,
-        Func<FileBrowserViewModel>? browserFactory = null, SettingsService? settingsService = null)
+        Func<FileBrowserViewModel>? browserFactory = null, SettingsService? settingsService = null,
+        IArchiveService? archiveService = null)
     {
         _sidebarViewModel = sidebarViewModel;
         _dualPaneService = dualPaneService;
         _shellOpen = shellOpen ?? new ShellOpenService();
+        _archiveService = archiveService ?? new ArchiveService();
         _dialogs = dialogs;
         _locations = locations ?? ExplorerLocations.CreateDefault();
         _locations.VisibleColumns ??= new List<string>(ExplorerColumnCatalog.Defaults);
@@ -540,9 +543,64 @@ public partial class MainWindowViewModel : ViewModelBase
         try
         {
             if (isFolder) await browser.NavigateToAsync(path);
+            else if (IsSupportedArchive(path) && _dialogs is not null)
+                await WithDialogAsync(browser, () => _dialogs.ShowArchiveAsync(path, _archiveService));
             else await _shellOpen.OpenAsync(path);
         }
         catch (Exception ex) { browser.StatusMessage = $"Unable to open item: {ex.Message}"; }
+    }
+
+    public Task OpenArchiveAsync(FileBrowserViewModel browser)
+    {
+        var selected = browser.SelectedFile;
+        return selected is null ? Task.CompletedTask : OpenItemAsync(browser, selected);
+    }
+
+    public async Task ExtractArchiveAsync(FileBrowserViewModel browser)
+    {
+        var selected = browser.SelectedFile;
+        if (selected is null || !IsSupportedArchive(selected.Path) || _dialogs is null) return;
+        var destination = await _dialogs.PromptArchiveDestinationAsync(selected.Path[..^selected.Extension.Length]);
+        if (string.IsNullOrWhiteSpace(destination)) return;
+        await WithDialogAsync(browser, () => _dialogs.ShowOperationProgressAsync<bool>("Extracting archive", async (progress, cancellation) =>
+        {
+            var archiveProgress = new Progress<ArchiveProgress>(value =>
+                progress.Report(new PasteProgressEventArgs(ClipboardOperation.Copy, selected.Path, value.Completed, value.Total)));
+            await _archiveService.ExtractAsync(selected.Path, null, destination, false, archiveProgress, cancellation);
+            await browser.RefreshAsync(cancellation);
+            return true;
+        }));
+    }
+
+    public async Task CreateArchiveAsync(FileBrowserViewModel browser)
+    {
+        if (_dialogs is null || browser.SelectedItems.Count == 0) return;
+        var parent = browser.CurrentPath;
+        var initialName = browser.SelectedItems.Count == 1
+            ? $"{browser.SelectedItems[0].Name}.7z"
+            : "Archive.7z";
+        var options = await _dialogs.PromptArchiveCreationAsync(Path.Combine(parent, initialName));
+        if (options is null) return;
+        await WithDialogAsync(browser, () => _dialogs.ShowOperationProgressAsync<bool>("Creating archive", async (progress, cancellation) =>
+        {
+            var archiveProgress = new Progress<ArchiveProgress>(value =>
+                progress.Report(new PasteProgressEventArgs(ClipboardOperation.Copy, options.ArchivePath, value.Completed, value.Total)));
+            await _archiveService.CreateAsync(options.ArchivePath,
+                browser.SelectedItems.Select(item => item.Path).ToArray(), options.Format, archiveProgress, cancellation);
+            await browser.RefreshAsync(cancellation);
+            return true;
+        }));
+    }
+
+    public static bool IsSupportedArchive(string path)
+    {
+        var lower = path.ToLowerInvariant();
+        return lower.EndsWith(".7z", StringComparison.Ordinal)
+            || lower.EndsWith(".zip", StringComparison.Ordinal)
+            || lower.EndsWith(".rar", StringComparison.Ordinal)
+            || lower.EndsWith(".tar", StringComparison.Ordinal)
+            || lower.EndsWith(".tar.gz", StringComparison.Ordinal)
+            || lower.EndsWith(".tgz", StringComparison.Ordinal);
     }
 
     [RelayCommand(CanExecute = nameof(CanNewFolder))]

@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Linq;
+using System.Collections.ObjectModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -181,6 +183,337 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         close.Click += (_, _) => dialog.Close();
         dialog.Content = new StackPanel { Margin = new Thickness(20), Spacing = 18,
             Children = { new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap }, close } };
+        await dialog.ShowDialog(_owner);
+    }
+
+    public async Task<string?> PromptArchiveDestinationAsync(string initialPath)
+    {
+        var dialog = Create("Extract archive");
+        dialog.Width = 560;
+        var input = new TextBox { Text = initialPath };
+        var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 88 };
+        var accept = new Button { Content = "Extract", IsDefault = true, MinWidth = 88 };
+        accept.Classes.Add("primary");
+        var choose = new Button { Content = "Choose…", MinWidth = 88 };
+        cancel.Click += (_, _) => dialog.Close((string?)null);
+        choose.Click += async (_, _) =>
+        {
+            var folders = await dialog.StorageProvider.OpenFolderPickerAsync(
+                new Avalonia.Platform.Storage.FolderPickerOpenOptions
+                {
+                    Title = "Choose extraction folder",
+                    AllowMultiple = false
+                });
+            var folder = folders.FirstOrDefault()?.Path.LocalPath;
+            if (!string.IsNullOrWhiteSpace(folder)) input.Text = folder;
+        };
+        accept.Click += (_, _) => dialog.Close(
+            string.IsNullOrWhiteSpace(input.Text) ? null : input.Text.Trim());
+        dialog.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) { e.Handled = true; dialog.Close((string?)null); }
+        };
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(20),
+            Spacing = 12,
+            Children =
+            {
+                new TextBlock { Text = "Destination folder", FontWeight = Avalonia.Media.FontWeight.SemiBold },
+                input,
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    Children = { choose,
+                        new Border { HorizontalAlignment = HorizontalAlignment.Stretch },
+                        cancel, accept }
+                }
+            }
+        };
+        return await dialog.ShowDialog<string?>(_owner);
+    }
+
+    public async Task<ArchiveCreationOptions?> PromptArchiveCreationAsync(string initialName)
+    {
+        var dialog = Create("Create archive");
+        dialog.Width = 560;
+        var input = new TextBox { Text = initialName };
+        var format = new ComboBox
+        {
+            MinWidth = 140,
+            ItemsSource = new[] { "7-Zip (.7z)", "ZIP (.zip)" },
+            SelectedIndex = 0
+        };
+        var choose = new Button { Content = "Choose location…", MinWidth = 120 };
+        var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 88 };
+        var accept = new Button { Content = "Create", IsDefault = true, MinWidth = 88 };
+        accept.Classes.Add("primary");
+        cancel.Click += (_, _) => dialog.Close((ArchiveCreationOptions?)null);
+        choose.Click += async (_, _) =>
+        {
+            var folders = await dialog.StorageProvider.OpenFolderPickerAsync(
+                new Avalonia.Platform.Storage.FolderPickerOpenOptions
+                {
+                    Title = "Choose archive folder",
+                    AllowMultiple = false
+                });
+            var folder = folders.FirstOrDefault()?.Path.LocalPath;
+            if (!string.IsNullOrWhiteSpace(folder))
+                input.Text = Path.Combine(folder, Path.GetFileName(input.Text));
+        };
+        accept.Click += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(input.Text)) return;
+            var archiveFormat = format.SelectedIndex == 1 ? ArchiveFormat.Zip : ArchiveFormat.SevenZip;
+            dialog.Close(new ArchiveCreationOptions(input.Text.Trim(), archiveFormat));
+        };
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(20),
+            Spacing = 12,
+            Children =
+            {
+                new TextBlock { Text = "Archive location", FontWeight = Avalonia.Media.FontWeight.SemiBold },
+                input,
+                format,
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Spacing = 8,
+                    Children = { choose, cancel, accept }
+                }
+            }
+        };
+        return await dialog.ShowDialog<ArchiveCreationOptions?>(_owner);
+    }
+
+    public async Task ShowArchiveAsync(string archivePath, IArchiveService archive)
+    {
+        var dialog = Create($"Archive — {Path.GetFileName(archivePath)}");
+        dialog.Width = 820;
+        dialog.Height = 560;
+        var status = new TextBlock { Text = archive.DetectionMessage ?? "Loading archive…", TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var search = new TextBox { Watermark = "Search archive", Width = 220 };
+        var up = new Button { Content = "Up", MinWidth = 64 };
+        var extract = new Button { Content = "Extract…", MinWidth = 88 };
+        var extractAll = new Button { Content = "Extract all…", MinWidth = 104 };
+        var addFiles = new Button { Content = "Add files…", MinWidth = 96 };
+        var addFolder = new Button { Content = "Add folder…", MinWidth = 104 };
+        var update = new Button { Content = "Update…", MinWidth = 88 };
+        var delete = new Button { Content = "Delete", MinWidth = 88 };
+        var close = new Button { Content = "Close", IsCancel = true, IsDefault = true, MinWidth = 88 };
+        var list = new ListBox { SelectionMode = SelectionMode.Multiple };
+        var entries = new ObservableCollection<ArchiveEntry>();
+        list.ItemsSource = entries;
+        list.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<ArchiveEntry>((entry, _) =>
+        {
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,96,70") };
+            grid.Children.Add(new TextBlock
+            {
+                Text = entry is null ? string.Empty : $"{entry.Path}{(entry.IsDirectory ? "/" : string.Empty)}",
+                TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis
+            });
+            if (entry is null) return grid;
+            var size = new TextBlock { Text = entry.IsDirectory ? "Folder" : FormatSize(entry.Size), HorizontalAlignment = HorizontalAlignment.Right };
+            Grid.SetColumn(size, 1);
+            grid.Children.Add(size);
+            var encrypted = new TextBlock { Text = entry.IsEncrypted ? "Encrypted" : string.Empty, HorizontalAlignment = HorizontalAlignment.Right };
+            Grid.SetColumn(encrypted, 2);
+            grid.Children.Add(encrypted);
+            return grid;
+        }, true);
+
+        var allEntries = new List<ArchiveEntry>();
+        var currentFolder = string.Empty;
+        var busy = false;
+
+        void RefreshVisible()
+        {
+            entries.Clear();
+            var query = search.Text?.Trim() ?? string.Empty;
+            var visible = allEntries.Where(entry =>
+                (string.IsNullOrWhiteSpace(currentFolder)
+                    || entry.Path.StartsWith(currentFolder + "/", StringComparison.OrdinalIgnoreCase))
+                && (string.IsNullOrWhiteSpace(query)
+                    || entry.Path.Contains(query, StringComparison.OrdinalIgnoreCase)));
+            foreach (var entry in visible)
+                entries.Add(entry);
+            up.IsEnabled = !string.IsNullOrWhiteSpace(currentFolder) && !busy;
+            status.Text = $"{entries.Count} entries";
+        }
+
+        search.TextChanged += (_, _) => RefreshVisible();
+        up.Click += (_, _) =>
+        {
+            var slash = currentFolder.LastIndexOf('/');
+            currentFolder = slash >= 0 ? currentFolder[..slash] : string.Empty;
+            RefreshVisible();
+        };
+        list.DoubleTapped += async (_, _) =>
+        {
+            if (list.SelectedItem is not ArchiveEntry selected || !selected.IsDirectory) return;
+            currentFolder = selected.Path.TrimEnd('/');
+            RefreshVisible();
+        };
+
+        close.Click += (_, _) => dialog.Close();
+
+        async Task LoadAsync()
+        {
+            if (!archive.IsAvailable)
+            {
+                var install = new Button { Content = "Install 7-Zip", MinWidth = 120 };
+                install.Classes.Add("primary");
+                var installRow = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    Children = { status, install }
+                };
+                install.Click += async (_, _) =>
+                {
+                    install.IsEnabled = false;
+                    status.Text = "Installing 7-Zip…";
+                    var result = await archive.InstallAsync(
+                        new Progress<string>(line => status.Text = line));
+                    status.Text = result.Message;
+                    if (result.Success) await LoadAsync();
+                };
+                var content = dialog.Content as StackPanel;
+                if (content is not null) content.Children.Insert(1, installRow);
+                return;
+            }
+            busy = true;
+            status.Text = "Loading archive…";
+            try
+            {
+                var info = await archive.ListAsync(archivePath);
+                allEntries.Clear();
+                allEntries.AddRange(info.Entries);
+                currentFolder = string.Empty;
+                RefreshVisible();
+            }
+            catch (Exception ex) { status.Text = ex.Message; }
+            finally { busy = false; RefreshVisible(); }
+        }
+
+        extract.Click += async (_, _) =>
+        {
+            var selected = (list.SelectedItems ?? Array.Empty<object>())
+                .Cast<ArchiveEntry>().Select(entry => entry.Path).ToArray();
+            if (selected.Length == 0) return;
+            var destination = await PromptArchiveDestinationAsync(Path.Combine(
+                Path.GetDirectoryName(archivePath) ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                Path.GetFileNameWithoutExtension(archivePath)));
+            if (string.IsNullOrWhiteSpace(destination)) return;
+            try
+            {
+                await archive.ExtractAsync(archivePath, selected, destination, false);
+                status.Text = "Extraction complete";
+            }
+            catch (Exception ex) { status.Text = ex.Message; }
+        };
+        extractAll.Click += async (_, _) =>
+        {
+            var destination = await PromptArchiveDestinationAsync(Path.Combine(
+                Path.GetDirectoryName(archivePath) ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                Path.GetFileNameWithoutExtension(archivePath)));
+            if (string.IsNullOrWhiteSpace(destination)) return;
+            try
+            {
+                await archive.ExtractAsync(archivePath, null, destination, false);
+                status.Text = "Extraction complete";
+            }
+            catch (Exception ex) { status.Text = ex.Message; }
+        };
+
+        async Task AddSourcesAsync(bool folderOnly)
+        {
+            IReadOnlyList<string> sources;
+            if (folderOnly)
+            {
+                var folders = await dialog.StorageProvider.OpenFolderPickerAsync(
+                    new Avalonia.Platform.Storage.FolderPickerOpenOptions { Title = "Choose folder to add", AllowMultiple = true });
+                sources = folders.Select(folder => folder.Path.LocalPath).Where(path => !string.IsNullOrWhiteSpace(path)).ToArray();
+            }
+            else
+            {
+                var files = await dialog.StorageProvider.OpenFilePickerAsync(
+                    new Avalonia.Platform.Storage.FilePickerOpenOptions { Title = "Choose files to add", AllowMultiple = true });
+                sources = files.Select(file => file.Path.LocalPath).Where(path => !string.IsNullOrWhiteSpace(path)).ToArray();
+            }
+            if (sources.Count == 0) return;
+            try
+            {
+                await archive.AddAsync(archivePath, sources);
+                allEntries = (await archive.ListAsync(archivePath)).Entries.ToList();
+                RefreshVisible();
+                status.Text = "Archive updated";
+            }
+            catch (Exception ex) { status.Text = ex.Message; }
+        }
+
+        addFiles.Click += async (_, _) => await AddSourcesAsync(false);
+        addFolder.Click += async (_, _) => await AddSourcesAsync(true);
+        update.Click += async (_, _) => await AddSourcesAsync(false);
+        delete.Click += async (_, _) =>
+        {
+            var selected = (list.SelectedItems ?? Array.Empty<object>())
+                .Cast<ArchiveEntry>().Select(entry => entry.Path).ToArray();
+            if (selected.Length == 0) return;
+            if (!await ConfirmPermanentDeleteAsync(selected)) return;
+            try
+            {
+                await archive.DeleteAsync(archivePath, selected);
+                allEntries = (await archive.ListAsync(archivePath)).Entries.ToList();
+                RefreshVisible();
+                status.Text = "Archive entries deleted";
+            }
+            catch (Exception ex) { status.Text = ex.Message; }
+        };
+
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(16),
+            Spacing = 10,
+            Children =
+            {
+                new Grid
+                {
+                    ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+                    Children =
+                    {
+                        search,
+                        new StackPanel
+                        {
+                            Orientation = Orientation.Horizontal,
+                            Spacing = 6,
+                            Children = { up, close }
+                        }
+                    }
+                },
+                status,
+                new Grid
+                {
+                    ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+                    Children =
+                    {
+                        list,
+                        new StackPanel
+                        {
+                            Orientation = Orientation.Vertical,
+                            Spacing = 6,
+                            MinWidth = 140,
+                            Margin = new Thickness(10, 0, 0, 0),
+                            Children = { extract, extractAll, addFiles, addFolder, update, delete }
+                        }
+                    }
+                }
+            }
+        };
+        dialog.Opened += async (_, _) => await LoadAsync();
         await dialog.ShowDialog(_owner);
     }
 

@@ -72,6 +72,8 @@ public partial class App : Application
         services.AddSingleton<IUndoRedoService, UndoRedoService>();
         services.AddSingleton<IDualPaneService, DualPaneService>();
         services.AddSingleton<IViewModeService, ViewModeService>();
+        services.AddSingleton<IArchiveProcessRunner, ArchiveProcessRunner>();
+        services.AddSingleton<IArchiveService, ArchiveService>();
         services.AddTransient<SidebarViewModel>();
         services.AddTransient<FileBrowserViewModel>();
         services.AddTransient<Func<FileBrowserViewModel>>(provider =>
