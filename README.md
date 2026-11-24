@@ -35,7 +35,7 @@ The current source includes:
   - `ShowDotFiles` (`true` or `false`)
   - `ShowStatusMessages` (`true` or `false`)
 
-These describe the implementation. The Release regression suite contains 121 tests, including headless UI coverage. Layout was additionally verified against self-rendered window captures in both single- and dual-pane states (`dotnet run --project src/MacExplorer/MacExplorer.csproj -- --screenshot=<file> [--dual-pane] [--exit-after-capture]`). Native macOS chrome behaviors (menu bar application name, real-key input, native window title bar) and accessibility still require interactive verification because automated Screen Recording/Accessibility capture is permission-gated on this machine.
+These describe the implementation. The Release regression suite contains 164 tests, including headless UI coverage. Layout was additionally verified against self-rendered window captures in both single- and dual-pane states (`dotnet run --project src/MacExplorer/MacExplorer.csproj -- --screenshot=<file> [--dual-pane] [--exit-after-capture]`). Native macOS chrome behaviors (menu bar application name, real-key input, native window title bar) and accessibility still require interactive verification because automated Screen Recording/Accessibility capture is permission-gated on this machine.
 
 ## Safety and limitations
 
@@ -43,7 +43,7 @@ These describe the implementation. The Release regression suite contains 121 tes
 - System file-clipboard interoperability and native Trash behavior require interactive macOS verification. External file lists are treated as copies because Avalonia does not expose a portable cut marker. Windows Recycle Bin moves do not currently expose a restore path to app-level Undo. Partial directory copies may leave partial destinations and are reported as failures.
 - Recursive copy refuses symbolic links; self/descendant destinations and filesystem-root mutations are guarded.
 - Search is scoped to the active folder, not Spotlight/global indexed search.
-- Drag-and-drop, live filesystem watching, integrated previews, saved searches, non-iCloud cloud-provider integration, signed/notarized packaging, and performance/accessibility guarantees are not completed features.
+- Drag-and-drop, live filesystem watching, integrated previews, saved searches, non-iCloud cloud-provider integration, Developer ID signing/notarization, and performance/accessibility guarantees are not completed features.
 
 ## Build and test
 
@@ -59,12 +59,6 @@ To run the application in development:
 
 ```bash
 ./scripts/run.sh
-```
-
-Or run via the buildscripts suite:
-
-```bash
-./buildscripts/run.sh
 ```
 
 To run the regression project directly:
@@ -83,39 +77,52 @@ The repository provides build and packaging scripts for macOS application bundle
 
 ```bash
 # Package for Apple Silicon (osx-arm64, default)
-./buildscripts/package.sh osx-arm64
+./scripts/package.sh osx-arm64
 
 # Or package for Intel Macs (osx-x64)
-./buildscripts/package.sh osx-x64
+./scripts/package.sh osx-x64
 ```
 
-The [package script](buildscripts/package.sh):
+The [package script](scripts/package.sh):
 - Publishes a self-contained Release build (`dotnet publish`)
 - Strips debug symbols (`.pdb`) to slim the bundle
 - Assembles a standard macOS application bundle (`MacExplorer.app`) with `Info.plist` and high-resolution icons (`MacExplorer.icns`)
-- Performs ad-hoc code signing for Gatekeeper compliance
-- Creates a native macOS installer package (`artifacts/MacExplorer-<version>-<arch>.pkg`) with pre/post-install lifecycle scripts to gracefully quit running instances and update in-place
+- Performs ad-hoc code signing (not Developer ID signing or notarization for distribution)
+- Creates a native macOS installer package (`artifacts/MacExplorer-<version>-<arch>.pkg`) with pre/post-install lifecycle scripts to stop the installed application's processes and update in-place
 - Assembles a drag-and-drop DMG installer (`artifacts/MacExplorer-<version>-<arch>.dmg`) with an `/Applications` symlink
+
+Packaging requires macOS, the .NET SDK, `codesign`, and `ditto`. PKG generation also requires `pkgbuild`; DMG generation requires `create-dmg` (for example, `brew install create-dmg`) and `hdiutil`. Use `--pkg-only` or `--dmg-only` to generate just one format. Missing tools and failed requested outputs exit nonzero; previous artifacts are preserved when generation fails. Run packaging/install operations serially for the same architecture or installation target.
+
+`build.sh` builds and runs tests; only `package.sh` publishes a self-contained application. All helpers resolve paths relative to their script locations, so they can be invoked from another working directory.
 
 ### 2. Install or Update
 
 ```bash
-# Direct install / atomic update to /Applications
-./buildscripts/install.sh osx-arm64
+# Direct install / rollback-protected update to /Applications
+./scripts/install.sh osx-arm64
 
 # Install to ~/Applications for non-admin users
-./buildscripts/install.sh osx-arm64 --user
+./scripts/install.sh osx-arm64 --user
+
+# Repackage current sources before installing
+./scripts/install.sh osx-arm64 --user --rebuild
 
 # Or install via the macOS installer package subsystem (.pkg)
-sudo ./buildscripts/install.sh osx-arm64 --pkg
+./scripts/install.sh osx-arm64 --pkg
 ```
 
-The [install script](buildscripts/install.sh):
-- Checks for running instances of MacExplorer and safely terminates them before updating
-- Compares installed version with the target version
-- Performs an atomic directory swap into the target Applications directory
-- Clears quarantine extended attributes (`com.apple.quarantine`)
-- Refreshes LaunchServices registration (`lsregister`) so macOS recognizes the updated bundle
+The [install script](scripts/install.sh):
+- Reuses existing packaged artifacts by default; use `--rebuild` to include current source changes
+- Automatically invokes sibling PKG-only packaging when the bundle or required PKG is missing
+- Validates the source bundle and stages direct installations before stopping only processes belonging to the target app
+- Uses a backup and rollback-protected replacement for direct updates, not a fully atomic directory exchange
+- Clears quarantine extended attributes and refreshes LaunchServices registration, reporting any registration warnings explicitly
+
+The default architecture is `osx-arm64`; pass `osx-x64` explicitly for Intel. `--pkg` always installs into `/Applications` and cannot be combined with `--user`; it elevates only the native Installer operation with `sudo`, not publishing. Direct installation requires write permission in the destination; use `--user` for a non-admin installation.
+
+Run isolated script regressions with `bash scripts/tests/workflow.sh` on macOS. They use temporary fixture repositories and mocked platform commands, without touching real installations or application processes. `./scripts/clean.sh` removes the application project's build outputs.
+
+**Packaging verification:** All 28 script regression cases pass. Native arm64 PKG/DMG and Intel PKG generation, executable architectures, and bundle signatures were verified, along with fresh installation and replacement under an isolated HOME. Privileged installation, live-app shutdown, and Intel application launch remain untested. `pkgbuild` emits `write: Permission denied` diagnostics despite successfully generating inspectable packages; these diagnostics are not suppressed.
 
 ## Regression coverage
 
@@ -125,7 +132,7 @@ The standalone [test application](src/MacExplorer.Tests/TestApplication.cs) load
 
 Assertions cover availability for zero/single/multiple selection and busy states, transactional failed Back navigation, selection refresh, delayed search cancellation/navigation, actual collision destinations, partial cut retention, persistent copy, self/descendant safety, selection across presentations, rendered Details headers, pane widths at 960/1280/1600, focused-pane versus text-editing shortcuts, shell dispatch, dialog default/cancel/validation behavior, keyboard navigation and type-to-select, range selection with Shift+Arrow keys, and hidden-files/status-messages toggling.
 
-**Verification status:** `dotnet test src/MacExplorer.Tests/MacExplorer.Tests.csproj --configuration Release` passes with 121 tests. No coverage percentage is claimed.
+**Verification status:** `dotnet test src/MacExplorer.Tests/MacExplorer.Tests.csproj --configuration Release` passes with 164 tests. No coverage percentage is claimed.
 
 ## Architecture
 
@@ -135,7 +142,7 @@ Assertions cover availability for zero/single/multiple selection and busy states
 - **Services**: Abstract filesystem operations (`IFileSystemService`), search (`ISearchService`), clipboard (`IClipboardService`, `IFileClipboardProvider`), shell opening (`IShellOpenService`), dual-pane state (`IDualPaneService`), undo/redo (`IUndoRedoService`), and settings (`SettingsService`, `ExplorerLocations`).
 - **Input**: Centralized platform-aware keyboard shortcut resolution and hint generation (`ExplorerShortcuts`, `ExplorerUiHints`).
 
-The production application is in [the application project](src/MacExplorer/MacExplorer.csproj); regression code is in [the test project](src/MacExplorer.Tests/MacExplorer.Tests.csproj); build and distribution scripts are in [buildscripts/](buildscripts/) and [scripts/](scripts/).
+The production application is in [the application project](src/MacExplorer/MacExplorer.csproj); regression code is in [the test project](src/MacExplorer.Tests/MacExplorer.Tests.csproj); build and distribution scripts are in [scripts/](scripts/).
 
 ## Keyboard shortcuts
 
