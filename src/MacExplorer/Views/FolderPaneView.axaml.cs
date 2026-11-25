@@ -68,6 +68,9 @@ public partial class FolderPaneView : UserControl
     public event EventHandler? TrashRequested;
     public event EventHandler? PropertiesRequested;
     public event EventHandler? NewFolderRequested;
+    public event EventHandler? ArchiveRequested;
+    public event EventHandler? ArchiveExtractRequested;
+    public event EventHandler? ArchiveCreateRequested;
 
     private readonly DataGrid _details;
     private readonly ListBox _list;
@@ -675,6 +678,20 @@ public partial class FolderPaneView : UserControl
                 OpenRequested?.Invoke(this, new FileOpenRequestedEventArgs(browser.SelectedItems[0]));
         });
         menu.Items.Add(open);
+        var selectedArchive = browser.SelectedItems.Count == 1
+            && MainWindowViewModel.IsSupportedArchive(browser.SelectedItems[0].Path);
+        if (selectedArchive)
+        {
+            menu.Items.Add(ActionItem(browser, "Open Archive", ExplorerAction.Open, "IconFile", "CanRename", () =>
+                ArchiveRequested?.Invoke(this, EventArgs.Empty)));
+            menu.Items.Add(ActionItem(browser, "Extract Archive…", ExplorerAction.Open, "IconFile", "CanRename", () =>
+                ArchiveExtractRequested?.Invoke(this, EventArgs.Empty)));
+        }
+        if (browser.SelectedItems.Count > 0)
+        {
+            menu.Items.Add(ActionItem(browser, "Create Archive…", ExplorerAction.NewFolder, "IconFile", "CanOperateOnSelection", () =>
+                ArchiveCreateRequested?.Invoke(this, EventArgs.Empty)));
+        }
         menu.Items.Add(new Separator());
         menu.Items.Add(CommandItem(browser, "Cut", ExplorerAction.Cut, "IconCut", "CutCommand"));
         menu.Items.Add(CommandItem(browser, "Copy", ExplorerAction.Copy, "IconCopy", "CopyCommand"));
