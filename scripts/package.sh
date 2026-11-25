@@ -4,7 +4,7 @@
 # Builds a release .app bundle and wraps it in a DMG installer
 # with an "Applications" alias so users can drag-and-drop to install.
 #
-# Usage: ./buildscripts/package.sh [osx-arm64|osx-x64] [--pkg-only] [--dmg-only]
+# Usage: ./scripts/package.sh [osx-arm64|osx-x64] [--pkg-only] [--dmg-only]
 
 set -e
 
@@ -212,4 +212,4 @@ fi
 echo ""
 echo "To install or update:"
 echo "  - Open artifacts/$PKG_NAME to install or upgrade via macOS Installer"
-echo "  - Or run: ./buildscripts/install.sh $RID"
+echo "  - Or run: ./scripts/install.sh $RID"

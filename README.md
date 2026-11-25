@@ -61,10 +61,10 @@ To run the application in development:
 ./scripts/run.sh
 ```
 
-Or run via the buildscripts suite:
+Or run via the scripts suite:
 
 ```bash
-./buildscripts/run.sh
+./scripts/run.sh
 ```
 
 To run the regression project directly:
@@ -83,13 +83,13 @@ The repository provides build and packaging scripts for macOS application bundle
 
 ```bash
 # Package for Apple Silicon (osx-arm64, default)
-./buildscripts/package.sh osx-arm64
+./scripts/package.sh osx-arm64
 
 # Or package for Intel Macs (osx-x64)
-./buildscripts/package.sh osx-x64
+./scripts/package.sh osx-x64
 ```
 
-The [package script](buildscripts/package.sh):
+The [package script](scripts/package.sh):
 - Publishes a self-contained Release build (`dotnet publish`)
 - Strips debug symbols (`.pdb`) to slim the bundle
 - Assembles a standard macOS application bundle (`MacExplorer.app`) with `Info.plist` and high-resolution icons (`MacExplorer.icns`)
@@ -101,16 +101,16 @@ The [package script](buildscripts/package.sh):
 
 ```bash
 # Direct install / atomic update to /Applications
-./buildscripts/install.sh osx-arm64
+./scripts/install.sh osx-arm64
 
 # Install to ~/Applications for non-admin users
-./buildscripts/install.sh osx-arm64 --user
+./scripts/install.sh osx-arm64 --user
 
 # Or install via the macOS installer package subsystem (.pkg)
-sudo ./buildscripts/install.sh osx-arm64 --pkg
+sudo ./scripts/install.sh osx-arm64 --pkg
 ```
 
-The [install script](buildscripts/install.sh):
+The [install script](scripts/install.sh):
 - Checks for running instances of MacExplorer and safely terminates them before updating
 - Compares installed version with the target version
 - Performs an atomic directory swap into the target Applications directory
@@ -141,7 +141,7 @@ Archive operations require 7-Zip. Mac Explorer searches `PATH` and common macOS 
 - **Services**: Abstract filesystem operations (`IFileSystemService`), search (`ISearchService`), clipboard (`IClipboardService`, `IFileClipboardProvider`), shell opening (`IShellOpenService`), dual-pane state (`IDualPaneService`), undo/redo (`IUndoRedoService`), and settings (`SettingsService`, `ExplorerLocations`).
 - **Input**: Centralized platform-aware keyboard shortcut resolution and hint generation (`ExplorerShortcuts`, `ExplorerUiHints`).
 
-The production application is in [the application project](src/MacExplorer/MacExplorer.csproj); regression code is in [the test project](src/MacExplorer.Tests/MacExplorer.Tests.csproj); build and distribution scripts are in [buildscripts/](buildscripts/) and [scripts/](scripts/).
+The production application is in [the application project](src/MacExplorer/MacExplorer.csproj); regression code is in [the test project](src/MacExplorer.Tests/MacExplorer.Tests.csproj); build and distribution scripts are in [scripts/](scripts/).
 
 ## Keyboard shortcuts
 
