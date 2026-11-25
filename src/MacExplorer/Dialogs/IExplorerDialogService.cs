@@ -6,6 +6,7 @@ using MacExplorer.Services;
 
 namespace MacExplorer.Dialogs;
 
+public sealed record ArchiveCreationOptions(string ArchivePath, ArchiveFormat Format);
 /// <summary>A window-scoped service. Implementations keep validation failures in the dialog.</summary>
 public interface IExplorerDialogService
 {
@@ -17,4 +18,7 @@ public interface IExplorerDialogService
         string title,
         Func<IProgress<PasteProgressEventArgs>, CancellationToken, Task<TResult>> workAsync)
         => workAsync(new Progress<PasteProgressEventArgs>(), CancellationToken.None);
+    Task ShowArchiveAsync(string archivePath, IArchiveService archive);
+    Task<string?> PromptArchiveDestinationAsync(string initialPath);
+    Task<ArchiveCreationOptions?> PromptArchiveCreationAsync(string initialName);
 }
