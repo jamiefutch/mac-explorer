@@ -125,7 +125,13 @@ The standalone [test application](src/MacExplorer.Tests/TestApplication.cs) load
 
 Assertions cover availability for zero/single/multiple selection and busy states, transactional failed Back navigation, selection refresh, delayed search cancellation/navigation, actual collision destinations, partial cut retention, persistent copy, self/descendant safety, selection across presentations, rendered Details headers, pane widths at 960/1280/1600, focused-pane versus text-editing shortcuts, shell dispatch, dialog default/cancel/validation behavior, keyboard navigation and type-to-select, range selection with Shift+Arrow keys, and hidden-files/status-messages toggling.
 
-**Verification status:** `dotnet test src/MacExplorer.Tests/MacExplorer.Tests.csproj --configuration Release` passes with 121 tests. No coverage percentage is claimed.
+**Verification status:** `dotnet test src/MacExplorer.Tests/MacExplorer.Tests.csproj --configuration Release` passes with 169 tests. No coverage percentage is claimed.
+
+## 7-Zip archives
+
+Mac Explorer opens supported archives (`.7z`, `.zip`, `.rar`, `.tar`, `.tar.gz`, and `.tgz`) in an in-app archive browser. The browser supports extraction, archive creation, adding files or folders, updating entries, deleting entries, search, and browsing archive folders.
+
+Archive operations require 7-Zip. Mac Explorer searches `PATH` and common macOS Homebrew locations (`/opt/homebrew/bin` and `/usr/local/bin`). If 7-Zip is missing, the archive browser offers installation with Homebrew. If Homebrew is unavailable, the dialog provides the manual install commands. The application does not use elevation or global package installation.
 
 ## Architecture
 
