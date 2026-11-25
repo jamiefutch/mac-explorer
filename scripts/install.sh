@@ -5,7 +5,7 @@
 # and installs the latest packaged app bundle or native PKG installer.
 #
 # Usage:
-#   ./buildscripts/install.sh [osx-arm64|osx-x64] [--pkg] [--user]
+#   ./scripts/install.sh [osx-arm64|osx-x64] [--pkg] [--user]
 #
 # Options:
 #   osx-arm64 | osx-x64  Target architecture (default: osx-arm64)
@@ -55,8 +55,8 @@ TARGET="$INSTALL_DIR/$APP_NAME"
 # Build/package if the app bundle is missing
 if [ ! -d "$APP_PATH" ]; then
   echo "App bundle not found at $APP_PATH."
-  echo "Running ./buildscripts/package.sh $RID first..."
-  ./buildscripts/package.sh "$RID"
+  echo "Running ./scripts/package.sh $RID first..."
+  ./scripts/package.sh "$RID"
 fi
 
 if [ ! -d "$APP_PATH" ]; then
@@ -85,38 +85,66 @@ if pgrep -x "MacExplorer" >/dev/null 2>&1; then
 fi
 
 if [ "$USE_PKG" = true ]; then
+  if [ "$USER_INSTALL" = true ]; then
+    echo "Error: --pkg installs to /Applications and cannot be combined with --user."
+    exit 1
+  fi
+
   ARCH_SUFFIX="$(echo "$RID" | sed 's/osx-//')"
   PKG_PATH="artifacts/MacExplorer-$NEW_VERSION-$ARCH_SUFFIX.pkg"
   if [ ! -f "$PKG_PATH" ]; then
-    echo "PKG not found at $PKG_PATH. Running package.sh..."
-    ./buildscripts/package.sh "$RID"
+    echo "PKG not found at $PKG_PATH. Running scripts/package.sh..."
+    ./scripts/package.sh "$RID"
   fi
   echo "Installing via macOS Installer package: $PKG_PATH ..."
   sudo installer -pkg "$PKG_PATH" -target /
 else
+  if ! mkdir -p "$INSTALL_DIR" 2>/dev/null; then
+    echo "Error: Unable to access $INSTALL_DIR."
+    echo "Try running with sudo (e.g. sudo ./scripts/install.sh $RID) or use --user (install to ~/Applications)."
+    exit 1
+  fi
+
   if [ -d "$TARGET" ]; then
     OLD_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$TARGET/Contents/Info.plist" 2>/dev/null || echo "unknown")
     echo "Existing installation detected at $TARGET (version: $OLD_VERSION)."
     echo "Updating to version $NEW_VERSION ..."
 
-    # Safe atomic replacement: copy to temp directory in /Applications then swap
-    TMP_TARGET="$INSTALL_DIR/$APP_NAME.install.tmp.$$"
-    rm -rf "$TMP_TARGET"
+    # Stage beside the target, then replace it while keeping a rollback copy.
+    TMP_TARGET="$INSTALL_DIR/.${APP_NAME}.install.tmp.$$"
+    BACKUP_TARGET="$INSTALL_DIR/.${APP_NAME}.backup.$$"
+    rm -rf "$TMP_TARGET" "$BACKUP_TARGET"
+    trap 'rm -rf "$TMP_TARGET"' EXIT
 
     if ! ditto "$APP_PATH" "$TMP_TARGET" 2>/dev/null; then
+      rm -rf "$TMP_TARGET"
       echo "Error: Unable to write to $INSTALL_DIR."
-      echo "Try running with sudo (e.g. sudo ./buildscripts/install.sh $RID) or use --user (install to ~/Applications)."
+      echo "Try running with sudo (e.g. sudo ./scripts/install.sh $RID) or use --user (install to ~/Applications)."
       exit 1
     fi
 
-    rm -rf "$TARGET"
-    mv "$TMP_TARGET" "$TARGET"
+    if ! mv "$TARGET" "$BACKUP_TARGET"; then
+      rm -rf "$TMP_TARGET"
+      echo "Error: Unable to move the existing installation out of the way."
+      exit 1
+    fi
+
+    if ! mv "$TMP_TARGET" "$TARGET"; then
+      echo "Error: Unable to replace $TARGET. Restoring the existing installation..."
+      if ! mv "$BACKUP_TARGET" "$TARGET"; then
+        echo "Critical error: The existing installation could not be restored from $BACKUP_TARGET."
+      fi
+      exit 1
+    fi
+
+    rm -rf "$BACKUP_TARGET"
+    trap - EXIT
     echo "Successfully updated MacExplorer ($OLD_VERSION -> $NEW_VERSION)."
   else
     echo "Performing fresh install of MacExplorer $NEW_VERSION to $TARGET ..."
     if ! ditto "$APP_PATH" "$TARGET" 2>/dev/null; then
       echo "Error: Unable to write to $INSTALL_DIR."
-      echo "Try running with sudo (e.g. sudo ./buildscripts/install.sh $RID) or use --user (install to ~/Applications)."
+      echo "Try running with sudo (e.g. sudo ./scripts/install.sh $RID) or use --user (install to ~/Applications)."
       exit 1
     fi
     echo "Successfully installed MacExplorer."
