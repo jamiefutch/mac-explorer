@@ -52,12 +52,10 @@ else
 fi
 TARGET="$INSTALL_DIR/$APP_NAME"
 
-# Build/package if the app bundle is missing
-if [ ! -d "$APP_PATH" ]; then
-  echo "App bundle not found at $APP_PATH."
-  echo "Running ./scripts/package.sh $RID first..."
-  ./scripts/package.sh "$RID"
-fi
+# Always publish a fresh bundle before install/update. Reusing an existing
+# artifact can otherwise leave an older application in /Applications.
+echo "Building the latest MacExplorer bundle..."
+./scripts/package.sh "$RID" --pkg-only
 
 if [ ! -d "$APP_PATH" ]; then
   echo "Error: Failed to find or assemble $APP_PATH."
@@ -92,10 +90,6 @@ if [ "$USE_PKG" = true ]; then
 
   ARCH_SUFFIX="$(echo "$RID" | sed 's/osx-//')"
   PKG_PATH="artifacts/MacExplorer-$NEW_VERSION-$ARCH_SUFFIX.pkg"
-  if [ ! -f "$PKG_PATH" ]; then
-    echo "PKG not found at $PKG_PATH. Running scripts/package.sh..."
-    ./scripts/package.sh "$RID"
-  fi
   echo "Installing via macOS Installer package: $PKG_PATH ..."
   sudo installer -pkg "$PKG_PATH" -target /
 else
