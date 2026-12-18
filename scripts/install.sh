@@ -62,7 +62,7 @@ if [ ! -d "$APP_PATH" ]; then
   exit 1
 fi
 
-NEW_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_PATH/Contents/Info.plist" 2>/dev/null || echo "1.0.0")
+NEW_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_PATH/Contents/Info.plist" 2>/dev/null || echo "1.0.1")
 
 # Stop running instance if open
 if pgrep -x "MacExplorer" >/dev/null 2>&1; then
@@ -82,6 +82,21 @@ if pgrep -x "MacExplorer" >/dev/null 2>&1; then
   fi
 fi
 
+# Remove stale copies of the app from the other standard Applications folder so
+# only one installation remains. User settings/themes are intentionally kept.
+remove_stale_copy() {
+  local candidate="$1"
+  local keep="$2"
+  [ "$candidate" = "$keep" ] && return 0
+  if [ -e "$candidate" ] || [ -L "$candidate" ]; then
+    if rm -rf "$candidate" 2>/dev/null; then
+      echo "Removed existing installation: $candidate"
+    else
+      echo "Warning: unable to remove existing installation at $candidate (permission denied?)."
+    fi
+  fi
+}
+
 if [ "$USE_PKG" = true ]; then
   if [ "$USER_INSTALL" = true ]; then
     echo "Error: --pkg installs to /Applications and cannot be combined with --user."
@@ -93,6 +108,8 @@ if [ "$USE_PKG" = true ]; then
   echo "Installing via macOS Installer package: $PKG_PATH ..."
   sudo installer -pkg "$PKG_PATH" -target /
 else
+  remove_stale_copy "/Applications/$APP_NAME" "$TARGET"
+  remove_stale_copy "$HOME/Applications/$APP_NAME" "$TARGET"
   if ! mkdir -p "$INSTALL_DIR" 2>/dev/null; then
     echo "Error: Unable to access $INSTALL_DIR."
     echo "Try running with sudo (e.g. sudo ./scripts/install.sh $RID) or use --user (install to ~/Applications)."

@@ -13,6 +13,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Controls.Shapes;
 using MacExplorer.Input;
 using Avalonia.Threading;
@@ -76,7 +77,10 @@ public partial class FolderPaneView : UserControl
     private readonly ListBox _list;
     private readonly ListBox _icons;
     private readonly Border _activeIndicator;
+    private const string DragPathsFormat = "MacExplorer.FilePaths";
     private readonly IComparer _nameComparer = new FolderNameComparer();
+    private Point _dragStart;
+    private FileSystemObject? _dragCandidate;
     private FileBrowserViewModel? _browser;
     private INotifyCollectionChanged? _selectionSource;
     private DataGridCollectionView? _items;
@@ -107,6 +111,11 @@ public partial class FolderPaneView : UserControl
             if (ReferenceEquals(e.Source, this)) VisibleView.Focus();
         }, RoutingStrategies.Bubble, true);
         AddHandler(DoubleTappedEvent, OnDoubleTapped, RoutingStrategies.Bubble);
+        DragDrop.SetAllowDrop(this, true);
+        AddHandler(DragDrop.DragOverEvent, OnDragOver);
+        AddHandler(DragDrop.DropEvent, OnDrop);
+        AddHandler(PointerMovedEvent, OnPanePointerMoved, RoutingStrategies.Bubble, true);
+        AddHandler(PointerReleasedEvent, OnPanePointerReleased, RoutingStrategies.Bubble, true);
         _details.AddHandler(PointerPressedEvent, OnDetailsPointerPressed, RoutingStrategies.Bubble, true);
         _details.AddHandler(DoubleTappedEvent, OnDetailsDoubleTapped, RoutingStrategies.Bubble, true);
         DataContextChanged += (_, _) => AttachBrowser(DataContext as FileBrowserViewModel);
@@ -581,6 +590,16 @@ public partial class FolderPaneView : UserControl
         var point = e.GetCurrentPoint(this);
         var item = ItemAt(e.Source);
 
+        if (point.Properties.IsLeftButtonPressed)
+        {
+            _dragStart = e.GetPosition(this);
+            _dragCandidate = item;
+        }
+        else
+        {
+            _dragCandidate = null;
+        }
+
         if (point.Properties.IsRightButtonPressed)
         {
             if (item is null) return;
@@ -650,6 +669,109 @@ public partial class FolderPaneView : UserControl
                 e.Handled = true;
             }
         }
+    }
+
+    private void OnPanePointerReleased(object? sender, PointerReleasedEventArgs e) => _dragCandidate = null;
+
+    private void OnPanePointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_dragCandidate is not { } candidate || _browser is null || _browser.IsBusy) return;
+        var point = e.GetCurrentPoint(this);
+        if (!point.Properties.IsLeftButtonPressed) { _dragCandidate = null; return; }
+        var position = e.GetPosition(this);
+        if (Math.Abs(position.X - _dragStart.X) < 8 && Math.Abs(position.Y - _dragStart.Y) < 8) return;
+        _dragCandidate = null;
+        var selected = _browser.SelectedItems.Any(item => PathSafety.Comparer.Equals(item.Path, candidate.Path))
+            ? _browser.SelectedItems.Select(item => item.Path).ToArray()
+            : new[] { candidate.Path };
+        if (selected.Length == 0) return;
+        var data = new DataObject();
+        data.Set(DragPathsFormat, string.Join('\n', selected));
+        data.Set(DataFormats.Text, string.Join('\n', selected));
+        e.Handled = true;
+        _ = DragDrop.DoDragDrop(e, data, DragDropEffects.Move | DragDropEffects.Copy);
+    }
+
+    private bool TryGetDropPaths(DragEventArgs e, out string[] paths, out bool external)
+    {
+        paths = Array.Empty<string>();
+        external = false;
+        var data = e.Data;
+        if (data is null) return false;
+        if (data.Contains(DragPathsFormat) && data.Get(DragPathsFormat) is string raw && !string.IsNullOrWhiteSpace(raw))
+        {
+            paths = raw.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            return paths.Length > 0;
+        }
+        try
+        {
+            var files = data.GetFiles()?.Select(file => file.TryGetLocalPath())
+                .Where(path => !string.IsNullOrWhiteSpace(path)).Cast<string>().ToArray();
+            if (files is { Length: > 0 })
+            {
+                paths = files;
+                external = true;
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "Unable to read dropped files");
+        }
+        return false;
+    }
+
+    private string? DropTargetFolder(DragEventArgs e)
+    {
+        var visual = this.GetVisualAt(e.GetPosition(this));
+        var item = ItemAt(visual);
+        if (item is { IsFolder: true }) return item.Path;
+        return _browser?.CurrentPath;
+    }
+
+    private void OnDragOver(object? sender, DragEventArgs e)
+    {
+        if (_browser is null || _browser.IsBusy || !TryGetDropPaths(e, out var paths, out var external))
+        {
+            e.DragEffects = DragDropEffects.None;
+            return;
+        }
+        var destination = DropTargetFolder(e);
+        if (string.IsNullOrWhiteSpace(destination))
+        {
+            e.DragEffects = DragDropEffects.None;
+            return;
+        }
+        var copy = external || e.KeyModifiers.HasFlag(KeyModifiers.Alt) || paths.Any(source => IsCrossVolume(source, destination));
+        e.DragEffects = copy ? DragDropEffects.Copy : DragDropEffects.Move;
+        e.Handled = true;
+    }
+
+    private async void OnDrop(object? sender, DragEventArgs e)
+    {
+        if (_browser is null || _browser.IsBusy || !TryGetDropPaths(e, out var paths, out var external)) return;
+        var destination = DropTargetFolder(e);
+        if (string.IsNullOrWhiteSpace(destination)) return;
+        var copy = external || e.KeyModifiers.HasFlag(KeyModifiers.Alt) || paths.Any(source => IsCrossVolume(source, destination));
+        e.DragEffects = copy ? DragDropEffects.Copy : DragDropEffects.Move;
+        e.Handled = true;
+        try { await _browser.TransferPathsAsync(paths, destination, copy); }
+        catch (Exception ex)
+        {
+            Serilog.Log.Error(ex, "Drop onto {Destination} failed", destination);
+            _browser.StatusMessage = $"Drop failed: {ex.Message}";
+        }
+    }
+
+    private static bool IsCrossVolume(string source, string destination)
+    {
+        try
+        {
+            var sourceRoot = System.IO.Path.GetPathRoot(System.IO.Path.GetFullPath(source)) ?? string.Empty;
+            var destinationRoot = System.IO.Path.GetPathRoot(System.IO.Path.GetFullPath(destination)) ?? string.Empty;
+            return !PathSafety.Comparer.Equals(sourceRoot, destinationRoot);
+        }
+        catch { return false; }
     }
 
     private static FileSystemObject? ItemAt(object? source)

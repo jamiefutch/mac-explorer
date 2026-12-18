@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media;
@@ -184,6 +185,122 @@ public class ThemeServiceTests
             service.Reload();
             Assert.Null(service.Error);
             Assert.Equal("system", service.SelectedId);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [AvaloniaFact]
+    public void PreviewAppliesWithoutPersistingOrRaisingChanged()
+    {
+        var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString());
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var store = new SettingsService(dir);
+            var service = new ThemeService(Application.Current!, new ExplorerLocations(), store, dir);
+            service.Select("dark-modern");
+            var saved = File.ReadAllText(System.IO.Path.Combine(dir, "config.json"));
+            var changes = 0;
+            service.Changed += (_, _) => changes++;
+
+            service.Preview("light-modern");
+
+            Assert.Equal("light-modern", service.EffectiveId);
+            Assert.True(service.IsPreviewing);
+            Assert.Equal(Color.Parse("#F8F8F8"), ((SolidColorBrush)Application.Current!.Resources["ExplorerChromeBrush"]!).Color);
+            Assert.Equal(0, changes);
+            Assert.Equal(saved, File.ReadAllText(System.IO.Path.Combine(dir, "config.json")));
+
+            service.CancelPreview();
+            Assert.Equal("dark-modern", service.EffectiveId);
+            Assert.False(service.IsPreviewing);
+            Assert.Equal(Color.Parse("#1F1F1F"), ((SolidColorBrush)Application.Current.Resources["ExplorerChromeBrush"]!).Color);
+            Assert.Equal(0, changes);
+            service.Select("system");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [AvaloniaFact]
+    public void PreviewSystemAndUnknownIdsBehave()
+    {
+        var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString());
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var service = new ThemeService(Application.Current!, new ExplorerLocations(), new SettingsService(dir), dir);
+            service.Select("dark-modern");
+            service.Preview("does-not-exist");
+            Assert.Equal("dark-modern", service.EffectiveId);
+
+            service.Preview("system");
+            Assert.Equal("system", service.EffectiveId);
+            Assert.False(Application.Current!.Resources.ContainsKey("ExplorerChromeBrush"));
+            service.CancelPreview();
+            Assert.Equal("dark-modern", service.EffectiveId);
+            service.Select("system");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [AvaloniaFact]
+    public async Task PendingPreviewDoesNotOverwriteCommittedTheme()
+    {
+        var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString());
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var store = new SettingsService(dir);
+            var service = new ThemeService(Application.Current!, new ExplorerLocations(), store, dir);
+            service.Select("dark-modern");
+            service.Preview("light-modern");
+            service.Preview("dark-plus");
+            service.Select("light-plus");
+            await Task.Delay(150);
+
+            Assert.Equal("light-plus", service.EffectiveId);
+            Assert.False(service.IsPreviewing);
+            Assert.Equal("light-plus", store.Load(new ExplorerLocations()).ThemeId);
+            Assert.Equal(Color.Parse("#F3F3F3"), ((SolidColorBrush)Application.Current!.Resources["ExplorerChromeBrush"]!).Color);
+            service.Select("system");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [AvaloniaFact]
+    public void ReloadClearsPreviewAndInvalidatesPreparedThemes()
+    {
+        var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString());
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = System.IO.Path.Combine(dir, "themes.json");
+            File.WriteAllText(path, "[]");
+            var service = new ThemeService(Application.Current!, new ExplorerLocations(), new SettingsService(dir), dir);
+            var first = service.Themes[0].Id;
+            var second = service.Themes[1].Id;
+            service.Select(first);
+            service.Preview(second);
+            Assert.Equal(second, service.EffectiveId);
+
+            var custom = new ThemeDefinition
+            {
+                Id = "custom-preview", Name = "Custom Preview", Base = "Dark",
+                Colors = new()
+                {
+                    ["Chrome"] = "#111111", ["Surface"] = "#101010", ["Sidebar"] = "#121212",
+                    ["Border"] = "#333333", ["Text"] = "#EEEEEE", ["Muted"] = "#AAAAAA",
+                    ["Accent"] = "#4488CC", ["Folder"] = "#CCAA66"
+                }
+            };
+            File.WriteAllText(path, JsonSerializer.Serialize(new[] { custom }));
+            service.Reload();
+            Assert.False(service.IsPreviewing);
+            Assert.Equal(first, service.EffectiveId);
+
+            service.Preview("custom-preview");
+            Assert.Equal(Color.Parse("#111111"), ((SolidColorBrush)Application.Current!.Resources["ExplorerChromeBrush"]!).Color);
+            service.Select("system");
         }
         finally { Directory.Delete(dir, true); }
     }

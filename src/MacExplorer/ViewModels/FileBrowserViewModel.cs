@@ -29,6 +29,13 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private long? _deferredSearchGeneration;
     private long _clipboardGeneration;
     private CancellationTokenSource? _operationCancellation;
+    private FileSystemWatcher? _watcher;
+    private System.Threading.Timer? _watchDebounce;
+    private readonly object _watchGate = new();
+    private string? _watchedPath;
+    private bool _liveRefreshEnabled;
+    private bool _disposed;
+    private const int FileBatchSize = 500;
     private bool _suppressQuery;
     private bool _suppressSelection;
     private bool _hasClipboard;
@@ -47,6 +54,18 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private bool _showDotFiles;
     [ObservableProperty] private bool _showStatusMessages = true;
     [ObservableProperty] private string _statusMessage = string.Empty;
+
+    /// <summary>When enabled, refresh the pane after debounced filesystem changes in the current folder.</summary>
+    public bool LiveRefreshEnabled
+    {
+        get => _liveRefreshEnabled;
+        set
+        {
+            if (_liveRefreshEnabled == value) return;
+            _liveRefreshEnabled = value;
+            UpdateWatcher();
+        }
+    }
 
     public ObservableCollection<FileOperationActivityViewModel> OperationHistory { get; } = new();
     public IEnumerable<FileOperationActivityViewModel> VisibleOperations => ShowStatusMessages
@@ -94,7 +113,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         OperationHistory.CollectionChanged += OnOperationHistoryChanged;
         _clipboardService.ClipboardChanged += OnClipboardChanged;
         _undoRedoService.OperationApplied += OnUndoRedoOperationApplied;
-        _ = UpdateClipboardAsync();
+        RunInBackground(UpdateClipboardAsync, "Clipboard refresh");
         // Root placeholders do not eagerly enumerate their children.
         foreach (var drive in Directory.GetLogicalDrives()) Directories.Add(new DirectoryItem(drive));
     }
@@ -104,6 +123,8 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
+        StopWatcher();
         StopSearch();
         _operationCancellation?.Cancel();
         _operationCancellation?.Dispose();
@@ -142,6 +163,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     partial void OnCurrentPathChanged(string value)
     {
         AddressText = value;
+        UpdateWatcher();
         NotifyAvailability();
     }
     partial void OnStatusMessageChanged(string value)
@@ -350,14 +372,14 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         {
             var target = PathSafety.FullPath(path);
             var loaded = await FetchAsync(target, cancellationToken);
+            var same = PathSafety.Comparer.Equals(target, CurrentPath);
+            await ReplaceFilesBatchedAsync(loaded, same ? null : Array.Empty<string>(), cancellationToken);
             // Commit history only after a successful load. Failed Back/Forward does not lose its entry.
             if (historyDirection < 0) _history.GoBack();
             else if (historyDirection > 0) _history.GoForward();
             else _history.NavigateTo(target);
-            var same = PathSafety.Comparer.Equals(target, CurrentPath);
             CurrentPath = target;
             _listing = loaded;
-            ReplaceFiles(loaded, same ? null : Array.Empty<string>());
             StatusMessage = string.Empty;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -367,6 +389,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         }
         catch (Exception ex)
         {
+            Serilog.Log.Warning(ex, "Unable to open folder {Path}", path);
             ReplaceFiles(_listing);
             StatusMessage = $"Unable to open folder: {ex.Message}";
         }
@@ -390,7 +413,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         try
         {
             _listing = await FetchAsync(CurrentPath, cancellationToken);
-            ReplaceFiles(_listing, _preferredSelection);
+            await ReplaceFilesBatchedAsync(_listing, _preferredSelection, cancellationToken);
             _preferredSelection = null;
             StatusMessage = string.Empty;
         }
@@ -400,6 +423,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         }
         catch (Exception ex)
         {
+            Serilog.Log.Warning(ex, "Unable to refresh folder {Path}", CurrentPath);
             // A deleted/renamed/unreadable current directory must not leave stale
             // rows actionable. Probe parents by enumerating, not Directory.Exists:
             // existence does not imply the user can actually browse the folder.
@@ -573,9 +597,9 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         }
 
         if (Avalonia.Application.Current == null || Dispatcher.UIThread.CheckAccess())
-            _ = RefreshIfAffectedAsync(args.AffectedDirectories);
+            RunInBackground(() => RefreshIfAffectedAsync(args.AffectedDirectories), "Undo/redo refresh");
         else
-            Dispatcher.UIThread.Post(() => { _ = RefreshIfAffectedAsync(args.AffectedDirectories); });
+            Dispatcher.UIThread.Post(() => RunInBackground(() => RefreshIfAffectedAsync(args.AffectedDirectories), "Undo/redo refresh"));
     }
 
     public Task RenameItemAsync(string sourcePath, string newName)
@@ -799,8 +823,8 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
 
     private void OnClipboardChanged(object? sender, EventArgs args)
     {
-        if (Avalonia.Application.Current == null || Dispatcher.UIThread.CheckAccess()) _ = UpdateClipboardAsync();
-        else Dispatcher.UIThread.Post(() => { _ = UpdateClipboardAsync(); });
+        if (Avalonia.Application.Current == null || Dispatcher.UIThread.CheckAccess()) RunInBackground(UpdateClipboardAsync, "Clipboard refresh");
+        else Dispatcher.UIThread.Post(() => RunInBackground(UpdateClipboardAsync, "Clipboard refresh"));
     }
     private async Task UpdateClipboardAsync()
     {
@@ -817,6 +841,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         }
         catch (Exception ex)
         {
+            Serilog.Log.Warning(ex, "Clipboard unavailable");
             _hasClipboard = false;
             NotifyAvailability();
             StatusMessage = $"Clipboard unavailable: {ex.Message}";
@@ -880,13 +905,14 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             var results = await _searchService.SearchAsync(query, path, token);
             token.ThrowIfCancellationRequested();
             if (generation != _searchGeneration || !PathSafety.Comparer.Equals(path, CurrentPath) || query != SearchQuery) return;
-            ReplaceFiles(results.OfType<FileSystemObject>());
+            await ReplaceFilesBatchedAsync(results.OfType<FileSystemObject>(), null, token);
             var warnings = (results as SearchResults)?.Warnings.Count ?? 0;
             StatusMessage = $"Found {Files.Count} items" + (warnings > 0 ? $"; {warnings} folders could not be read. {(results as SearchResults)!.Warnings[0]}" : "");
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
+            Serilog.Log.Warning(ex, "Search failed for query {Query}", query);
             if (generation == _searchGeneration) StatusMessage = $"Search failed: {ex.Message}";
         }
         finally
@@ -907,6 +933,207 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         var visible = items.Where(x => ShowDotFiles || (!x.IsHidden && !x.Name.StartsWith('.')));
         Files = new ObservableCollection<FileSystemObject>(visible);
         SetSelectedItems(Files.Where(x => keep.Contains(x.Path)));
-        _ = UpdateClipboardAsync();
+        RunInBackground(UpdateClipboardAsync, "Clipboard refresh");
+    }
+
+    /// <summary>Populate the pane in bounded batches so very large folders stay responsive.</summary>
+    private async Task ReplaceFilesBatchedAsync(IEnumerable<FileSystemObject> items,
+        IEnumerable<string>? selectedPaths = null, CancellationToken cancellationToken = default)
+    {
+        var source = items as ICollection<FileSystemObject> ?? items.ToList();
+        if (source.Count <= FileBatchSize || Avalonia.Application.Current is null || !Dispatcher.UIThread.CheckAccess())
+        {
+            ReplaceFiles(source, selectedPaths);
+            return;
+        }
+
+        var keep = new HashSet<string>(selectedPaths ?? SelectedItems.Select(x => x.Path), PathSafety.Comparer);
+        var visible = source.Where(x => ShowDotFiles || (!x.IsHidden && !x.Name.StartsWith('.'))).ToList();
+        var collection = new ObservableCollection<FileSystemObject>();
+        Files = collection;
+        for (var i = 0; i < visible.Count; i += FileBatchSize)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var end = Math.Min(i + FileBatchSize, visible.Count);
+            for (var j = i; j < end; j++) collection.Add(visible[j]);
+            await Task.Yield();
+        }
+        SetSelectedItems(collection.Where(x => keep.Contains(x.Path)));
+        RunInBackground(UpdateClipboardAsync, "Clipboard refresh");
+    }
+
+    /// <summary>Move or copy external/internal drop paths into a destination folder.</summary>
+    public async Task TransferPathsAsync(IReadOnlyList<string> sources, string destination, bool copy)
+    {
+        if (IsBusy)
+        {
+            StatusMessage = "This pane is busy. Try again when it finishes.";
+            return;
+        }
+        var dest = PathSafety.FullPath(destination);
+        var snapshot = sources.Select(PathSafety.FullPath).Distinct(PathSafety.Comparer).ToArray();
+        if (snapshot.Length == 0) return;
+        var (activity, token) = BeginOperation(copy ? "Copy" : "Move");
+        var processed = 0;
+        var created = new List<string>();
+        var failures = new List<string>();
+        try
+        {
+            await MutateAsync(new[] { dest }, async () =>
+            {
+                foreach (var source in snapshot)
+                {
+                    token.ThrowIfCancellationRequested();
+                    try
+                    {
+                        PathSafety.EnsureNotRoot(source);
+                        var sourceParent = Path.GetDirectoryName(source)!;
+                        if (!copy && PathSafety.Comparer.Equals(PathSafety.FullPath(sourceParent), dest))
+                        {
+                            processed++;
+                            continue;
+                        }
+                        PathSafety.EnsureOutside(source, dest);
+                        var target = UniqueTransferPath(dest, Path.GetFileName(source), Directory.Exists(source));
+                        if (copy) await _fileSystemService.CopyAsync(source, target);
+                        else await _fileSystemService.MoveAsync(source, target);
+                        created.Add(target);
+                        await _undoRedoService.RecordOperationAsync(new UndoableOperation
+                        {
+                            OperationType = copy ? "copy" : "move",
+                            SourcePath = source,
+                            DestinationPath = target,
+                            Timestamp = DateTime.UtcNow
+                        });
+                        processed++;
+                        UpdateOperation(activity, processed, snapshot.Length,
+                            $"{(copy ? "Copied" : "Moved")} {Path.GetFileName(source)}.");
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        Serilog.Log.Warning(ex, "Unable to transfer {SourcePath} to {Destination}", source, dest);
+                        failures.Add($"{Path.GetFileName(source)}: {ex.Message}");
+                    }
+                }
+            }, created.ToArray());
+            var status = failures.Count == 0 ? "Completed" : "Completed with errors";
+            var details = $"{created.Count} succeeded; {failures.Count} failed."
+                + (failures.Count > 0 ? $" {failures[0]}" : string.Empty);
+            FinishOperation(activity, status, details);
+            StatusMessage = $"{(copy ? "Copied" : "Moved")} {created.Count} item(s) to {Path.GetFileName(dest)}"
+                + (failures.Count > 0 ? $"; {failures.Count} failed. {failures[0]}" : string.Empty);
+        }
+        catch (OperationCanceledException)
+        {
+            FinishOperation(activity, "Cancelled", $"{created.Count} item(s) transferred before cancellation.");
+            StatusMessage = $"Cancelled after transferring {created.Count} item(s)";
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Error(ex, "Transfer to {Destination} failed", dest);
+            FinishOperation(activity, "Failed", ex.Message);
+            StatusMessage = $"Transfer failed: {ex.Message}";
+        }
+    }
+
+    private static string UniqueTransferPath(string parent, string name, bool directory)
+    {
+        var candidate = Path.Combine(parent, name);
+        var stem = directory ? name : Path.GetFileNameWithoutExtension(name);
+        var extension = directory ? string.Empty : Path.GetExtension(name);
+        for (var i = 1; Path.Exists(candidate) || File.Exists(candidate) || Directory.Exists(candidate); i++)
+            candidate = Path.Combine(parent, $"{stem} {i}{extension}");
+        return candidate;
+    }
+
+    private void RunInBackground(Func<Task> action, string context)
+    {
+        _ = ObserveAsync();
+        async Task ObserveAsync()
+        {
+            try { await action(); }
+            catch (Exception ex) { Serilog.Log.Error(ex, "{Context} failed", context); }
+        }
+    }
+
+    private void UpdateWatcher()
+    {
+        if (_disposed) return;
+        var path = _liveRefreshEnabled ? CurrentPath : null;
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+        {
+            StopWatcher();
+            return;
+        }
+        if (_watcher is not null && _watchedPath is not null && PathSafety.Comparer.Equals(_watchedPath, path))
+            return;
+        StopWatcher();
+        try
+        {
+            var watcher = new FileSystemWatcher(path)
+            {
+                IncludeSubdirectories = false,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                EnableRaisingEvents = true
+            };
+            watcher.Changed += OnWatchedEntryChanged;
+            watcher.Created += OnWatchedEntryChanged;
+            watcher.Deleted += OnWatchedEntryChanged;
+            watcher.Renamed += OnWatchedEntryChanged;
+            watcher.Error += OnWatcherError;
+            _watcher = watcher;
+            _watchedPath = path;
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "Unable to watch {Path}", path);
+            StopWatcher();
+        }
+    }
+
+    private void StopWatcher()
+    {
+        lock (_watchGate)
+        {
+            _watchDebounce?.Dispose();
+            _watchDebounce = null;
+        }
+        if (_watcher is not null)
+        {
+            _watcher.Changed -= OnWatchedEntryChanged;
+            _watcher.Created -= OnWatchedEntryChanged;
+            _watcher.Deleted -= OnWatchedEntryChanged;
+            _watcher.Renamed -= OnWatchedEntryChanged;
+            _watcher.Error -= OnWatcherError;
+            _watcher.EnableRaisingEvents = false;
+            _watcher.Dispose();
+            _watcher = null;
+        }
+        _watchedPath = null;
+    }
+
+    private void OnWatchedEntryChanged(object sender, FileSystemEventArgs e) => ScheduleWatchRefresh();
+    private void OnWatcherError(object sender, ErrorEventArgs e) => ScheduleWatchRefresh();
+
+    private void ScheduleWatchRefresh()
+    {
+        if (_disposed) return;
+        lock (_watchGate)
+        {
+            _watchDebounce ??= new System.Threading.Timer(_ => OnWatchDebounceElapsed(), null, Timeout.Infinite, Timeout.Infinite);
+            _watchDebounce.Change(300, Timeout.Infinite);
+        }
+    }
+
+    private void OnWatchDebounceElapsed()
+    {
+        if (_disposed || !_liveRefreshEnabled) return;
+        void Trigger()
+        {
+            if (_disposed || !_liveRefreshEnabled || string.IsNullOrWhiteSpace(CurrentPath)) return;
+            RunInBackground(() => RefreshIfAffectedAsync(new[] { CurrentPath }), "Live refresh");
+        }
+        if (Avalonia.Application.Current == null) Trigger();
+        else Dispatcher.UIThread.Post(Trigger);
     }
 }

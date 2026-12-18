@@ -22,6 +22,8 @@ public sealed class ExplorerLocations
     public bool IsDualPaneVisible { get; set; }
     public bool ShowDotFiles { get; set; }
     public bool ShowStatusMessages { get; set; } = true;
+    /// <summary>Watch the active folder and refresh automatically when it changes.</summary>
+    public bool LiveRefreshEnabled { get; set; } = true;
     /// <summary>Visible Details columns. Null means this setting was not saved by an older version.</summary>
     public List<string>? VisibleColumns { get; set; }
     public event EventHandler? VisibleColumnsChanged;
@@ -73,6 +75,7 @@ public sealed class ExplorerLocations
         IsDualPaneVisible = IsDualPaneVisible,
         ShowDotFiles = ShowDotFiles,
         ShowStatusMessages = ShowStatusMessages,
+        LiveRefreshEnabled = LiveRefreshEnabled,
         VisibleColumns = VisibleColumns is null ? null : ExplorerColumnCatalog.Normalize(VisibleColumns)
     };
 

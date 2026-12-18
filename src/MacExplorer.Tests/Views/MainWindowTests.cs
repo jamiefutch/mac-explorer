@@ -556,4 +556,57 @@ public class MainWindowTests
         }
         finally { window.Close(); }
     }
+
+    [AvaloniaFact]
+    public async Task QuickAccessShortcutTogglesSidebarFocusAndNeverFocusesSearch()
+    {
+        var f = new ExplorerFixture();
+        var left = f.Browser();
+        f.Listings[f.Root] = new FileSystemObject[] { f.File("item.txt") };
+        await left.NavigateToAsync(f.Root);
+        var vm = new MainWindowViewModel(left, new SidebarViewModel(), Mock.Of<IDualPaneService>(), left, f.Browser());
+        var window = new MainWindow(vm);
+        var primary = ExplorerShortcuts.IsMacOS ? RawInputModifiers.Meta : RawInputModifiers.Control;
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var sidebar = window.FindControl<ListBox>("SidebarList")!;
+            var leftPane = window.FindControl<FolderPaneView>("LeftPane")!;
+            var leftSelector = leftPane.FindControl<DataGrid>("Details")!;
+            var search = window.FindControl<TextBox>("SearchTextBox")!;
+            Assert.True(leftSelector.Focus());
+            Dispatcher.UIThread.RunJobs();
+
+            window.KeyPressQwerty(PhysicalKey.E, primary | RawInputModifiers.Shift);
+            window.KeyReleaseQwerty(PhysicalKey.E, primary | RawInputModifiers.Shift);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.True(sidebar.IsKeyboardFocusWithin);
+            Assert.False(search.IsFocused);
+
+            window.KeyPressQwerty(PhysicalKey.E, primary | RawInputModifiers.Shift);
+            window.KeyReleaseQwerty(PhysicalKey.E, primary | RawInputModifiers.Shift);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.True(leftPane.IsKeyboardFocusWithin);
+            Assert.False(search.IsFocused);
+
+            Assert.True(search.Focus());
+            window.KeyPressQwerty(PhysicalKey.E, primary | RawInputModifiers.Shift);
+            window.KeyReleaseQwerty(PhysicalKey.E, primary | RawInputModifiers.Shift);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.True(sidebar.IsKeyboardFocusWithin);
+            Assert.False(search.IsFocused);
+
+            // The plain primary+E chord must still focus search (no Shift regression).
+            Assert.True(leftSelector.Focus());
+            window.KeyPressQwerty(PhysicalKey.E, primary);
+            window.KeyReleaseQwerty(PhysicalKey.E, primary);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(search.IsFocused);
+        }
+        finally { window.Close(); }
+    }
 }

@@ -76,7 +76,7 @@
           <Path Classes="icon" Data="{StaticResource IconRefresh}" />
         </Button>
         <Border Width="1" Background="{DynamicResource ExplorerBorderBrush}" Margin="7,4" />
-        <Button Classes="command" Command="{Binding NewFolderCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.NewFolder}">
+        <Button Classes="command" Command="{Binding NewFolderCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.NewFolder}" AutomationProperties.Name="New folder">
           <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconNewFolder}" /><TextBlock Text="New folder" VerticalAlignment="Center" /></StackPanel>
         </Button>
         <Border Width="1" Background="{DynamicResource ExplorerBorderBrush}" Margin="7,4" />
@@ -107,14 +107,20 @@
                   AutomationProperties.Name="Folder view">
           <ComboBoxItem Content="Details" /><ComboBoxItem Content="List" /><ComboBoxItem Content="Icons" />
         </ComboBox>
+        <Button x:Name="ThemeButton" Classes="command" ToolTip.Tip="Choose color theme" AutomationProperties.Name="Color theme">
+          <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconFile}" /><TextBlock Text="Theme" VerticalAlignment="Center" /></StackPanel>
+        </Button>
         <Button Classes="command" Command="{Binding ToggleShowDotFilesCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.ToggleHiddenFiles}" AutomationProperties.Name="Toggle hidden files">
           <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconFile}" /><TextBlock Text="Dot files" VerticalAlignment="Center" /></StackPanel>
         </Button>
-        <Button Classes="command" Command="{Binding ToggleDualPaneCommand}" ToolTip.Tip="Toggle second folder pane">
+        <Button Classes="command" Command="{Binding ToggleDualPaneCommand}" ToolTip.Tip="Toggle second folder pane" AutomationProperties.Name="Toggle second folder pane">
           <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconDualPane}" /><TextBlock Text="Dual pane" VerticalAlignment="Center" /></StackPanel>
         </Button>
         <Button Classes="command" Command="{Binding ToggleShowStatusMessagesCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.ToggleStatusMessages}" AutomationProperties.Name="Toggle status messages">
           <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconMessage}" /><TextBlock Text="Messages" VerticalAlignment="Center" /></StackPanel>
+        </Button>
+        <Button Classes="command" Command="{Binding ToggleLiveRefreshCommand}" ToolTip.Tip="Refresh automatically when this folder changes" AutomationProperties.Name="Toggle live refresh">
+          <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconRefresh}" /><TextBlock Text="Live" VerticalAlignment="Center" /></StackPanel>
         </Button>
       </StackPanel>
       </ScrollViewer>
@@ -178,7 +184,7 @@
         <DockPanel>
           <TextBlock DockPanel.Dock="Top" Text="Quick access" FontSize="12" FontWeight="SemiBold" Margin="14,0,0,8"
                      Foreground="{DynamicResource ExplorerMutedBrush}" />
-          <ListBox Classes="sidebar" ItemsSource="{Binding SidebarViewModel.Items}"
+          <ListBox x:Name="SidebarList" Classes="sidebar" Focusable="True" ItemsSource="{Binding SidebarViewModel.Items}"
                    SelectedItem="{Binding SelectedSidebarItem, Mode=TwoWay}" Background="Transparent" BorderThickness="0"
                    Tapped="OnSidebarTapped" KeyDown="OnSidebarKeyDown"
                    AutomationProperties.Name="Quick access folders">

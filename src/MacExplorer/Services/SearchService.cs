@@ -19,6 +19,8 @@ public sealed class SearchResults : List<object>
 
 public class SearchService : ISearchService
 {
+    /// <summary>Upper bound on returned matches so a broad query cannot exhaust memory.</summary>
+    public const int MaxResults = 10_000;
     private readonly IFileSystemService _fileSystemService;
 
     public SearchService(IFileSystemService fileSystemService)
@@ -36,7 +38,8 @@ public class SearchService : ISearchService
         var warnings = new List<string>();
         var pending = new Stack<string>();
         pending.Push(root);
-        while (pending.Count > 0)
+        var limitReached = false;
+        while (pending.Count > 0 && !limitReached)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var path = pending.Pop();
@@ -48,7 +51,16 @@ public class SearchService : ISearchService
                 foreach (var item in items)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (item.Name.Contains(query, StringComparison.OrdinalIgnoreCase)) results.Add(item);
+                    if (item.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    {
+                        results.Add(item);
+                        if (results.Count >= MaxResults)
+                        {
+                            warnings.Add($"Showing the first {MaxResults} results; refine the search to narrow it down.");
+                            limitReached = true;
+                            break;
+                        }
+                    }
                     if (item.IsFolder && (item.Attributes & FileAttributes.ReparsePoint) == 0) pending.Push(item.Path);
                 }
             }

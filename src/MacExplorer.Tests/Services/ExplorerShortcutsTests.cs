@@ -29,6 +29,7 @@ public class ExplorerShortcutsTests
     [InlineData(Key.Up, KeyModifiers.Alt, ExplorerAction.Up)]
     [InlineData(Key.N, KeyModifiers.Control | KeyModifiers.Shift, ExplorerAction.NewFolder)]
     [InlineData(Key.M, KeyModifiers.Control | KeyModifiers.Shift, ExplorerAction.ToggleStatusMessages)]
+    [InlineData(Key.E, KeyModifiers.Control | KeyModifiers.Shift, ExplorerAction.ToggleQuickAccess)]
     [InlineData(Key.F2, KeyModifiers.None, ExplorerAction.Rename)]
     [InlineData(Key.Back, KeyModifiers.None, ExplorerAction.Up)]
     [InlineData(Key.Escape, KeyModifiers.None, ExplorerAction.ClearMessages)]
@@ -95,6 +96,15 @@ public class ExplorerShortcutsTests
         var command = new AsyncRelayCommand(() => Task.FromException(new InvalidOperationException("failure")));
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => ExplorerShortcuts.ExecuteAsync(command));
         Assert.Equal("failure", error.Message);
+    }
+
+    [Fact]
+    public void ToggleQuickAccessGestureMatchesCurrentPlatform()
+    {
+        var gesture = ExplorerShortcuts.GetGesture(ExplorerAction.ToggleQuickAccess);
+        Assert.Equal(Key.E, gesture?.Key);
+        Assert.Equal((ExplorerShortcuts.IsMacOS ? KeyModifiers.Meta : KeyModifiers.Control) | KeyModifiers.Shift, gesture?.KeyModifiers);
+        Assert.Equal(ExplorerShortcuts.IsMacOS ? "⌘⇧E" : "Ctrl+Shift+E", ExplorerShortcuts.GetHint(ExplorerAction.ToggleQuickAccess));
     }
 
     [Fact]

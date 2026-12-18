@@ -12,7 +12,7 @@ public enum ExplorerAction
     FocusAddress, FocusSearch, Back, Forward, Up, Refresh, Copy, Cut, Paste,
     SelectAll, Rename, NewFolder, Open, Delete, PermanentDelete, Undo, Redo,
     NewTab, CloseTab, NextTab, PreviousTab, NewWindow, Properties, ContextMenu,
-    ToggleHiddenFiles, ToggleStatusMessages, ClearMessages
+    ToggleHiddenFiles, ToggleStatusMessages, ClearMessages, ToggleQuickAccess
 }
 
 /// <summary>One exact-modifier shortcut catalog for execution and visible hints.</summary>
@@ -40,6 +40,7 @@ public static class ExplorerShortcuts
         ["NewWindow"] = $"{Primary}N", ["Properties"] = "Alt+Enter", ["ContextMenu"] = "Shift+F10",
         ["ToggleHiddenFiles"] = IsMacOS ? "⌘⇧." : "Ctrl+H",
         ["ToggleStatusMessages"] = IsMacOS ? "⌘⇧M" : "Ctrl+Shift+M",
+        ["ToggleQuickAccess"] = IsMacOS ? "⌘⇧E" : "Ctrl+Shift+E",
         ["ClearMessages"] = "Esc"
     };
 
@@ -85,6 +86,7 @@ public static class ExplorerShortcuts
                 ? new KeyGesture(Key.OemPeriod, KeyModifiers.Meta | KeyModifiers.Shift)
                 : new KeyGesture(Key.H, KeyModifiers.Control),
             ExplorerAction.ToggleStatusMessages => new KeyGesture(Key.M, PrimaryModifiers | KeyModifiers.Shift),
+            ExplorerAction.ToggleQuickAccess => new KeyGesture(Key.E, PrimaryModifiers | KeyModifiers.Shift),
             ExplorerAction.ClearMessages => new KeyGesture(Key.Escape),
             _ => null
         };
@@ -130,6 +132,7 @@ public static class ExplorerShortcuts
                 Key.Back when IsMacOS => ExplorerAction.PermanentDelete,
                 Key.OemPeriod or Key.Decimal when IsMacOS => ExplorerAction.ToggleHiddenFiles,
                 Key.M => ExplorerAction.ToggleStatusMessages,
+                Key.E => ExplorerAction.ToggleQuickAccess,
                 _ => null
             };
             if (mapped is { } value) { action = value; return true; }
@@ -191,7 +194,7 @@ public static class ExplorerShortcuts
     public static bool IsGlobal(ExplorerAction action) => action is ExplorerAction.FocusAddress or ExplorerAction.FocusSearch
         or ExplorerAction.Refresh or ExplorerAction.NewTab or ExplorerAction.CloseTab or ExplorerAction.NextTab
         or ExplorerAction.PreviousTab or ExplorerAction.NewWindow or ExplorerAction.ToggleHiddenFiles
-        or ExplorerAction.ToggleStatusMessages;
+        or ExplorerAction.ToggleStatusMessages or ExplorerAction.ToggleQuickAccess;
 
     public static async Task ExecuteAsync(ICommand command, object? parameter = null)
     {

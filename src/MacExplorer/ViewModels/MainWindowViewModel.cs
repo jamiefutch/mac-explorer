@@ -61,6 +61,7 @@ public partial class MainWindowViewModel : ViewModelBase
     public bool IsIconView => ViewModeIndex == 2;
     public IReadOnlyList<string> VisibleColumns => ExplorerColumnCatalog.Normalize(_locations.VisibleColumns ?? ExplorerColumnCatalog.Defaults);
     public bool ShowDotFiles => ActiveBrowser.ShowDotFiles;
+    public bool LiveRefreshEnabled => _locations.LiveRefreshEnabled;
     public event EventHandler? CloseWindowRequested;
 
     // Retain the existing constructor contract; no navigation or asynchronous work here.
@@ -89,6 +90,8 @@ public partial class MainWindowViewModel : ViewModelBase
         RightBrowser.ShowDotFiles = _locations.ShowDotFiles;
         LeftBrowser.ShowStatusMessages = _locations.ShowStatusMessages;
         RightBrowser.ShowStatusMessages = _locations.ShowStatusMessages;
+        LeftBrowser.LiveRefreshEnabled = _locations.LiveRefreshEnabled;
+        RightBrowser.LiveRefreshEnabled = _locations.LiveRefreshEnabled;
         ViewModeIndex = Math.Clamp(_locations.ViewModeIndex, 0, 2);
         IsDualPaneVisible = _locations.IsDualPaneVisible;
         _showStatusMessages = _locations.ShowStatusMessages;
@@ -191,6 +194,8 @@ public partial class MainWindowViewModel : ViewModelBase
         right.ShowDotFiles = _locations.ShowDotFiles;
         left.ShowStatusMessages = _locations.ShowStatusMessages;
         right.ShowStatusMessages = _locations.ShowStatusMessages;
+        left.LiveRefreshEnabled = _locations.LiveRefreshEnabled;
+        right.LiveRefreshEnabled = _locations.LiveRefreshEnabled;
         if (_dialogs is not null)
         {
             left.ConfigureDialogs(_dialogs);
@@ -284,6 +289,8 @@ public partial class MainWindowViewModel : ViewModelBase
         right.ShowDotFiles = _locations.ShowDotFiles;
         left.ShowStatusMessages = _locations.ShowStatusMessages;
         right.ShowStatusMessages = _locations.ShowStatusMessages;
+        left.LiveRefreshEnabled = _locations.LiveRefreshEnabled;
+        right.LiveRefreshEnabled = _locations.LiveRefreshEnabled;
         var viewModel = new MainWindowViewModel(left, new SidebarViewModel(_locations), new DualPaneService(_locations),
             left, right, _shellOpen, locations: _locations, browserFactory: _browserFactory,
             settingsService: _settingsService);
@@ -423,6 +430,7 @@ public partial class MainWindowViewModel : ViewModelBase
         _locations.ViewModeIndex = Math.Clamp(ViewModeIndex, 0, 2);
         _locations.IsDualPaneVisible = IsDualPaneVisible;
         _locations.ShowStatusMessages = ShowStatusMessages;
+        _locations.LiveRefreshEnabled = _locations.LiveRefreshEnabled;
         _locations.VisibleColumns = ExplorerColumnCatalog.Normalize(_locations.VisibleColumns);
         try { _settingsService.Save(_locations); }
         catch (Exception ex)
@@ -490,8 +498,22 @@ public partial class MainWindowViewModel : ViewModelBase
             tab.RightBrowser.ShowDotFiles = newValue;
         }
         _locations.ShowDotFiles = newValue;
-        _settingsService?.Save(_locations);
+        PersistUiSettings();
         OnPropertyChanged(nameof(ShowDotFiles));
+    }
+
+    [RelayCommand]
+    public void ToggleLiveRefresh()
+    {
+        var newValue = !_locations.LiveRefreshEnabled;
+        _locations.LiveRefreshEnabled = newValue;
+        foreach (var tab in Tabs)
+        {
+            tab.LeftBrowser.LiveRefreshEnabled = newValue;
+            tab.RightBrowser.LiveRefreshEnabled = newValue;
+        }
+        PersistUiSettings();
+        OnPropertyChanged(nameof(LiveRefreshEnabled));
     }
 
     partial void OnShowStatusMessagesChanged(bool value)

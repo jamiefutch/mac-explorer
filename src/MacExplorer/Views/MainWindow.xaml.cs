@@ -4,11 +4,13 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Input;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Input;
 using MacExplorer.Dialogs;
@@ -28,9 +30,11 @@ public partial class MainWindow : Window
     private FileBrowserViewModel? _leftBrowserSubscription;
     private FileBrowserViewModel? _rightBrowserSubscription;
     private NativeMenuItem? _dualPaneMenu;
-    private NativeMenu? _themeMenu;
-    private readonly List<AsyncRelayCommand> _themeCommands = new();
+    private ContextMenu? _themeMenuControl;
+    private readonly List<(MenuItem Item, string Id)> _themeMenuItems = new();
+    private bool _themeMenuReady;
     private NativeMenuItem? _statusMessagesMenu;
+    private NativeMenuItem? _liveRefreshMenu;
     private readonly List<NativeMenuItem> _viewItems = new();
     private readonly Dictionary<string, NativeMenuItem> _columnItems = new(StringComparer.Ordinal);
 
@@ -54,7 +58,18 @@ public partial class MainWindow : Window
         AddHandler(GotFocusEvent, (_, _) => UpdateMenuState(), RoutingStrategies.Bubble);
         Activated += OnWindowActivated;
         CreateNativeMenus();
-        if (App.Themes is { } themes) { themes.Changed += OnThemesChanged; Closed += (_, _) => themes.Changed -= OnThemesChanged; }
+        BuildThemeMenu();
+        if (App.Themes is { } themes)
+        {
+            themes.Changed += OnThemesChanged;
+            themes.Reloaded += OnThemesReloaded;
+            Closed += (_, _) =>
+            {
+                themes.Changed -= OnThemesChanged;
+                themes.Reloaded -= OnThemesReloaded;
+                themes.CancelPreview();
+            };
+        }
     }
 
     public MainWindow(MainWindowViewModel viewModel) : this() => DataContext = viewModel;
@@ -301,6 +316,7 @@ public partial class MainWindow : Window
         if (action == ExplorerAction.FocusSearch) { FocusSearchBox(); return; }
         if (action == ExplorerAction.ToggleHiddenFiles) { vm.ToggleShowDotFilesCommand.Execute(null); return; }
         if (action == ExplorerAction.ToggleStatusMessages) { vm.ToggleShowStatusMessagesCommand.Execute(null); return; }
+        if (action == ExplorerAction.ToggleQuickAccess) { ToggleQuickAccessFocus(); return; }
         if (action == ExplorerAction.NewTab) { await ExplorerShortcuts.ExecuteAsync(vm.NewTabCommand); return; }
         if (action == ExplorerAction.CloseTab)
         {
@@ -402,6 +418,19 @@ public partial class MainWindow : Window
         text?.Focus();
         text?.SelectAll();
     }
+
+    private void ToggleQuickAccessFocus()
+    {
+        var sidebar = this.FindControl<ListBox>("SidebarList");
+        if (sidebar is null) return;
+        if (sidebar.IsKeyboardFocusWithin)
+        {
+            FocusActivePane();
+            return;
+        }
+        sidebar.Focus();
+        if (sidebar.SelectedItem is { } selected) sidebar.ScrollIntoView(selected);
+    }
     private void FocusActivePane()
     {
         var pane = ActivePane;
@@ -437,9 +466,7 @@ public partial class MainWindow : Window
         edit.Items.Add(ActionMenu("Select All", ExplorerAction.SelectAll));
         root.Items.Add(new NativeMenuItem("Edit") { Menu = edit });
         var view = new NativeMenu();
-        _themeMenu = new NativeMenu();
-        view.Items.Add(new NativeMenuItem("Color Theme") { Menu = _themeMenu });
-        PopulateThemeMenu();
+        view.Items.Add(MenuItem("Color Theme…", () => { OpenThemeMenu(); return Task.CompletedTask; }));
         foreach (var (name, index) in new[] { ("Details", 0), ("List", 1), ("Icons", 2) })
         {
             var item = MenuItem(name, () => { if (ViewModel is { } vm) vm.ViewModeIndex = index; return Task.CompletedTask; });
@@ -475,42 +502,108 @@ public partial class MainWindow : Window
         _statusMessagesMenu = ActionMenu("Status Messages", ExplorerAction.ToggleStatusMessages);
         _statusMessagesMenu.ToggleType = NativeMenuItemToggleType.CheckBox;
         view.Items.Add(_statusMessagesMenu);
+        _liveRefreshMenu = MenuItem("Live Refresh", () => { ViewModel?.ToggleLiveRefresh(); return Task.CompletedTask; });
+        _liveRefreshMenu.ToggleType = NativeMenuItemToggleType.CheckBox;
+        view.Items.Add(_liveRefreshMenu);
+        view.Items.Add(ActionMenu("Toggle Quick Access", ExplorerAction.ToggleQuickAccess));
         view.Items.Add(ActionMenu("Clear Messages", ExplorerAction.ClearMessages));
         view.Items.Add(ActionMenu("Refresh", ExplorerAction.Refresh));
         root.Items.Add(new NativeMenuItem("View") { Menu = view });
         NativeMenu.SetMenu(this, root);
     }
 
-    private void OnThemesChanged(object? sender, EventArgs e) => PopulateThemeMenu();
+    private void OnThemesChanged(object? sender, EventArgs e) => UpdateThemeChecks();
+    private void OnThemesReloaded(object? sender, EventArgs e) => RebuildThemeItems();
 
-    private void PopulateThemeMenu()
+    private void BuildThemeMenu()
     {
-        if (_themeMenu is null || App.Themes is not { } themes) return;
-        _themeMenu.Items.Clear();
-        foreach (var command in _themeCommands) _menuCommands.Remove(command);
-        _themeCommands.Clear();
-        NativeMenuItem ThemeItem(string label, Func<Task> action)
+        _themeMenuControl = new ContextMenu();
+        _themeMenuControl.Opened += (_, _) =>
         {
-            var item = MenuItem(label, action);
-            _themeCommands.Add((AsyncRelayCommand)item.Command!);
-            return item;
-        }
+            _themeMenuReady = false;
+            Dispatcher.UIThread.Post(() => _themeMenuReady = true, DispatcherPriority.Input);
+        };
+        _themeMenuControl.Closed += (_, _) =>
+        {
+            _themeMenuReady = false;
+            App.Themes?.CancelPreview();
+        };
+        _themeMenuControl.PointerExited += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (_themeMenuControl is { IsPointerOver: false }) App.Themes?.CancelPreview();
+        });
+        if (this.FindControl<Button>("ThemeButton") is { } button)
+            button.Click += OnThemeButtonClick;
+        RebuildThemeItems();
+    }
+
+    private void OnThemeButtonClick(object? sender, RoutedEventArgs e)
+    {
+        if (_themeMenuControl is null || sender is not Control control) return;
+        if (_themeMenuControl.IsOpen) _themeMenuControl.Close();
+        else _themeMenuControl.Open(control);
+    }
+
+    private void OpenThemeMenu()
+    {
+        if (_themeMenuControl is null || this.FindControl<Button>("ThemeButton") is not { } button) return;
+        _themeMenuControl.Open(button);
+    }
+
+    private void RebuildThemeItems()
+    {
+        if (_themeMenuControl is null || App.Themes is not { } themes) return;
+        _themeMenuControl.Items.Clear();
+        _themeMenuItems.Clear();
         void AddTheme(string id, string name)
         {
-            var item = ThemeItem(name, () => { themes.Select(id); return Task.CompletedTask; });
-            item.ToggleType = NativeMenuItemToggleType.Radio;
-            item.IsChecked = themes.SelectedId == id;
-            _themeMenu.Items.Add(item);
+            var item = new MenuItem
+            {
+                Header = name,
+                ToggleType = MenuItemToggleType.Radio,
+                GroupName = "ColorTheme",
+                IsChecked = string.Equals(themes.SelectedId, id, StringComparison.OrdinalIgnoreCase)
+            };
+            AutomationProperties.SetName(item, name);
+            item.PointerEntered += (_, _) => themes.Preview(id);
+            item.GotFocus += (_, _) => { if (_themeMenuReady) themes.Preview(id); };
+            item.Click += (_, _) =>
+            {
+                try { themes.Select(id); }
+                catch (Exception ex)
+                {
+                    Serilog.Log.Error(ex, "Unable to select theme {ThemeId}", id);
+                    if (ViewModel is { } vm) vm.ActiveBrowser.StatusMessage = $"Could not save theme selection: {ex.Message}";
+                }
+                UpdateThemeChecks();
+            };
+            _themeMenuItems.Add((item, id));
+            _themeMenuControl.Items.Add(item);
         }
         AddTheme("system", "System");
         foreach (var theme in themes.Themes) AddTheme(theme.Id, theme.Name);
-        _themeMenu.Items.Add(new NativeMenuItemSeparator());
-        _themeMenu.Items.Add(ThemeItem("Edit Themes…", () => new ShellOpenService().OpenAsync(themes.Path)));
-        _themeMenu.Items.Add(ThemeItem("Reload Themes", async () =>
+        _themeMenuControl.Items.Add(new Separator());
+        var edit = new MenuItem { Header = "Edit Themes…" };
+        edit.PointerEntered += (_, _) => themes.CancelPreview();
+        edit.GotFocus += (_, _) => themes.CancelPreview();
+        edit.Click += async (_, _) => await RunGuardedAsync(() => new ShellOpenService().OpenAsync(themes.Path));
+        _themeMenuControl.Items.Add(edit);
+        var reload = new MenuItem { Header = "Reload Themes" };
+        reload.PointerEntered += (_, _) => themes.CancelPreview();
+        reload.GotFocus += (_, _) => themes.CancelPreview();
+        reload.Click += async (_, _) => await RunGuardedAsync(async () =>
         {
             themes.Reload();
             if (themes.Error is { } error) await _dialogs.ShowMessageAsync("Could not load themes", error);
-        }));
+        });
+        _themeMenuControl.Items.Add(reload);
+    }
+
+    private void UpdateThemeChecks()
+    {
+        if (App.Themes is not { } themes) return;
+        foreach (var (item, id) in _themeMenuItems)
+            item.IsChecked = string.Equals(themes.SelectedId, id, StringComparison.OrdinalIgnoreCase);
     }
 
     private NativeMenuItem MenuItem(string label, Func<Task> execute, Func<bool>? canExecute = null)
@@ -553,6 +646,7 @@ public partial class MainWindow : Window
         foreach (var command in _menuCommands) command.NotifyCanExecuteChanged();
         if (_dualPaneMenu is not null) _dualPaneMenu.IsChecked = ViewModel?.IsDualPaneVisible == true;
         if (_statusMessagesMenu is not null) _statusMessagesMenu.IsChecked = ViewModel?.ShowStatusMessages == true;
+        if (_liveRefreshMenu is not null) _liveRefreshMenu.IsChecked = ViewModel?.LiveRefreshEnabled == true;
         for (var i = 0; i < _viewItems.Count; i++) _viewItems[i].IsChecked = ViewModel?.ViewModeIndex == i;
         var visibleColumns = ViewModel?.VisibleColumns;
         foreach (var (id, item) in _columnItems) item.IsChecked = visibleColumns?.Contains(id) == true;
