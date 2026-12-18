@@ -42,6 +42,9 @@ for arg in "$@"; do
 done
 
 RID="${RID:-osx-arm64}"
+# Single source of truth for the app version: the csproj <Version> element.
+APP_CSPROJ="src/MacExplorer/MacExplorer.csproj"
+CSPROJ_VERSION="$(grep -o '<Version>[^<]*</Version>' "$APP_CSPROJ" | head -n1 | sed -e 's|<Version>||' -e 's|</Version>||' | tr -d '[:space:]')"
 APP_NAME="MacExplorer.app"
 APP_PATH="artifacts/publish/$RID/$APP_NAME"
 
@@ -62,7 +65,7 @@ if [ ! -d "$APP_PATH" ]; then
   exit 1
 fi
 
-NEW_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_PATH/Contents/Info.plist" 2>/dev/null || echo "1.0.1")
+NEW_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_PATH/Contents/Info.plist" 2>/dev/null || echo "${CSPROJ_VERSION:-unknown}")
 
 # Stop running instance if open
 if pgrep -x "MacExplorer" >/dev/null 2>&1; then
