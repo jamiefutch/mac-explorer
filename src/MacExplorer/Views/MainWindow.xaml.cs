@@ -55,6 +55,9 @@ public partial class MainWindow : Window
             }
         };
         AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
+        // Avalonia 12 marks Enter/Space handled when a ListBoxItem updates selection, so the
+        // sidebar activation handler must also observe already-handled key events.
+        this.FindControl<ListBox>("SidebarList")?.AddHandler(KeyDownEvent, OnSidebarKeyDown, RoutingStrategies.Bubble, handledEventsToo: true);
         AddHandler(GotFocusEvent, (_, _) => UpdateMenuState(), RoutingStrategies.Bubble);
         Activated += OnWindowActivated;
         CreateNativeMenus();
@@ -184,7 +187,7 @@ public partial class MainWindow : Window
             using var frame = new Avalonia.Media.Imaging.RenderTargetBitmap(size, new Avalonia.Vector(96 * scaling, 96 * scaling));
             frame.Render(this);
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-            frame.Save(path);
+            frame.Save(path, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
         }
         catch (Exception ex)
         {
@@ -271,7 +274,7 @@ public partial class MainWindow : Window
 
     private async void OnSidebarKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Handled || e.KeyModifiers != KeyModifiers.None || e.Key is not (Key.Enter or Key.Space)
+        if (e.KeyModifiers != KeyModifiers.None || e.Key is not (Key.Enter or Key.Space)
             || sender is not ListBox { SelectedItem: SidebarItem item } || ViewModel is not { } vm) return;
         e.Handled = true;
         await RunGuardedAsync(() => ExplorerShortcuts.ExecuteAsync(vm.ActivateSidebarItemCommand, item));
@@ -470,7 +473,7 @@ public partial class MainWindow : Window
         foreach (var (name, index) in new[] { ("Details", 0), ("List", 1), ("Icons", 2) })
         {
             var item = MenuItem(name, () => { if (ViewModel is { } vm) vm.ViewModeIndex = index; return Task.CompletedTask; });
-            item.ToggleType = NativeMenuItemToggleType.Radio;
+            item.ToggleType = MenuItemToggleType.Radio;
             _viewItems.Add(item);
             view.Items.Add(item);
         }
@@ -483,7 +486,7 @@ public partial class MainWindow : Window
                 ViewModel?.ToggleColumn(id);
                 return Task.CompletedTask;
             });
-            item.ToggleType = NativeMenuItemToggleType.CheckBox;
+            item.ToggleType = MenuItemToggleType.CheckBox;
             item.IsEnabled = id != ExplorerColumnCatalog.Name;
             _columnItems[id] = item;
             columns.Items.Add(item);
@@ -497,13 +500,13 @@ public partial class MainWindow : Window
         view.Items.Add(new NativeMenuItem("Columns") { Menu = columns });
         view.Items.Add(new NativeMenuItemSeparator());
         _dualPaneMenu = MenuItem("Dual Pane", async () => { if (ViewModel is { } vm) await ExplorerShortcuts.ExecuteAsync(vm.ToggleDualPaneCommand); });
-        _dualPaneMenu.ToggleType = NativeMenuItemToggleType.CheckBox;
+        _dualPaneMenu.ToggleType = MenuItemToggleType.CheckBox;
         view.Items.Add(_dualPaneMenu);
         _statusMessagesMenu = ActionMenu("Status Messages", ExplorerAction.ToggleStatusMessages);
-        _statusMessagesMenu.ToggleType = NativeMenuItemToggleType.CheckBox;
+        _statusMessagesMenu.ToggleType = MenuItemToggleType.CheckBox;
         view.Items.Add(_statusMessagesMenu);
         _liveRefreshMenu = MenuItem("Live Refresh", () => { ViewModel?.ToggleLiveRefresh(); return Task.CompletedTask; });
-        _liveRefreshMenu.ToggleType = NativeMenuItemToggleType.CheckBox;
+        _liveRefreshMenu.ToggleType = MenuItemToggleType.CheckBox;
         view.Items.Add(_liveRefreshMenu);
         view.Items.Add(ActionMenu("Toggle Quick Access", ExplorerAction.ToggleQuickAccess));
         view.Items.Add(ActionMenu("Clear Messages", ExplorerAction.ClearMessages));

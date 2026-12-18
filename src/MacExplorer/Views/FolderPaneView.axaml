@@ -1,8 +1,10 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:models="using:MacExplorer.Models"
+             xmlns:vm="using:MacExplorer.ViewModels"
              xmlns:converters="using:MacExplorer.Converters"
              x:Class="MacExplorer.Views.FolderPaneView"
+             x:DataType="vm:FileBrowserViewModel"
              x:Name="Pane" Classes.active="{Binding IsActive, ElementName=Pane}" Focusable="True">
   <UserControl.Resources>
     <ResourceDictionary>
@@ -53,7 +55,7 @@
       <Border Grid.Row="0" Background="{DynamicResource ExplorerChromeBrush}" Padding="8,0">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
           <TextBox x:Name="PaneAddressTextBox" Classes="address" Text="{Binding AddressText, Mode=TwoWay}"
-                   Watermark="Enter a folder path" KeyDown="OnAddressKeyDown" GotFocus="OnAddressGotFocus"
+                   PlaceholderText="Enter a folder path" KeyDown="OnAddressKeyDown" GotFocus="OnAddressGotFocus"
                    PointerPressed="OnAddressPointerPressed"
                    ToolTip.Tip="{Binding CurrentPath}" AutomationProperties.Name="Folder location" />
           <TextBlock Grid.Column="1" Text="{Binding Files.Count, StringFormat='{}{0} items'}" Margin="12,0,0,0"
@@ -63,6 +65,7 @@
       <Border x:Name="ActiveIndicator" Grid.Row="1" Background="{DynamicResource ExplorerAccentBrush}" />
       <Grid Grid.Row="2">
         <DataGrid x:Name="Details" Classes="fileView" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Extended"
+                  x:DataType="models:FileSystemObject"
                   RowHeight="30" HeadersVisibility="Column" GridLinesVisibility="None" BorderThickness="0"
                   CanUserResizeColumns="True" CanUserSortColumns="True" CanUserReorderColumns="True"
                   Foreground="{DynamicResource ExplorerTextBrush}"

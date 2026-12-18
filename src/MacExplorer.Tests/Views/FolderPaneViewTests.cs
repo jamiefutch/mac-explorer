@@ -225,8 +225,11 @@ public class FolderPaneViewTests
         {
             window.Show();
             Dispatcher.UIThread.RunJobs();
-            Assert.True(pane.Focus(Avalonia.Input.NavigationMethod.Tab));
+            // Avalonia 12 redirects tab focus on a container to its first tab stop, so the
+            // return value is false while focus still lands inside the pane.
+            pane.Focus(Avalonia.Input.NavigationMethod.Tab);
             Dispatcher.UIThread.RunJobs();
+            Assert.True(pane.IsKeyboardFocusWithin);
             Assert.True(pane.FindControl<Control>(name)!.IsKeyboardFocusWithin);
             Assert.True(activations > 0);
             foreach (var (nextMode, nextName) in new[] { (0, "Details"), (1, "List"), (2, "Icons") })

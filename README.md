@@ -4,12 +4,13 @@
   <img src="docs/icon.png" alt="Mac Explorer icon" width="256" />
 </p>
 
-A .NET 10 / Avalonia 11 desktop file-browser, with a Windows Explorer-inspired workflow and macOS keyboard conventions. It is not a complete Finder or Windows Explorer replacement.
+A .NET 10 / Avalonia 12 desktop file-browser, with a Windows Explorer-inspired workflow and macOS keyboard conventions. It is not a complete Finder or Windows Explorer replacement.
 
 ## Release 1.0.2
 
 - Migrated the application and test projects to .NET 10 (`net10.0`); the SDK is pinned in `global.json`.
 - Bumped `Microsoft.Extensions.DependencyInjection` to 10.0.0 and `Microsoft.NET.Test.Sdk` to 17.14.1.
+- Upgraded Avalonia to 12.2.2 (with `Avalonia.Controls.DataGrid` 12.1.2, `Avalonia.Headless.XUnit` 12.2.2, SkiaSharp 3.119.4, and xUnit v3 3.2.2 for the test project); migrated drag-and-drop to `DataTransfer`, native menu toggle types to `MenuItemToggleType`, focus event args to `FocusChangedEventArgs`, and added explicit `x:DataType` to compiled-binding scopes.
 - The packaging and install scripts now read the app version from `src/MacExplorer/MacExplorer.csproj` instead of hardcoding it.
 - Packages for this build: `artifacts/MacExplorer-1.0.2-arm64.pkg`, `artifacts/MacExplorer-1.0.2-arm64.dmg`, `artifacts/MacExplorer-1.0.2-x64.pkg`, and `artifacts/MacExplorer-1.0.2-x64.dmg`.
 
@@ -145,7 +146,7 @@ The script signs the app with the hardened runtime, submits a zip to Apple's not
 
 ## Regression coverage
 
-The [test project](src/MacExplorer.Tests/MacExplorer.Tests.csproj) includes filesystem/model/history/search tests and browser, coordinator, shortcut, clipboard, and headless UI regressions. The headless dependency is `Avalonia.Headless.XUnit` 11.3.11, matching the application's Avalonia version.
+The [test project](src/MacExplorer.Tests/MacExplorer.Tests.csproj) includes filesystem/model/history/search tests and browser, coordinator, shortcut, clipboard, and headless UI regressions. The headless dependency is `Avalonia.Headless.XUnit` 12.2.2, matching the application's Avalonia version.
 
 The standalone [test application](src/MacExplorer.Tests/TestApplication.cs) loads Fluent and DataGrid resources without instantiating production App or starting home-folder navigation. UI/coordinator tests use injected filesystem, clipboard, search, shell, and dialog services; filesystem integration tests own unique temporary directories. Process-wide test parallelization is disabled because Avalonia Application state is global.
 

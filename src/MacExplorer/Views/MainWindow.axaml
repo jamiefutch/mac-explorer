@@ -1,9 +1,11 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="using:MacExplorer.Views"
+        xmlns:vm="using:MacExplorer.ViewModels"
         xmlns:converters="using:MacExplorer.Converters"
         xmlns:controls="using:MacExplorer.Controls"
         x:Class="MacExplorer.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
         Title="{Binding Title}" Width="1280" Height="820" MinWidth="960" MinHeight="540"
         WindowStartupLocation="CenterScreen" Icon="avares://MacExplorer/Assets/ExplorerIcon.png"
         Background="{DynamicResource ExplorerChromeBrush}" Foreground="{DynamicResource ExplorerTextBrush}">
@@ -129,7 +131,7 @@
         <Grid ColumnDefinitions="Auto,*,Auto">
           <Path Classes="icon" Data="{StaticResource IconSearch}" Stroke="{DynamicResource ExplorerMutedBrush}" Margin="10,0,2,0" />
           <TextBox x:Name="SearchTextBox" Grid.Column="1" Classes="search" Text="{Binding ActiveBrowser.SearchQuery, Mode=TwoWay}"
-                   Watermark="Search this folder" KeyDown="OnSearchKeyDown"
+                   PlaceholderText="Search this folder" KeyDown="OnSearchKeyDown"
                    ToolTip.Tip="{x:Static controls:ExplorerUiHints.Search}" AutomationProperties.Name="Search this folder" />
           <Button Grid.Column="2" Classes="nav" Command="{Binding ActiveBrowser.CancelSearchCommand}"
                   IsVisible="{Binding ActiveBrowser.CanCancelSearch}" ToolTip.Tip="Cancel search" AutomationProperties.Name="Cancel search">
@@ -148,14 +150,14 @@
               <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="4" /></ItemsPanelTemplate>
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
-              <DataTemplate>
+              <DataTemplate x:DataType="vm:ExplorerTabViewModel">
                 <Border Classes="explorerTab" Classes.active="{Binding IsActive}" BorderThickness="1" CornerRadius="4" Margin="0,1">
                   <Grid ColumnDefinitions="*,28" RowDefinitions="*,2">
                     <Button Classes="command" Content="{Binding Title}" MinWidth="120" MaxWidth="220"
-                            Command="{Binding $parent[Window].DataContext.SelectTabCommand}" CommandParameter="{Binding .}"
+                            Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).SelectTabCommand}" CommandParameter="{Binding .}"
                             AutomationProperties.Name="{Binding Title}" />
                     <Button Grid.Column="1" Classes="nav" Width="28"
-                            Command="{Binding $parent[Window].DataContext.CloseTabCommand}" CommandParameter="{Binding .}"
+                            Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).CloseTabCommand}" CommandParameter="{Binding .}"
                             ToolTip.Tip="Close tab" AutomationProperties.Name="Close tab">
                       <Path Classes="icon" Data="{StaticResource IconCancel}" Width="13" Height="13" />
                     </Button>
@@ -186,10 +188,10 @@
                      Foreground="{DynamicResource ExplorerMutedBrush}" />
           <ListBox x:Name="SidebarList" Classes="sidebar" Focusable="True" ItemsSource="{Binding SidebarViewModel.Items}"
                    SelectedItem="{Binding SelectedSidebarItem, Mode=TwoWay}" Background="Transparent" BorderThickness="0"
-                   Tapped="OnSidebarTapped" KeyDown="OnSidebarKeyDown"
+                   Tapped="OnSidebarTapped"
                    AutomationProperties.Name="Quick access folders">
             <ListBox.ItemTemplate>
-              <DataTemplate>
+              <DataTemplate x:DataType="vm:SidebarItem">
                 <Grid ColumnDefinitions="18,*" VerticalAlignment="Center" AutomationProperties.Name="{Binding Name}">
                   <Path Classes="icon sidebarIcon" Data="{Binding Name, Converter={StaticResource SidebarIcon}}" />
                   <TextBlock Grid.Column="1" Text="{Binding Name}" Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
@@ -247,7 +249,7 @@
               <ItemsPanelTemplate><StackPanel Spacing="6" /></ItemsPanelTemplate>
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
-              <DataTemplate>
+              <DataTemplate x:DataType="vm:FileOperationActivityViewModel">
                 <Grid ColumnDefinitions="*,Auto,Auto" RowDefinitions="Auto,5,Auto" ColumnSpacing="10">
                   <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="12"
                              VerticalAlignment="Center" />
