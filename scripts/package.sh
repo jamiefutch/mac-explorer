@@ -41,7 +41,7 @@ for arg in "$@"; do
 done
 
 RID="${RID:-osx-arm64}"
-VERSION="1.0.0"
+VERSION="1.0.1"
 BUNDLE_ID="com.macexplorer.app"
 RAW_DIR="artifacts/publish/$RID/raw"
 PUBLISH_DIR="artifacts/publish/$RID"
@@ -116,11 +116,47 @@ cp "$ICON" "$RES_DIR/MacExplorer.icns"
 find "$BUNDLE" -name ".DS_Store" -delete 2>/dev/null || true
 find "$BUNDLE" -name "._*" -delete 2>/dev/null || true
 
-# Ad-hoc sign (required for Gatekeeper on Apple Silicon; replace with
-# a Developer ID identity for distribution outside the App Store)
-echo "Signing (ad-hoc)..."
-codesign --force --deep --sign - "$BUNDLE"
-codesign --verify --deep --strict --verbose=2 "$BUNDLE"
+# Signing: use a Developer ID identity when MACOS_SIGN_IDENTITY is set,
+# otherwise fall back to ad-hoc signing (required on Apple Silicon locally).
+# For notarization also set MACOS_NOTARY_PROFILE to a notarytool keychain profile.
+if [ -n "${MACOS_SIGN_IDENTITY:-}" ] && [ "$MACOS_SIGN_IDENTITY" != "-" ]; then
+  echo "Signing with identity: $MACOS_SIGN_IDENTITY"
+  ENTITLEMENTS="$PUBLISH_DIR/MacExplorer.entitlements"
+  cat > "$ENTITLEMENTS" <<'ENTITLEMENTS_PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+</dict>
+</plist>
+ENTITLEMENTS_PLIST
+  codesign --force --deep --options runtime --entitlements "$ENTITLEMENTS" --sign "$MACOS_SIGN_IDENTITY" "$BUNDLE"
+  codesign --verify --deep --strict --verbose=2 "$BUNDLE"
+
+  if [ -n "${MACOS_NOTARY_PROFILE:-}" ]; then
+    echo "Notarizing app bundle..."
+    NOTARY_ZIP="$PUBLISH_DIR/MacExplorer-notarize.zip"
+    rm -f "$NOTARY_ZIP"
+    ditto -c -k --keepParent "$BUNDLE" "$NOTARY_ZIP"
+    xcrun notarytool submit "$NOTARY_ZIP" --keychain-profile "$MACOS_NOTARY_PROFILE" --wait
+    xcrun stapler staple "$BUNDLE"
+    xcrun stapler validate "$BUNDLE"
+    spctl -a -vv --type execute "$BUNDLE" || true
+    rm -f "$NOTARY_ZIP"
+  else
+    echo "Note: MACOS_NOTARY_PROFILE not set; skipping notarization."
+  fi
+else
+  echo "Signing (ad-hoc)..."
+  codesign --force --deep --sign - "$BUNDLE"
+  codesign --verify --deep --strict --verbose=2 "$BUNDLE"
+fi
 
 # Build native macOS installer package (.pkg) that installs or updates in-place
 if [ "$DMG_ONLY" != true ]; then
@@ -132,7 +168,9 @@ if [ "$DMG_ONLY" != true ]; then
   mkdir -p "$PKG_ROOT/Applications" "$PKG_SCRIPTS"
   cp -R "$BUNDLE" "$PKG_ROOT/Applications/"
 
-  # Preinstall script: gracefully quit any running instance of MacExplorer before replacing files
+  # Preinstall script: gracefully quit any running instance and remove existing
+  # MacExplorer bundles before the new one is installed, so upgrades are clean
+  # and no duplicate copies remain in user Applications folders.
   cat > "$PKG_SCRIPTS/preinstall" <<'PREINSTALL'
 #!/bin/bash
 if pgrep -x "MacExplorer" >/dev/null 2>&1; then
@@ -148,6 +186,22 @@ if pgrep -x "MacExplorer" >/dev/null 2>&1; then
     pkill -9 -x "MacExplorer" 2>/dev/null || true
   fi
 fi
+
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+remove_bundle() {
+  target="$1"
+  if [ -e "$target" ] || [ -L "$target" ]; then
+    echo "Removing existing installation: $target"
+    "$LSREGISTER" -u "$target" 2>/dev/null || true
+    rm -rf "$target" 2>/dev/null || true
+  fi
+}
+
+remove_bundle "/Applications/MacExplorer.app"
+for user_home in /Users/*; do
+  [ -d "$user_home" ] || continue
+  remove_bundle "$user_home/Applications/MacExplorer.app"
+done
 exit 0
 PREINSTALL
   chmod +x "$PKG_SCRIPTS/preinstall"

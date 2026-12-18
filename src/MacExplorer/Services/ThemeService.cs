@@ -7,6 +7,7 @@ using Avalonia;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
 using Avalonia.Styling;
+using Avalonia.Threading;
 
 namespace MacExplorer.Services;
 
@@ -29,11 +30,24 @@ public sealed class ThemeService
         Source = new Uri("avares://MacExplorer/Styles/RexControls.axaml")
     };
     private readonly HashSet<string> _appliedResources = new();
+    private readonly Dictionary<string, PreparedTheme> _prepared = new(StringComparer.OrdinalIgnoreCase);
+    private const int PreviewIntervalMs = 60;
+    private string? _previewId;
+    private int _previewToken;
+    private DateTime _lastPreviewAppliedUtc = DateTime.MinValue;
+    private DispatcherTimer? _previewTimer;
+    private ThemeVariant? _appliedVariant;
+    private bool _appliedRex;
+    private sealed record PreparedTheme(Dictionary<string, object> Resources, ThemeVariant Variant, bool Rex);
     public string Path { get; }
     public IReadOnlyList<ThemeDefinition> Themes { get; private set; } = AllDefaults();
     public string SelectedId => _settings.ThemeId;
+    public string EffectiveId => _previewId ?? SelectedId;
+    public bool IsPreviewing => _previewId is not null;
     public string? Error { get; private set; }
     public event EventHandler? Changed;
+    /// <summary>Raised after the theme list itself was reloaded and menu items must be rebuilt.</summary>
+    public event EventHandler? Reloaded;
     public string? TakeStartupError() { var error = Error; Error = null; return error; }
 
     public ThemeService(Application app, ExplorerLocations settings, SettingsService storage, string? directory = null)
@@ -50,6 +64,9 @@ public sealed class ThemeService
 
     public void Reload()
     {
+        CancelPreviewInternal();
+        _previewId = null;
+        _prepared.Clear();
         try
         {
             var themes = JsonSerializer.Deserialize<List<ThemeDefinition>>(File.ReadAllText(Path)) ?? throw new FormatException("Expected a list of themes.");
@@ -78,27 +95,122 @@ public sealed class ThemeService
             }
             Themes = themes;
             Error = null;
-            Apply(); Changed?.Invoke(this, EventArgs.Empty);
+            Apply(); Changed?.Invoke(this, EventArgs.Empty); Reloaded?.Invoke(this, EventArgs.Empty);
         }
-        catch (Exception ex) { Error = ex.Message; Apply(); }
+        catch (Exception ex) { Error = ex.Message; _prepared.Clear(); Apply(); }
+    }
+
+    /// <summary>Temporarily apply a theme for preview without persisting or raising Changed.</summary>
+    public void Preview(string id)
+    {
+        if (id != "system" && !Themes.Any(t => t.Id == id)) return;
+        if (string.Equals(id, _previewId, StringComparison.OrdinalIgnoreCase)) return;
+        if (string.Equals(id, SelectedId, StringComparison.OrdinalIgnoreCase))
+        {
+            CancelPreview();
+            return;
+        }
+        _previewId = id;
+        var token = ++_previewToken;
+        var elapsed = (DateTime.UtcNow - _lastPreviewAppliedUtc).TotalMilliseconds;
+        if (elapsed >= PreviewIntervalMs)
+        {
+            _previewTimer?.Stop();
+            ApplyPreviewIfCurrent(token);
+            return;
+        }
+        _previewTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(PreviewIntervalMs) };
+        _previewTimer.Stop();
+        _previewTimer.Tick -= OnPreviewTimerTick;
+        _previewTimer.Tick += OnPreviewTimerTick;
+        _previewTimer.Start();
+    }
+
+    public void CancelPreview()
+    {
+        CancelPreviewInternal();
+        if (_previewId is null) return;
+        _previewId = null;
+        Apply();
+    }
+
+    private void CancelPreviewInternal()
+    {
+        _previewToken++;
+        _previewTimer?.Stop();
+        _lastPreviewAppliedUtc = DateTime.MinValue;
+    }
+
+    private void OnPreviewTimerTick(object? sender, EventArgs e)
+    {
+        _previewTimer?.Stop();
+        ApplyPreviewIfCurrent(_previewToken);
+    }
+
+    private void ApplyPreviewIfCurrent(int token)
+    {
+        if (token != _previewToken || _previewId is null) return;
+        _lastPreviewAppliedUtc = DateTime.UtcNow;
+        Apply();
     }
 
     public void Select(string id)
     {
         if (id != "system" && !Themes.Any(t => t.Id == id)) return;
+        CancelPreviewInternal();
+        _previewId = null;
         var previous = _settings.ThemeId;
         _settings.ThemeId = id;
-        try { _storage.Save(_settings); } catch { _settings.ThemeId = previous; throw; }
+        try { _storage.Save(_settings); }
+        catch
+        {
+            _settings.ThemeId = previous;
+            Apply();
+            throw;
+        }
         Apply(); Changed?.Invoke(this, EventArgs.Empty);
     }
 
     private void Apply()
     {
-        var theme = Themes.FirstOrDefault(t => t.Id == SelectedId);
-        var rex = theme is not null && RexThemes.IsImported(theme.Id);
-        if (!rex) _app.Styles.Remove(_rexStyles);
+        var id = EffectiveId;
+        var theme = id == "system" ? null : Themes.FirstOrDefault(t => t.Id == id);
+        var prepared = GetPrepared(id, theme);
 
+        foreach (var key in _appliedResources)
+            if (!prepared.Resources.ContainsKey(key)) _app.Resources.Remove(key);
+        foreach (var (key, value) in prepared.Resources)
+        {
+            if (_appliedResources.Contains(key) && _app.Resources.ContainsKey(key) && Equals(_app.Resources[key], value)) continue;
+            _app.Resources[key] = value;
+        }
+        _appliedResources.Clear();
+        _appliedResources.UnionWith(prepared.Resources.Keys);
+
+        if (_appliedVariant != prepared.Variant)
+        {
+            _app.RequestedThemeVariant = prepared.Variant;
+            _appliedVariant = prepared.Variant;
+        }
+        if (_appliedRex != prepared.Rex)
+        {
+            if (prepared.Rex)
+            {
+                if (!_app.Styles.Contains(_rexStyles)) _app.Styles.Add(_rexStyles);
+            }
+            else
+            {
+                _app.Styles.Remove(_rexStyles);
+            }
+            _appliedRex = prepared.Rex;
+        }
+    }
+
+    private PreparedTheme GetPrepared(string id, ThemeDefinition? theme)
+    {
+        if (_prepared.TryGetValue(id, out var cached)) return cached;
         var resources = new Dictionary<string, object>();
+        var rex = theme is not null && RexThemes.IsImported(theme.Id);
         if (theme is not null)
         {
             resources["SystemAccentColor"] = Color.Parse(theme.Colors["Accent"]);
@@ -106,16 +218,10 @@ public sealed class ThemeService
                 resources["Explorer" + key + "Brush"] = new SolidColorBrush(Color.Parse(theme.Colors[key]));
             if (rex) RexControlResources.Add(theme, resources);
         }
-
-        foreach (var key in _appliedResources)
-            if (!resources.ContainsKey(key)) _app.Resources.Remove(key);
-        foreach (var (key, value) in resources)
-            _app.Resources[key] = value;
-        _appliedResources.Clear();
-        _appliedResources.UnionWith(resources.Keys);
-
-        _app.RequestedThemeVariant = theme is null ? ThemeVariant.Default : theme.Base == "Dark" ? ThemeVariant.Dark : ThemeVariant.Light;
-        if (rex && !_app.Styles.Contains(_rexStyles)) _app.Styles.Add(_rexStyles);
+        var variant = theme is null ? ThemeVariant.Default : theme.Base == "Dark" ? ThemeVariant.Dark : ThemeVariant.Light;
+        var prepared = new PreparedTheme(resources, variant, rex);
+        _prepared[id] = prepared;
+        return prepared;
     }
 
     private static List<ThemeDefinition> AllDefaults()

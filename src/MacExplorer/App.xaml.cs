@@ -23,9 +23,22 @@ public partial class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
-        Log.Logger = new LoggerConfiguration()
-            .WriteTo.Console()
-            .CreateLogger();
+        var logDirectory = System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MacExplorer", "logs");
+        var loggerConfiguration = new LoggerConfiguration().WriteTo.Console();
+        try
+        {
+            System.IO.Directory.CreateDirectory(logDirectory);
+            loggerConfiguration = loggerConfiguration.WriteTo.File(
+                System.IO.Path.Combine(logDirectory, "mac-explorer-.log"),
+                rollingInterval: RollingInterval.Day,
+                retainedFileCountLimit: 7);
+        }
+        catch
+        {
+            // Logging must never prevent startup.
+        }
+        Log.Logger = loggerConfiguration.CreateLogger();
         AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.Fatal(e.ExceptionObject as Exception, "Unhandled exception");
         TaskScheduler.UnobservedTaskException += (s, e) => Log.Error(e.Exception, "Unobserved task exception");
 

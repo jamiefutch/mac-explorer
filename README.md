@@ -1,5 +1,9 @@
 # Mac Explorer
 
+<p align="center">
+  <img src="docs/icon.png" alt="Mac Explorer icon" width="256" />
+</p>
+
 A .NET 8 / Avalonia 11 desktop file-browser, with a Windows Explorer-inspired workflow and macOS keyboard conventions. It is not a complete Finder or Windows Explorer replacement.
 
 ## Implemented surfaces
@@ -34,6 +38,7 @@ The current source includes:
   - `IsDualPaneVisible` (`true` or `false`)
   - `ShowDotFiles` (`true` or `false`)
   - `ShowStatusMessages` (`true` or `false`)
+  - `LiveRefreshEnabled` (`true` or `false`; watches the active folder and refreshes after debounced filesystem changes)
 
 These describe the implementation. The Release regression suite contains 121 tests, including headless UI coverage. Layout was additionally verified against self-rendered window captures in both single- and dual-pane states (`dotnet run --project src/MacExplorer/MacExplorer.csproj -- --screenshot=<file> [--dual-pane] [--exit-after-capture]`). Native macOS chrome behaviors (menu bar application name, real-key input, native window title bar) and accessibility still require interactive verification because automated Screen Recording/Accessibility capture is permission-gated on this machine.
 
@@ -43,7 +48,7 @@ These describe the implementation. The Release regression suite contains 121 tes
 - System file-clipboard interoperability and native Trash behavior require interactive macOS verification. External file lists are treated as copies because Avalonia does not expose a portable cut marker. Windows Recycle Bin moves do not currently expose a restore path to app-level Undo. Partial directory copies may leave partial destinations and are reported as failures.
 - Recursive copy refuses symbolic links; self/descendant destinations and filesystem-root mutations are guarded.
 - Search is scoped to the active folder, not Spotlight/global indexed search.
-- Drag-and-drop, live filesystem watching, integrated previews, saved searches, non-iCloud cloud-provider integration, signed/notarized packaging, and performance/accessibility guarantees are not completed features.
+- Drag-and-drop (internal moves/copies plus external file drops) and live filesystem watching are implemented; integrated previews, saved searches, non-iCloud cloud-provider integration, and performance/accessibility guarantees are not completed features. Signed/notarized packaging is scripted but requires a Developer ID identity and notary profile (see Packaging).
 
 ## Build and test
 
@@ -93,7 +98,7 @@ The [package script](scripts/package.sh):
 - Publishes a self-contained Release build (`dotnet publish`)
 - Strips debug symbols (`.pdb`) to slim the bundle
 - Assembles a standard macOS application bundle (`MacExplorer.app`) with `Info.plist` and high-resolution icons (`MacExplorer.icns`)
-- Performs ad-hoc code signing for Gatekeeper compliance
+- Signs the bundle: uses `MACOS_SIGN_IDENTITY` with hardened runtime and optional notarization when `MACOS_NOTARY_PROFILE` is set, otherwise falls back to ad-hoc signing for Gatekeeper compliance
 - Creates a native macOS installer package (`artifacts/MacExplorer-<version>-<arch>.pkg`) with pre/post-install lifecycle scripts to gracefully quit running instances and update in-place
 - Assembles a drag-and-drop DMG installer (`artifacts/MacExplorer-<version>-<arch>.dmg`) with an `/Applications` symlink
 
@@ -116,6 +121,20 @@ The [install script](scripts/install.sh):
 - Performs an atomic directory swap into the target Applications directory
 - Clears quarantine extended attributes (`com.apple.quarantine`)
 - Refreshes LaunchServices registration (`lsregister`) so macOS recognizes the updated bundle
+
+### Signing and notarization
+
+For distribution outside the App Store, export a Developer ID Application identity and a `notarytool` keychain profile, then run:
+
+```bash
+xcrun notarytool store-credentials "macexplorer-notary" \
+  --apple-id "<apple-id>" --team-id "<team-id>" --password "<app-specific-password>"
+MACOS_SIGN_IDENTITY="Developer ID Application: <Name> (<TEAMID>)" \
+MACOS_NOTARY_PROFILE="macexplorer-notary" \
+  ./scripts/package.sh osx-arm64
+```
+
+The script signs the app with the hardened runtime, submits a zip to Apple's notary service, staples the ticket, and verifies the bundle. Without those variables it keeps the local ad-hoc signature. Application logs are written to `~/Library/Application Support/MacExplorer/logs/`.
 
 ## Regression coverage
 
@@ -173,6 +192,7 @@ File operations target the focused folder pane rather than text editors. Address
 | New window | `⌘N` | `Ctrl+N` |
 | Toggle hidden files | `⌘⇧.` | `Ctrl+H` |
 | Toggle status messages | `⌘⇧M` | `Ctrl+Shift+M` |
+| Toggle Quick access focus | `⌘⇧E` | `Ctrl+Shift+E` |
 | Properties | `Alt+Enter` | `Alt+Enter` |
 | Context menu | `Shift+F10` | `Shift+F10` |
 | Cancel address/search editing | `Escape` in editor | `Escape` in editor |
@@ -187,7 +207,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ## Color themes
 
-Choose **View → Color Theme** to select System, a VS Code-inspired theme (Dark Modern, Light Modern, Dark+, or Light+), or one of 41 Rex-inspired themes. System follows the operating system appearance. Your selection is saved between sessions and shared by open windows.
+Choose **View → Color Theme…** (or the toolbar **Theme** button) to select System, a VS Code-inspired theme (Dark Modern, Light Modern, Dark+, or Light+), or one of 41 Rex-inspired themes. Hovering or keyboard-focusing a theme previews it temporarily; closing the menu or pressing Escape restores the saved theme, and clicking/Enter saves the selection. System follows the operating system appearance. Your selection is saved between sessions and shared by open windows.
 
 The Rex-inspired themes are: Abyssal Trench, Alpine Milk, Basalt Shore, Buttercream Diner, Cathode Amber, Charcoal Atelier, Cinder Peak, Coastal Linen, Cobalt Foundry, Ember Hollow, Glacier Mint, Heliotrope Haze, Ink Meridian, Ivory Gallery, Juniper Smoke, Lavender Postcard, Merino Dark, Merino Light, Midnight Tundra, Misty Forest, Moss Cathedral, Neon Arcade, Newsprint Fog, Nocturne Rose, Orchard Breeze, Oxblood Library, Peach Veranda, Petrol Lagoon, Phosphor Archive, Polar Aurora, Porcelain Morning, Roasted Umber, Saffron Nightfall, Silver Point Dark, Silver Point Light, Sonoran Dusk, Static Noir, Sunlit Parchment, Terracotta Noon, Velvet Dusk, Whitby Bay. They use the bundled sRGB UI palettes from Rex Beta 0.1.0 (build 2061) with its **Use Theme** appearance as the reference. The colors cover window surfaces, tabs, pane borders, controls, menus, dialogs, and interaction states. Mac Explorer adjusts bundled foreground and focus colors where needed for contrast on its own surfaces.
 
