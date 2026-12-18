@@ -41,7 +41,13 @@ for arg in "$@"; do
 done
 
 RID="${RID:-osx-arm64}"
-VERSION="1.0.1"
+# Single source of truth for the app version: the csproj <Version> element.
+APP_CSPROJ="src/MacExplorer/MacExplorer.csproj"
+VERSION="$(grep -o '<Version>[^<]*</Version>' "$APP_CSPROJ" | head -n1 | sed -e 's|<Version>||' -e 's|</Version>||' | tr -d '[:space:]')"
+if [ -z "$VERSION" ]; then
+  echo "Error: Could not determine <Version> from $APP_CSPROJ" >&2
+  exit 1
+fi
 BUNDLE_ID="com.macexplorer.app"
 RAW_DIR="artifacts/publish/$RID/raw"
 PUBLISH_DIR="artifacts/publish/$RID"
@@ -232,9 +238,9 @@ fi
 
 DMG_CREATED=false
 if [ "$PKG_ONLY" != true ]; then
-  # Stage the DMG contents
+  # Stage the DMG contents. create-dmg adds the /Applications drop-link itself
+  # via --app-drop-link, so no symlink is pre-created here.
   cp -R "$BUNDLE" "$STAGING_DIR/"
-  ln -s /Applications "$STAGING_DIR/Applications"
 
   # Create the DMG
   echo "Creating DMG..."
@@ -250,6 +256,7 @@ if [ "$PKG_ONLY" != true ]; then
     DMG_CREATED=true
   else
     echo "Note: create-dmg skipped or restricted (hdiutil virtual disk operations require unsandboxed execution)."
+    rm -f artifacts/rw.*.dmg
   fi
 
   rm -rf "$STAGING_DIR"

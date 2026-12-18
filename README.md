@@ -4,7 +4,14 @@
   <img src="docs/icon.png" alt="Mac Explorer icon" width="256" />
 </p>
 
-A .NET 8 / Avalonia 11 desktop file-browser, with a Windows Explorer-inspired workflow and macOS keyboard conventions. It is not a complete Finder or Windows Explorer replacement.
+A .NET 10 / Avalonia 11 desktop file-browser, with a Windows Explorer-inspired workflow and macOS keyboard conventions. It is not a complete Finder or Windows Explorer replacement.
+
+## Release 1.0.2
+
+- Migrated the application and test projects to .NET 10 (`net10.0`); the SDK is pinned in `global.json`.
+- Bumped `Microsoft.Extensions.DependencyInjection` to 10.0.0 and `Microsoft.NET.Test.Sdk` to 17.14.1.
+- The packaging and install scripts now read the app version from `src/MacExplorer/MacExplorer.csproj` instead of hardcoding it.
+- Packages for this build: `artifacts/MacExplorer-1.0.2-arm64.pkg`, `artifacts/MacExplorer-1.0.2-arm64.dmg`, `artifacts/MacExplorer-1.0.2-x64.pkg`, and `artifacts/MacExplorer-1.0.2-x64.dmg`.
 
 ## Implemented surfaces
 
@@ -40,7 +47,7 @@ The current source includes:
   - `ShowStatusMessages` (`true` or `false`)
   - `LiveRefreshEnabled` (`true` or `false`; watches the active folder and refreshes after debounced filesystem changes)
 
-These describe the implementation. The Release regression suite contains 121 tests, including headless UI coverage. Layout was additionally verified against self-rendered window captures in both single- and dual-pane states (`dotnet run --project src/MacExplorer/MacExplorer.csproj -- --screenshot=<file> [--dual-pane] [--exit-after-capture]`). Native macOS chrome behaviors (menu bar application name, real-key input, native window title bar) and accessibility still require interactive verification because automated Screen Recording/Accessibility capture is permission-gated on this machine.
+These describe the implementation. The Release regression suite contains 182 tests, including headless UI coverage. Layout was additionally verified against self-rendered window captures in both single- and dual-pane states (`dotnet run --project src/MacExplorer/MacExplorer.csproj -- --screenshot=<file> [--dual-pane] [--exit-after-capture]`). Native macOS chrome behaviors (menu bar application name, real-key input, native window title bar) and accessibility still require interactive verification because automated Screen Recording/Accessibility capture is permission-gated on this machine.
 
 ## Safety and limitations
 
@@ -52,7 +59,7 @@ These describe the implementation. The Release regression suite contains 121 tes
 
 ## Build and test
 
-Install the .NET 8 SDK or later. From the repository root:
+Install the .NET 10 SDK or later. From the repository root:
 
 ```bash
 ./scripts/build.sh

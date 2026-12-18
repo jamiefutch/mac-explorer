@@ -59,7 +59,7 @@ A native macOS file explorer application built with C# and Avalonia UI, designed
 - Implement CI/CD pipeline
 
 **Technical Stack:**
-- C# 12 with .NET 8/9
+- C# 12+ with .NET 10
 - Avalonia UI 11+ with Fluent theme
 - System.IO.FileSystemWatcher for monitoring
 - NativeWebView for document previews
@@ -283,7 +283,7 @@ MacExplorer/
 ```
 
 ### Build Requirements
-- .NET 8 SDK or later
+- .NET 10 SDK or later
 - Visual Studio Code / JetBrains Rider / Visual Studio for Mac
 - Xcode for macOS native development
 - Parcel for app packaging
