@@ -9,6 +9,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
+using Avalonia.Threading;
 using MacExplorer.Services;
 
 namespace MacExplorer.Dialogs;
@@ -82,10 +83,15 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         };
         dialog.Opened += (_, _) =>
         {
-            input.Focus();
-            input.SelectionStart = 0;
-            var extension = Path.GetExtension(initialName);
-            input.SelectionEnd = title == "Rename" && extension.Length > 0 ? initialName.Length - extension.Length : initialName.Length;
+            // Defer focus and selection until the dialog has been laid out; Avalonia 12
+            // delivers focus after Opened and resets any selection made before that.
+            Dispatcher.UIThread.Post(() =>
+            {
+                input.Focus();
+                input.SelectionStart = 0;
+                var extension = Path.GetExtension(initialName);
+                input.SelectionEnd = title == "Rename" && extension.Length > 0 ? initialName.Length - extension.Length : initialName.Length;
+            }, DispatcherPriority.Input);
         };
         await dialog.ShowDialog(_owner);
     }
@@ -295,7 +301,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         dialog.Width = 820;
         dialog.Height = 560;
         var status = new TextBlock { Text = archive.DetectionMessage ?? "Loading archive…", TextWrapping = Avalonia.Media.TextWrapping.Wrap };
-        var search = new TextBox { Watermark = "Search archive", Width = 220 };
+        var search = new TextBox { PlaceholderText = "Search archive", Width = 220 };
         var up = new Button { Content = "Up", MinWidth = 64 };
         var extract = new Button { Content = "Extract…", MinWidth = 88 };
         var extractAll = new Button { Content = "Extract all…", MinWidth = 104 };

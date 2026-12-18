@@ -60,7 +60,7 @@ A native macOS file explorer application built with C# and Avalonia UI, designed
 
 **Technical Stack:**
 - C# 12+ with .NET 10
-- Avalonia UI 11+ with Fluent theme
+- Avalonia UI 12 with Fluent theme
 - System.IO.FileSystemWatcher for monitoring
 - NativeWebView for document previews
 - System.CommandLine for CLI integration
@@ -247,7 +247,7 @@ A native macOS file explorer application built with C# and Avalonia UI, designed
 ## Technical Specifications
 
 ### Dependencies
-- Avalonia UI 11+ (MIT)
+- Avalonia UI 12 (MIT)
 - Avalonia.Controls.WebView (MIT)
 - System.CommandLine (MIT)
 - CommunityToolkit.Mvvm (MIT)

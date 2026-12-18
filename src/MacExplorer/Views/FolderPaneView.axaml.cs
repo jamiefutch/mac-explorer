@@ -50,7 +50,7 @@ public partial class FolderPaneView : UserControl
             await window.HandlePaneAddressKeyAsync(this, e);
     }
 
-    private void OnAddressGotFocus(object? sender, GotFocusEventArgs e)
+    private void OnAddressGotFocus(object? sender, FocusChangedEventArgs e)
     {
         if (sender is TextBox addressBox)
             Dispatcher.UIThread.Post(addressBox.SelectAll, DispatcherPriority.Input);
@@ -77,10 +77,11 @@ public partial class FolderPaneView : UserControl
     private readonly ListBox _list;
     private readonly ListBox _icons;
     private readonly Border _activeIndicator;
-    private const string DragPathsFormat = "MacExplorer.FilePaths";
+    private static readonly DataFormat<string> DragPathsFormat = DataFormat.CreateStringApplicationFormat("MacExplorer.FilePaths");
     private readonly IComparer _nameComparer = new FolderNameComparer();
     private Point _dragStart;
     private FileSystemObject? _dragCandidate;
+    private PointerPressedEventArgs? _dragTrigger;
     private FileBrowserViewModel? _browser;
     private INotifyCollectionChanged? _selectionSource;
     private DataGridCollectionView? _items;
@@ -594,10 +595,12 @@ public partial class FolderPaneView : UserControl
         {
             _dragStart = e.GetPosition(this);
             _dragCandidate = item;
+            _dragTrigger = e;
         }
         else
         {
             _dragCandidate = null;
+            _dragTrigger = null;
         }
 
         if (point.Properties.IsRightButtonPressed)
@@ -671,7 +674,11 @@ public partial class FolderPaneView : UserControl
         }
     }
 
-    private void OnPanePointerReleased(object? sender, PointerReleasedEventArgs e) => _dragCandidate = null;
+    private void OnPanePointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        _dragCandidate = null;
+        _dragTrigger = null;
+    }
 
     private void OnPanePointerMoved(object? sender, PointerEventArgs e)
     {
@@ -685,27 +692,32 @@ public partial class FolderPaneView : UserControl
             ? _browser.SelectedItems.Select(item => item.Path).ToArray()
             : new[] { candidate.Path };
         if (selected.Length == 0) return;
-        var data = new DataObject();
-        data.Set(DragPathsFormat, string.Join('\n', selected));
-        data.Set(DataFormats.Text, string.Join('\n', selected));
+        var text = string.Join('\n', selected);
+        var transferItem = DataTransferItem.Create(DragPathsFormat, text);
+        transferItem.SetText(text);
+        var transfer = new DataTransfer();
+        transfer.Add(transferItem);
         e.Handled = true;
-        _ = DragDrop.DoDragDrop(e, data, DragDropEffects.Move | DragDropEffects.Copy);
+        var trigger = _dragTrigger;
+        _dragTrigger = null;
+        if (trigger is null) return;
+        _ = DragDrop.DoDragDropAsync(trigger, transfer, DragDropEffects.Move | DragDropEffects.Copy);
     }
 
     private bool TryGetDropPaths(DragEventArgs e, out string[] paths, out bool external)
     {
         paths = Array.Empty<string>();
         external = false;
-        var data = e.Data;
+        var data = e.DataTransfer;
         if (data is null) return false;
-        if (data.Contains(DragPathsFormat) && data.Get(DragPathsFormat) is string raw && !string.IsNullOrWhiteSpace(raw))
+        if (data.Contains(DragPathsFormat) && data.TryGetValue(DragPathsFormat) is string raw && !string.IsNullOrWhiteSpace(raw))
         {
             paths = raw.Split('\n', StringSplitOptions.RemoveEmptyEntries);
             return paths.Length > 0;
         }
         try
         {
-            var files = data.GetFiles()?.Select(file => file.TryGetLocalPath())
+            var files = data.TryGetFiles()?.Select(file => file.TryGetLocalPath())
                 .Where(path => !string.IsNullOrWhiteSpace(path)).Cast<string>().ToArray();
             if (files is { Length: > 0 })
             {
