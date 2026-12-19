@@ -31,6 +31,8 @@ public partial class MainWindowViewModel : ViewModelBase
     private bool _dialogBusy;
     private ExplorerTabViewModel _activeTab;
     private string? _initialPathOverride;
+    private string? _initialRightPathOverride;
+    private bool _suppressUiPersist;
 
     [ObservableProperty] private string _title = "Mac Explorer";
     [ObservableProperty] private int _viewModeIndex;
@@ -56,6 +58,8 @@ public partial class MainWindowViewModel : ViewModelBase
         ? string.Empty : $"{ActiveBrowser.SelectedItemCount} selected";
     public bool IsEmpty => ActiveBrowser.Files.Count == 0;
     public bool CanCreateNewWindow => _browserFactory is not null;
+    public bool CanMoveActiveTabToNewWindow =>
+        Tabs.Count > 1 && CanCreateNewWindow && !ActiveTab.LeftBrowser.IsBusy && !ActiveTab.RightBrowser.IsBusy;
     public bool IsDetailsView => ViewModeIndex == 0;
     public bool IsListView => ViewModeIndex == 1;
     public bool IsIconView => ViewModeIndex == 2;
@@ -163,6 +167,21 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         if (_initialized) throw new InvalidOperationException("The initial path cannot be changed after initialization.");
         _initialPathOverride = PathSafety.FullPath(path);
+    }
+
+    public void SetInitialPaths(string leftPath, string? rightPath = null, bool? dualPane = null)
+    {
+        if (_initialized) throw new InvalidOperationException("Initial paths cannot be changed after initialization.");
+        if (!string.IsNullOrWhiteSpace(leftPath))
+            _initialPathOverride = PathSafety.FullPath(leftPath);
+        if (!string.IsNullOrWhiteSpace(rightPath))
+            _initialRightPathOverride = PathSafety.FullPath(rightPath);
+        if (dualPane is { } visible)
+        {
+            _suppressUiPersist = true;
+            try { IsDualPaneVisible = visible; }
+            finally { _suppressUiPersist = false; }
+        }
     }
 
     public void ActivateTab(ExplorerTabViewModel? tab)
@@ -299,6 +318,26 @@ public partial class MainWindowViewModel : ViewModelBase
         return viewModel;
     }
 
+    public MainWindowViewModel CreateViewModelForActiveTab()
+    {
+        if (_browserFactory is null)
+            throw new InvalidOperationException("Creating a new window is unavailable without a folder-browser factory.");
+
+        var left = _browserFactory();
+        var right = _browserFactory();
+        left.ShowDotFiles = ActiveTab.LeftBrowser.ShowDotFiles;
+        right.ShowDotFiles = ActiveTab.RightBrowser.ShowDotFiles;
+        left.ShowStatusMessages = ActiveTab.LeftBrowser.ShowStatusMessages;
+        right.ShowStatusMessages = ActiveTab.RightBrowser.ShowStatusMessages;
+        left.LiveRefreshEnabled = ActiveTab.LeftBrowser.LiveRefreshEnabled;
+        right.LiveRefreshEnabled = ActiveTab.RightBrowser.LiveRefreshEnabled;
+        var viewModel = new MainWindowViewModel(left, new SidebarViewModel(_locations), new DualPaneService(_locations),
+            left, right, _shellOpen, locations: _locations, browserFactory: _browserFactory,
+            settingsService: _settingsService);
+        viewModel.SetInitialPaths(ActiveTab.LeftBrowser.CurrentPath, ActiveTab.RightBrowser.CurrentPath, IsDualPaneVisible);
+        return viewModel;
+    }
+
     private void AttachBrowser(FileBrowserViewModel browser)
     {
         if (_browserSubscriptions.ContainsKey(browser)) return;
@@ -426,7 +465,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private void PersistUiSettings()
     {
-        if (_settingsService is null) return;
+        if (_settingsService is null || _suppressUiPersist) return;
         _locations.ViewModeIndex = Math.Clamp(ViewModeIndex, 0, 2);
         _locations.IsDualPaneVisible = IsDualPaneVisible;
         _locations.ShowStatusMessages = ShowStatusMessages;
@@ -474,7 +513,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private async Task InitializeRightAsync()
     {
         if (string.IsNullOrWhiteSpace(RightBrowser.CurrentPath))
-            await RightBrowser.NavigateToAsync(_locations.InitialRightPath);
+            await RightBrowser.NavigateToAsync(_initialRightPathOverride ?? _locations.InitialRightPath);
     }
 
     [RelayCommand]

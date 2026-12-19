@@ -17,9 +17,9 @@ internal static class RexControlResources
             foreach (var key in keys) resources[key] = brush;
         }
 
-        Brush("Raised", "MenuFlyoutPresenterBackground", "ToolTipBackground", "ComboBoxDropDownBackground");
+        Brush("Raised", "MenuFlyoutPresenterBackground", "FlyoutPresenterBackground", "ToolTipBackground", "ComboBoxDropDownBackground");
         Brush("Chrome", "DataGridColumnHeaderBackgroundBrush");
-        Brush("StrongBorder", "MenuFlyoutPresenterBorderBrush", "ToolTipBorderBrush", "TextControlBorderBrushPointerOver",
+        Brush("StrongBorder", "MenuFlyoutPresenterBorderBrush", "FlyoutPresenterBorderBrush", "ToolTipBorderBrush", "TextControlBorderBrushPointerOver",
             "ComboBoxDropDownBorderBrush", "ComboBoxBorderBrushPointerOver");
         Brush("Border", "ButtonBorderBrush", "TextControlBorderBrush", "DataGridGridLinesBrush", "ComboBoxBorderBrush");
         Brush("Control", "ButtonBackground", "ButtonBackgroundDisabled", "TextControlBackground", "TextControlBackgroundDisabled",

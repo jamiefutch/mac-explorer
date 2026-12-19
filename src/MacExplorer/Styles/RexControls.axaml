@@ -58,6 +58,11 @@
     <Setter Property="Foreground" Value="{DynamicResource ExplorerTextBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource ExplorerStrongBorderBrush}" />
   </Style>
+  <Style Selector="FlyoutPresenter">
+    <Setter Property="Background" Value="{DynamicResource ExplorerRaisedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource ExplorerTextBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ExplorerStrongBorderBrush}" />
+  </Style>
   <Style Selector="Window.explorerDialog">
     <Setter Property="Background" Value="{DynamicResource ExplorerRaisedBrush}" />
   </Style>

@@ -57,6 +57,7 @@ APP_NAME="MacExplorer.app"
 DMG_NAME="MacExplorer-$VERSION-$(echo "$RID" | sed 's/osx-//').dmg"
 PKG_NAME="MacExplorer-$VERSION-$(echo "$RID" | sed 's/osx-//').pkg"
 ICON="src/MacExplorer/Assets/MacExplorer.icns"
+ASSETS_CAR="src/MacExplorer/Assets/Assets.car"
 
 echo "Packaging Mac Explorer $VERSION for $RID..."
 
@@ -116,7 +117,17 @@ cat > "$BUNDLE/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+if [ ! -f "$ASSETS_CAR" ] && [ -x "$SCRIPT_DIR/build-icons.sh" ] && command -v actool >/dev/null 2>&1; then
+  echo "Generating macOS icon assets..."
+  "$SCRIPT_DIR/build-icons.sh" || echo "Warning: build-icons.sh failed; continuing with existing .icns."
+fi
+
 cp "$ICON" "$RES_DIR/MacExplorer.icns"
+if [ -f "$ASSETS_CAR" ]; then
+  cp "$ASSETS_CAR" "$RES_DIR/Assets.car"
+else
+  echo "Note: $ASSETS_CAR not found; bundle will fall back to MacExplorer.icns."
+fi
 
 # Clean up any metadata/AppleDouble files before signing
 find "$BUNDLE" -name ".DS_Store" -delete 2>/dev/null || true

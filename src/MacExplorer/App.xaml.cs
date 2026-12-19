@@ -6,6 +6,7 @@ using MacExplorer.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Serilog;
 using System;
+using System.Reflection;
 using System.Threading.Tasks;
 
 namespace MacExplorer;
@@ -13,6 +14,7 @@ namespace MacExplorer;
 public partial class App : Application
 {
     public static ThemeService? Themes { get; private set; }
+    public static WindowRegistryService? Windows { get; private set; }
     // Native backends inspect identity before Initialize loads XAML.
     public App() => Name = "Mac Explorer";
 
@@ -47,6 +49,7 @@ public partial class App : Application
         var provider = services.BuildServiceProvider();
 
         Themes = new ThemeService(this, provider.GetRequiredService<ExplorerLocations>(), provider.GetRequiredService<SettingsService>());
+        Windows = provider.GetRequiredService<WindowRegistryService>();
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
@@ -58,13 +61,30 @@ public partial class App : Application
         base.OnFrameworkInitializationCompleted();
     }
 
+    internal static string GetDisplayVersion(Assembly? assembly = null)
+    {
+        var target = assembly ?? typeof(App).Assembly;
+        var informational = target.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(informational))
+        {
+            var plusIndex = informational.IndexOf('+');
+            return plusIndex >= 0 ? informational[..plusIndex] : informational;
+        }
+
+        var version = target.GetName().Version;
+        return version is null ? "0.0.0" : $"{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
+    }
+
+    internal static string FormatAboutMessage(string version) =>
+        $"Mac Explorer\nVersion {version}\nA keyboard-friendly, dual-pane file manager.";
+
     private async void OnAboutClick(object? sender, EventArgs e)
     {
         if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime { MainWindow: { } owner }) return;
         try
         {
             await new Dialogs.ExplorerDialogService(owner).ShowMessageAsync("About Mac Explorer",
-                "Mac Explorer\nA keyboard-friendly, dual-pane file manager.");
+                FormatAboutMessage(GetDisplayVersion()));
         }
         catch (Exception ex) { Log.Error(ex, "Unable to show About dialog"); }
     }
@@ -73,6 +93,7 @@ public partial class App : Application
     {
         services.AddSingleton<IFileSystemService, FileSystemService>();
         services.AddSingleton<SettingsService>();
+        services.AddSingleton<WindowRegistryService>();
         services.AddSingleton<ExplorerLocations>(provider =>
         {
             var defaults = ExplorerLocations.CreateDefault();

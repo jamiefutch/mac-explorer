@@ -122,11 +122,21 @@ public class ExplorerShortcutsTests
             Assert.Equal(ExplorerAction.ToggleHiddenFiles, toggle);
             Assert.True(ExplorerShortcuts.TryResolve(new KeyEventArgs { Key = Key.M, KeyModifiers = KeyModifiers.Meta | KeyModifiers.Shift }, out var toggleMsg));
             Assert.Equal(ExplorerAction.ToggleStatusMessages, toggleMsg);
+            Assert.True(ExplorerShortcuts.TryResolve(new KeyEventArgs { Key = Key.M, KeyModifiers = KeyModifiers.Meta }, out var minimize));
+            Assert.Equal(ExplorerAction.MinimizeWindow, minimize);
+            Assert.True(ExplorerShortcuts.TryResolve(new KeyEventArgs { Key = Key.F, KeyModifiers = KeyModifiers.Control | KeyModifiers.Meta }, out var fullScreen));
+            Assert.Equal(ExplorerAction.ToggleFullScreen, fullScreen);
+            Assert.True(ExplorerShortcuts.TryResolve(new KeyEventArgs { Key = Key.OemTilde, KeyModifiers = KeyModifiers.Meta }, out var cycle));
+            Assert.Equal(ExplorerAction.CycleWindows, cycle);
+            Assert.True(ExplorerShortcuts.TryResolve(new KeyEventArgs { Key = Key.Oem3, KeyModifiers = KeyModifiers.Meta }, out var cycleAlias));
+            Assert.Equal(ExplorerAction.CycleWindows, cycleAlias);
         }
         else
         {
             Assert.True(ExplorerShortcuts.TryResolve(new KeyEventArgs { Key = Key.H, KeyModifiers = KeyModifiers.Control }, out var toggle));
             Assert.Equal(ExplorerAction.ToggleHiddenFiles, toggle);
+            Assert.True(ExplorerShortcuts.TryResolve(new KeyEventArgs { Key = Key.F11, KeyModifiers = KeyModifiers.None }, out var fullScreen));
+            Assert.Equal(ExplorerAction.ToggleFullScreen, fullScreen);
         }
     }
 }
