@@ -13,7 +13,7 @@ namespace MacExplorer;
 
 public partial class App : Application
 {
-    public static ThemeService? Themes { get; private set; }
+    public static ThemeService? Themes { get; internal set; }
     public static WindowRegistryService? Windows { get; private set; }
     // Native backends inspect identity before Initialize loads XAML.
     public App() => Name = "Mac Explorer";

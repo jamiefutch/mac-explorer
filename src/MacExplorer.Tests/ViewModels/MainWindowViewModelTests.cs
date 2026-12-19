@@ -339,4 +339,75 @@ public class MainWindowViewModelTests
         Assert.True(right.ShowStatusMessages);
         Assert.True(locations.ShowStatusMessages);
     }
+
+    [Fact]
+    public void DetachAllTabsAndAdoptTabsTransfersOwnershipWithoutDisposing()
+    {
+        var f = new ExplorerFixture();
+        var targetLeft = f.Browser();
+        var targetRight = f.Browser();
+        var sourceLeft = f.Browser();
+        var sourceRight = f.Browser();
+
+        var targetVm = new MainWindowViewModel(targetLeft, new SidebarViewModel(), Mock.Of<IDualPaneService>(), targetLeft, targetRight);
+        var sourceVm = new MainWindowViewModel(sourceLeft, new SidebarViewModel(), Mock.Of<IDualPaneService>(), sourceLeft, sourceRight);
+
+        var originalActive = targetVm.ActiveTab;
+        var detached = sourceVm.DetachAllTabs();
+
+        Assert.Single(detached);
+        Assert.Empty(sourceVm.Tabs);
+
+        sourceVm.Dispose();
+
+        targetVm.AdoptTabs(detached);
+
+        Assert.Equal(2, targetVm.Tabs.Count);
+        Assert.Same(originalActive, targetVm.ActiveTab);
+        Assert.False(targetVm.Tabs[1].IsActive);
+        Assert.Same(sourceLeft, targetVm.Tabs[1].LeftBrowser);
+        Assert.Same(sourceRight, targetVm.Tabs[1].RightBrowser);
+
+        targetVm.Dispose();
+    }
+
+    [Fact]
+    public async Task HasBusyTabNotifiesWhenInactiveTabChangesBusyState()
+    {
+        var f = new ExplorerFixture();
+        var activeLeft = f.Browser();
+        var activeRight = f.Browser();
+        var inactiveLeft = f.Browser();
+        var inactiveRight = f.Browser();
+
+        var vm = new MainWindowViewModel(activeLeft, new SidebarViewModel(), Mock.Of<IDualPaneService>(), activeLeft, activeRight);
+        var inactiveTab = new ExplorerTabViewModel(inactiveLeft, inactiveRight) { IsActive = false };
+        vm.AdoptTabs(new[] { inactiveTab });
+
+        var slowPath = f.Folder("slow");
+        var completion = new TaskCompletionSource<IEnumerable<object>>();
+        f.FileSystem.Setup(x => x.GetFileSystemObjectsAsync(slowPath, It.IsAny<System.Threading.CancellationToken>()))
+            .Returns(completion.Task);
+
+        var busyNotifications = 0;
+        vm.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(MainWindowViewModel.HasBusyTab))
+                busyNotifications++;
+        };
+
+        Assert.False(vm.HasBusyTab);
+
+        var nav = inactiveLeft.NavigateToAsync(slowPath);
+        Assert.True(vm.HasBusyTab);
+        Assert.True(busyNotifications >= 1);
+
+        var afterBusy = busyNotifications;
+        completion.SetResult(Array.Empty<object>());
+        await nav;
+        Assert.False(vm.HasBusyTab);
+        Assert.True(busyNotifications > afterBusy);
+
+        vm.Dispose();
+    }
 }

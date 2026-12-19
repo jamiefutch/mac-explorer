@@ -36,15 +36,9 @@
       <Setter Property="Margin" Value="3" />
     </Style>
     <Style Selector="ListBox#Icons Path.fileIcon">
-      <Setter Property="StrokeThickness" Value="1.6" />
-      <Setter Property="StrokeLineCap" Value="Round" />
-      <Setter Property="StrokeJoin" Value="Round" />
       <Setter Property="Stretch" Value="Uniform" />
     </Style>
     <Style Selector="Path.fileIcon">
-      <Setter Property="StrokeThickness" Value="1.6" />
-      <Setter Property="StrokeLineCap" Value="Round" />
-      <Setter Property="StrokeJoin" Value="Round" />
       <Setter Property="Stretch" Value="Uniform" />
       <Setter Property="Width" Value="18" />
       <Setter Property="Height" Value="18" />
@@ -144,7 +138,7 @@
         </ListBox>
         <StackPanel IsVisible="{Binding ShowEmptyState}" IsHitTestVisible="False" HorizontalAlignment="Center"
                     VerticalAlignment="Center" Spacing="8" Margin="16">
-          <Path Data="{StaticResource IconFolder}" Stroke="{DynamicResource ExplorerMutedBrush}" StrokeThickness="1.4"
+          <Path Data="{StaticResource IconFolder}" Fill="{DynamicResource ExplorerMutedBrush}"
                 Width="40" Height="40" Stretch="Uniform" HorizontalAlignment="Center" />
           <TextBlock Text="{Binding EmptyStateMessage}" FontSize="15" HorizontalAlignment="Center"
                      Foreground="{DynamicResource ExplorerMutedBrush}" />

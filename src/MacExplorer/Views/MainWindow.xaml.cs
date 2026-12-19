@@ -80,6 +80,7 @@ public partial class MainWindow : Window
         CreateNativeMenus();
         BuildThemeMenu();
         PropertyChanged += OnWindowPropertyChanged;
+        PositionChanged += OnWindowPositionChanged;
         if (App.Windows is { } windows)
         {
             windows.Register(this);
@@ -89,6 +90,7 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             PropertyChanged -= OnWindowPropertyChanged;
+            PositionChanged -= OnWindowPositionChanged;
             if (App.Windows is { } w)
                 w.Changed -= OnWindowRegistryChanged;
         };
@@ -150,6 +152,7 @@ public partial class MainWindow : Window
     private async void OnWindowActivated(object? sender, EventArgs e)
     {
         UpdateMenuState();
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => MacWindowMenuShortcutHelper.TryApplyFinderWindowShortcuts());
         if (ViewModel is not { } vm) return;
         await Task.WhenAll(vm.Tabs.SelectMany(tab => new[]
         {
@@ -193,6 +196,7 @@ public partial class MainWindow : Window
     {
         MacApplicationIconHelper.TrySetApplicationIcon();
         ConfigureViewModel();
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => MacWindowMenuShortcutHelper.TryApplyFinderWindowShortcuts());
         if (App.Themes?.TakeStartupError() is { } themeError)
             await _dialogs.ShowMessageAsync("Could not load themes", $"{themeError}\n\nEdit themes.json and choose Reload Themes to try again.");
         await RunGuardedAsync(async () => { if (ViewModel is { } vm) await vm.InitializeAsync(); });
@@ -337,6 +341,7 @@ public partial class MainWindow : Window
     private async void OnKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Handled || !ExplorerShortcuts.TryResolve(e, out var action)) return;
+        if (action == ExplorerAction.FillWindow && IsEditing) return;
         if (!ExplorerShortcuts.IsGlobal(action) && (IsEditing || (action == ExplorerAction.Open && FocusedPane is null))) return;
         e.Handled = true;
         await RunGuardedAsync(() => ExecuteActionAsync(action));
@@ -371,6 +376,7 @@ public partial class MainWindow : Window
             return;
         }
         if (action == ExplorerAction.MinimizeWindow) { WindowRegistryService.Minimize(this); return; }
+        if (action == ExplorerAction.FillWindow) { App.Windows?.Fill(this); return; }
         if (action == ExplorerAction.ToggleFullScreen) { WindowRegistryService.ToggleFullScreen(this); return; }
         if (action == ExplorerAction.CycleWindows) { App.Windows?.CycleWindows(this); return; }
         if (action == ExplorerAction.ContextMenu) { (FocusedPane ?? ActivePane)?.OpenSelectionContextMenu(); return; }
@@ -550,8 +556,14 @@ public partial class MainWindow : Window
         _minimizeMenu = ActionMenu("Minimize", ExplorerAction.MinimizeWindow);
         _windowMenu.Items.Add(_minimizeMenu);
         _windowMenu.Items.Add(MenuItem("Zoom", () => { WindowRegistryService.ToggleZoom(this); return Task.CompletedTask; }));
+        _windowMenu.Items.Add(MenuItem("Fill", () => { App.Windows?.Fill(this); return Task.CompletedTask; }, CanArrangeCurrentWindow));
+        _windowMenu.Items.Add(MenuItem("Center", () => { App.Windows?.Center(this); return Task.CompletedTask; }, CanArrangeCurrentWindow));
+        _windowMenu.Items.Add(new NativeMenuItem("Move & Resize") { Menu = BuildMoveAndResizeMenu() });
+        _windowMenu.Items.Add(new NativeMenuItemSeparator());
         _fullScreenMenu = ActionMenu(FullScreenMenuLabel(), ExplorerAction.ToggleFullScreen);
         _windowMenu.Items.Add(_fullScreenMenu);
+        _windowMenu.Items.Add(new NativeMenuItemSeparator());
+        _windowMenu.Items.Add(ActionMenu("Cycle Through Windows", ExplorerAction.CycleWindows));
         _windowMenu.Items.Add(new NativeMenuItemSeparator());
         _prevTabMenu = ActionMenu("Show Previous Tab", ExplorerAction.PreviousTab);
         _windowMenu.Items.Add(_prevTabMenu);
@@ -563,6 +575,11 @@ public partial class MainWindow : Window
             return Task.CompletedTask;
         }, () => ViewModel?.CanMoveActiveTabToNewWindow == true);
         _windowMenu.Items.Add(_moveTabToWindowMenu);
+        _windowMenu.Items.Add(MenuItem("Merge All Windows", () =>
+        {
+            MergeAllWindows();
+            return Task.CompletedTask;
+        }, CanMergeAllWindows));
         _windowMenu.Items.Add(new NativeMenuItemSeparator());
         _bringAllToFrontMenu = MenuItem("Bring All to Front", () =>
         {
@@ -575,14 +592,71 @@ public partial class MainWindow : Window
         root.Items.Add(new NativeMenuItem("Window") { Menu = _windowMenu });
 
         NativeMenu.SetMenu(this, root);
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => MacWindowMenuShortcutHelper.TryApplyFinderWindowShortcuts());
+    }
+
+    private NativeMenu BuildMoveAndResizeMenu()
+    {
+        var menu = new NativeMenu();
+        menu.Items.Add(MenuItem("Left", () => { App.Windows?.MoveAndResize(this, WindowTileRegion.LeftHalf); return Task.CompletedTask; }, CanArrangeCurrentWindow));
+        menu.Items.Add(MenuItem("Right", () => { App.Windows?.MoveAndResize(this, WindowTileRegion.RightHalf); return Task.CompletedTask; }, CanArrangeCurrentWindow));
+        menu.Items.Add(MenuItem("Top", () => { App.Windows?.MoveAndResize(this, WindowTileRegion.TopHalf); return Task.CompletedTask; }, CanArrangeCurrentWindow));
+        menu.Items.Add(MenuItem("Bottom", () => { App.Windows?.MoveAndResize(this, WindowTileRegion.BottomHalf); return Task.CompletedTask; }, CanArrangeCurrentWindow));
+        menu.Items.Add(new NativeMenuItemSeparator());
+        menu.Items.Add(MenuItem("Top Left", () => { App.Windows?.MoveAndResize(this, WindowTileRegion.TopLeftQuarter); return Task.CompletedTask; }, CanArrangeCurrentWindow));
+        menu.Items.Add(MenuItem("Top Right", () => { App.Windows?.MoveAndResize(this, WindowTileRegion.TopRightQuarter); return Task.CompletedTask; }, CanArrangeCurrentWindow));
+        menu.Items.Add(MenuItem("Bottom Left", () => { App.Windows?.MoveAndResize(this, WindowTileRegion.BottomLeftQuarter); return Task.CompletedTask; }, CanArrangeCurrentWindow));
+        menu.Items.Add(MenuItem("Bottom Right", () => { App.Windows?.MoveAndResize(this, WindowTileRegion.BottomRightQuarter); return Task.CompletedTask; }, CanArrangeCurrentWindow));
+        menu.Items.Add(new NativeMenuItemSeparator());
+        menu.Items.Add(MenuItem("Left & Right", () => { App.Windows?.ArrangeTwoWindows(this, WindowTileRegion.LeftHalf); return Task.CompletedTask; }, CanArrangeTwoWindows));
+        menu.Items.Add(MenuItem("Right & Left", () => { App.Windows?.ArrangeTwoWindows(this, WindowTileRegion.RightHalf); return Task.CompletedTask; }, CanArrangeTwoWindows));
+        menu.Items.Add(MenuItem("Top & Bottom", () => { App.Windows?.ArrangeTwoWindows(this, WindowTileRegion.TopHalf); return Task.CompletedTask; }, CanArrangeTwoWindows));
+        menu.Items.Add(MenuItem("Bottom & Top", () => { App.Windows?.ArrangeTwoWindows(this, WindowTileRegion.BottomHalf); return Task.CompletedTask; }, CanArrangeTwoWindows));
+        menu.Items.Add(new NativeMenuItemSeparator());
+        menu.Items.Add(MenuItem("Return to Previous Size", () => { App.Windows?.ReturnToPreviousSize(this); return Task.CompletedTask; }, () => App.Windows?.CanReturnToPreviousSize(this) == true));
+        return menu;
+    }
+
+    private bool CanArrangeCurrentWindow() =>
+        App.Windows is not null && WindowState is not (WindowState.FullScreen or WindowState.Minimized);
+
+    private bool CanArrangeTwoWindows() =>
+        CanArrangeCurrentWindow()
+        && App.Windows!.GetOtherWindows(this).Any(w => w.WindowState is not (WindowState.Minimized or WindowState.FullScreen));
+
+    private bool CanMergeAllWindows()
+    {
+        if (App.Windows is not { } windows || ViewModel is not { } vm) return false;
+        if (!windows.CanMergeAllWindows(this) || vm.HasBusyTab) return false;
+        return windows.GetOtherWindows(this).All(w => w.ViewModel is not { HasBusyTab: true });
+    }
+
+    private void MergeAllWindows()
+    {
+        if (App.Windows is not { } windows || ViewModel is not { } vm) return;
+        if (!CanMergeAllWindows()) return;
+
+        var otherWindows = windows.GetOtherWindows(this);
+        foreach (var other in otherWindows)
+        {
+            if (other.ViewModel is not { } otherVm) continue;
+            var detached = otherVm.DetachAllTabs();
+            other.Close();
+            vm.AdoptTabs(detached);
+        }
+
+        windows.Activate(this);
+        UpdateMenuState();
     }
 
     private string FullScreenMenuLabel() =>
         WindowState == WindowState.FullScreen ? "Exit Full Screen" : "Enter Full Screen";
 
+    private void OnWindowPositionChanged(object? sender, PixelPointEventArgs e) => UpdateMenuState();
+
     private void OnWindowPropertyChanged(object? sender, Avalonia.AvaloniaPropertyChangedEventArgs e)
     {
-        if (e.Property == WindowStateProperty)
+        if (e.Property == WindowStateProperty || e.Property == ClientSizeProperty)
             UpdateMenuState();
     }
 
@@ -615,6 +689,7 @@ public partial class MainWindow : Window
             item.IsChecked = ReferenceEquals(target, active);
             _windowMenu.Items.Add(item);
         }
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => MacWindowMenuShortcutHelper.TryApplyFinderWindowShortcuts());
     }
 
     private void MoveActiveTabToNewWindow()
@@ -640,11 +715,20 @@ public partial class MainWindow : Window
         _themeFilterBox.TextChanged += (_, _) => ApplyThemeFilter();
         _themeFilterBox.KeyDown += (_, e) =>
         {
-            if (e.Key == Key.Down && _themeListBox is { ItemCount: > 0 })
+            if (e.Key == Key.Down)
             {
                 e.Handled = true;
-                _themeListBox.Focus();
-                if (_themeListBox.SelectedIndex < 0) _themeListBox.SelectedIndex = 0;
+                MoveThemeSelection(1);
+            }
+            else if (e.Key == Key.Up)
+            {
+                e.Handled = true;
+                MoveThemeSelection(-1);
+            }
+            else if (e.Key == Key.Enter && _themeListBox?.SelectedItem is ThemePickerItem item)
+            {
+                e.Handled = true;
+                CommitThemeSelection(item.Id);
             }
             else if (e.Key == Key.Escape)
             {
@@ -708,9 +792,19 @@ public partial class MainWindow : Window
                 CommitThemeSelection(item.Id);
             }
         };
-        _themeListBox.KeyDown += (_, e) =>
+        _themeListBox.AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.Key == Key.Enter && _themeListBox.SelectedItem is ThemePickerItem item)
+            if (e.Key == Key.Down)
+            {
+                e.Handled = true;
+                MoveThemeSelection(1);
+            }
+            else if (e.Key == Key.Up)
+            {
+                e.Handled = true;
+                MoveThemeSelection(-1);
+            }
+            else if (e.Key == Key.Enter && _themeListBox.SelectedItem is ThemePickerItem item)
             {
                 e.Handled = true;
                 CommitThemeSelection(item.Id);
@@ -720,7 +814,7 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 _themeFlyout?.Hide();
             }
-        };
+        }, RoutingStrategies.Tunnel);
 
         var editButton = new Button { Content = "Edit Themes…", Padding = new Avalonia.Thickness(8, 4) };
         editButton.PointerEntered += (_, _) => App.Themes?.CancelPreview();
@@ -814,7 +908,10 @@ public partial class MainWindow : Window
         else _themeFlyout.ShowAt(control);
     }
 
-    private void OpenThemeMenu()
+    internal TextBox? ThemeFilterBox => _themeFilterBox;
+    internal ListBox? ThemeListBox => _themeListBox;
+
+    internal void OpenThemeMenu()
     {
         if (_themeFlyout is null || this.FindControl<Button>("ThemeButton") is not { } button) return;
         _themeFlyout.ShowAt(button);
@@ -834,9 +931,25 @@ public partial class MainWindow : Window
         ApplyThemeFilter();
     }
 
+    private void MoveThemeSelection(int delta)
+    {
+        if (_themeListBox is not { ItemCount: > 0 }) return;
+        var count = _themeListBox.ItemCount;
+        var current = _themeListBox.SelectedIndex;
+        var next = current < 0
+            ? (delta > 0 ? 0 : count - 1)
+            : Math.Clamp(current + delta, 0, count - 1);
+        _themeListBox.SelectedIndex = next;
+        _themeListBox.ScrollIntoView(next);
+        if (_themeListBox.IsKeyboardFocusWithin
+            && _themeListBox.ContainerFromIndex(next) is Control container)
+            container.Focus();
+    }
+
     private void ApplyThemeFilter()
     {
         if (_themeListBox is null) return;
+        var previousId = (_themeListBox.SelectedItem as ThemePickerItem)?.Id;
         var query = _themeFilterBox?.Text?.Trim();
         var filtered = string.IsNullOrWhiteSpace(query)
             ? _allThemePickerItems
@@ -848,6 +961,18 @@ public partial class MainWindow : Window
         try
         {
             _themeListBox.ItemsSource = filtered;
+            var index = -1;
+            if (!string.IsNullOrEmpty(previousId))
+                index = filtered.FindIndex(item => string.Equals(item.Id, previousId, StringComparison.OrdinalIgnoreCase));
+            if (index < 0 && filtered.Count > 0)
+            {
+                if (!string.IsNullOrWhiteSpace(query))
+                    index = 0;
+                else
+                    index = filtered.FindIndex(item => item.IsSelected);
+            }
+            _themeListBox.SelectedIndex = index;
+            if (index >= 0) _themeListBox.ScrollIntoView(index);
         }
         finally
         {
@@ -885,6 +1010,7 @@ public partial class MainWindow : Window
         if (ViewModel is not { } vm) return false;
         if (action == ExplorerAction.NewWindow) return vm.CanCreateNewWindow;
         if (action == ExplorerAction.MinimizeWindow) return WindowState is not (WindowState.Minimized or WindowState.FullScreen);
+        if (action == ExplorerAction.FillWindow) return !IsEditing && CanArrangeCurrentWindow();
         if (action == ExplorerAction.ToggleFullScreen) return true;
         if (action == ExplorerAction.CycleWindows) return (App.Windows?.Windows.Count ?? 0) > 1;
         if (action == ExplorerAction.NewTab) return vm.NewTabCommand.CanExecute(null);

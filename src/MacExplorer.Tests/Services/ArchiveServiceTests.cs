@@ -40,7 +40,7 @@ public class ArchiveServiceTests
         };
         var service = CreateService(directory, runner);
 
-        var info = await service.ListAsync(archive);
+        var info = await service.ListAsync(archive, TestContext.Current.CancellationToken);
 
         Assert.Equal(2, info.Entries.Count);
         Assert.True(info.Entries[0].IsDirectory);
@@ -58,7 +58,7 @@ public class ArchiveServiceTests
         var runner = new RecordingRunner();
         var service = CreateService(directory, runner);
 
-        await service.ExtractAsync(archive, new[] { "folder/report.txt" }, destination, false);
+        await service.ExtractAsync(archive, new[] { "folder/report.txt" }, destination, false, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Contains("-aos", runner.Arguments!);
         Assert.Contains($"-o{destination}", runner.Arguments!);
@@ -75,7 +75,7 @@ public class ArchiveServiceTests
         var service = CreateService(directory, runner);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.ExtractAsync(archive, new[] { "../escape.txt" }, directory.Folder("output"), false));
+            service.ExtractAsync(archive, new[] { "../escape.txt" }, directory.Folder("output"), false, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Null(runner.Arguments);
     }
 
@@ -89,17 +89,17 @@ public class ArchiveServiceTests
         var runner = new RecordingRunner();
         var service = CreateService(directory, runner);
 
-        await service.CreateAsync(archive, new[] { source }, ArchiveFormat.SevenZip);
+        await service.CreateAsync(archive, new[] { source }, ArchiveFormat.SevenZip, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal("a", runner.Arguments![0]);
 
-        await service.AddAsync(archive, new[] { source });
+        await service.AddAsync(archive, new[] { source }, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal("a", runner.Arguments![0]);
 
-        await service.UpdateAsync(archive, new[] { source });
+        await service.UpdateAsync(archive, new[] { source }, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal("u", runner.Arguments![0]);
 
         File.WriteAllBytes(archive, new byte[] { 1 });
-        await service.DeleteAsync(archive, new[] { "folder/report.txt" });
+        await service.DeleteAsync(archive, new[] { "folder/report.txt" }, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal("d", runner.Arguments![0]);
         Assert.Contains("folder/report.txt", runner.Arguments!);
     }
@@ -116,7 +116,7 @@ public class ArchiveServiceTests
         };
         var service = CreateService(directory, runner);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.ListAsync(archive));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.ListAsync(archive, TestContext.Current.CancellationToken));
 
         Assert.Contains("Cannot open archive", error.Message);
     }

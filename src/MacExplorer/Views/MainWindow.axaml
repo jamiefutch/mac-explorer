@@ -34,9 +34,6 @@
       <Setter Property="Width" Value="18" />
       <Setter Property="Height" Value="18" />
       <Setter Property="Stretch" Value="Uniform" />
-      <Setter Property="StrokeThickness" Value="1.6" />
-      <Setter Property="StrokeLineCap" Value="Round" />
-      <Setter Property="StrokeJoin" Value="Round" />
     </Style>
     <Style Selector="Button:disabled Path.icon">
       <Setter Property="Opacity" Value="0.35" />
@@ -110,10 +107,10 @@
           <ComboBoxItem Content="Details" /><ComboBoxItem Content="List" /><ComboBoxItem Content="Icons" />
         </ComboBox>
         <Button x:Name="ThemeButton" Classes="command" ToolTip.Tip="Choose color theme" AutomationProperties.Name="Color theme">
-          <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconFile}" /><TextBlock Text="Theme" VerticalAlignment="Center" /></StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconTheme}" /><TextBlock Text="Theme" VerticalAlignment="Center" /></StackPanel>
         </Button>
         <Button Classes="command" Command="{Binding ToggleShowDotFilesCommand}" ToolTip.Tip="{x:Static controls:ExplorerUiHints.ToggleHiddenFiles}" AutomationProperties.Name="Toggle hidden files">
-          <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconFile}" /><TextBlock Text="Dot files" VerticalAlignment="Center" /></StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconDotFiles}" /><TextBlock Text="Dot files" VerticalAlignment="Center" /></StackPanel>
         </Button>
         <Button Classes="command" Command="{Binding ToggleDualPaneCommand}" ToolTip.Tip="Toggle second folder pane" AutomationProperties.Name="Toggle second folder pane">
           <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconDualPane}" /><TextBlock Text="Dual pane" VerticalAlignment="Center" /></StackPanel>
@@ -122,14 +119,14 @@
           <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconMessage}" /><TextBlock Text="Messages" VerticalAlignment="Center" /></StackPanel>
         </Button>
         <Button Classes="command" Command="{Binding ToggleLiveRefreshCommand}" ToolTip.Tip="Refresh automatically when this folder changes" AutomationProperties.Name="Toggle live refresh">
-          <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconRefresh}" /><TextBlock Text="Live" VerticalAlignment="Center" /></StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="7"><Path Classes="icon" Data="{StaticResource IconLive}" /><TextBlock Text="Live" VerticalAlignment="Center" /></StackPanel>
         </Button>
       </StackPanel>
       </ScrollViewer>
       <Border Grid.Column="1" BorderBrush="{DynamicResource ExplorerBorderBrush}" BorderThickness="1" CornerRadius="4"
               Background="{DynamicResource ExplorerSurfaceBrush}">
         <Grid ColumnDefinitions="Auto,*,Auto">
-          <Path Classes="icon" Data="{StaticResource IconSearch}" Stroke="{DynamicResource ExplorerMutedBrush}" Margin="10,0,2,0" />
+          <Path Classes="icon" Data="{StaticResource IconSearch}" Fill="{DynamicResource ExplorerMutedBrush}" Margin="10,0,2,0" />
           <TextBox x:Name="SearchTextBox" Grid.Column="1" Classes="search" Text="{Binding ActiveBrowser.SearchQuery, Mode=TwoWay}"
                    PlaceholderText="Search this folder" KeyDown="OnSearchKeyDown"
                    ToolTip.Tip="{x:Static controls:ExplorerUiHints.Search}" AutomationProperties.Name="Search this folder" />
@@ -171,7 +168,7 @@
         </ScrollViewer>
         <Button Grid.Column="1" Classes="nav" Command="{Binding NewTabCommand}" ToolTip.Tip="New tab"
                 AutomationProperties.Name="New tab">
-          <Path Classes="icon" Data="{StaticResource IconNewFolder}" Width="15" Height="15" />
+          <Path Classes="icon" Data="{StaticResource IconNewTab}" Width="15" Height="15" />
         </Button>
       </Grid>
     </Border>

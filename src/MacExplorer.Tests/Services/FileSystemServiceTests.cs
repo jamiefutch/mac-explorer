@@ -12,7 +12,7 @@ public class FileSystemServiceTests
     [Fact]
     public async Task GetFileSystemObjectsAsync_RejectsEmptyPathThroughPublicApi()
     {
-        await Assert.ThrowsAsync<ArgumentException>(() => new FileSystemService().GetFileSystemObjectsAsync(""));
+        await Assert.ThrowsAsync<ArgumentException>(() => new FileSystemService().GetFileSystemObjectsAsync("", TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -37,16 +37,16 @@ public class FileSystemServiceTests
         var renamed = Path.Combine(workspace, "renamed.txt");
 
         await service.CopyAsync(source, copied);
-        Assert.Equal("payload", await File.ReadAllTextAsync(copied));
+        Assert.Equal("payload", await File.ReadAllTextAsync(copied, TestContext.Current.CancellationToken));
         Assert.True(File.Exists(source));
 
         await service.MoveAsync(copied, moved);
         Assert.False(File.Exists(copied));
-        Assert.Equal("payload", await File.ReadAllTextAsync(moved));
+        Assert.Equal("payload", await File.ReadAllTextAsync(moved, TestContext.Current.CancellationToken));
 
         await service.RenameAsync(moved, Path.GetFileName(renamed));
         Assert.False(File.Exists(moved));
-        Assert.Equal("payload", await File.ReadAllTextAsync(renamed));
+        Assert.Equal("payload", await File.ReadAllTextAsync(renamed, TestContext.Current.CancellationToken));
 
         await service.DeleteAsync(renamed, permanently: true);
         Assert.False(File.Exists(renamed));
@@ -62,10 +62,10 @@ public class FileSystemServiceTests
         var target = Path.Combine(temp.Folder("dest"), "target.txt");
 
         await service.CopyAsync(source1, target);
-        Assert.Equal("payload 1", await File.ReadAllTextAsync(target));
+        Assert.Equal("payload 1", await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken));
 
         await service.CopyAsync(source2, target, overwrite: true);
-        Assert.Equal("payload 2", await File.ReadAllTextAsync(target));
+        Assert.Equal("payload 2", await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -88,7 +88,7 @@ public class FileSystemServiceTests
         var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var file = Path.Combine(root, "old.txt");
-        await File.WriteAllTextAsync(file, "test");
+        await File.WriteAllTextAsync(file, "test", TestContext.Current.CancellationToken);
         try
         {
             var service = new FileSystemService();
@@ -119,7 +119,7 @@ public class FileSystemServiceTests
         await service.MoveAsync(source, destination);
         Assert.Equal(1, moves);
         Assert.False(Directory.Exists(source));
-        Assert.Equal("payload", await File.ReadAllTextAsync(Path.Combine(destination, "nested", "keep.txt")));
+        Assert.Equal("payload", await File.ReadAllTextAsync(Path.Combine(destination, "nested", "keep.txt"), TestContext.Current.CancellationToken));
     }
 
     [Theory]
@@ -136,7 +136,7 @@ public class FileSystemServiceTests
         var error = new IOException("not cross-device", errorCode);
         var service = new FileSystemService((_, _) => throw error);
         Assert.Same(error, await Assert.ThrowsAsync<IOException>(() => service.MoveAsync(source, destination)));
-        Assert.Equal("payload", await File.ReadAllTextAsync(original));
+        Assert.Equal("payload", await File.ReadAllTextAsync(original, TestContext.Current.CancellationToken));
         Assert.False(Directory.Exists(destination));
     }
 
@@ -150,8 +150,8 @@ public class FileSystemServiceTests
         var existing = temp.File("destination/keep.txt", "destination");
         var service = new FileSystemService((_, _) => throw new IOException("cross-device", CrossDeviceError));
         await Assert.ThrowsAsync<IOException>(() => service.MoveAsync(source, destination));
-        Assert.Equal("source", await File.ReadAllTextAsync(original));
-        Assert.Equal("destination", await File.ReadAllTextAsync(existing));
+        Assert.Equal("source", await File.ReadAllTextAsync(original, TestContext.Current.CancellationToken));
+        Assert.Equal("destination", await File.ReadAllTextAsync(existing, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -172,7 +172,7 @@ public class FileSystemServiceTests
         Assert.Contains("simulated incomplete copy failure", error.Message);
         Assert.True(Directory.Exists(destination), "The fallback reached the recursive copy stage.");
         Assert.True(Directory.Exists(source));
-        Assert.Equal("payload", await File.ReadAllTextAsync(original));
+        Assert.Equal("payload", await File.ReadAllTextAsync(original, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -207,13 +207,13 @@ public class FileSystemServiceTests
         var fileLinkInfo = new FileInfo(destFileLink);
         Assert.True((fileLinkInfo.Attributes & FileAttributes.ReparsePoint) != 0);
         Assert.Equal(targetFile, fileLinkInfo.LinkTarget);
-        Assert.Equal("target content", await File.ReadAllTextAsync(destFileLink));
+        Assert.Equal("target content", await File.ReadAllTextAsync(destFileLink, TestContext.Current.CancellationToken));
 
         Assert.True(Directory.Exists(destDirLink));
         var dirLinkInfo = new DirectoryInfo(destDirLink);
         Assert.True((dirLinkInfo.Attributes & FileAttributes.ReparsePoint) != 0);
         Assert.Equal(targetDir, dirLinkInfo.LinkTarget);
-        Assert.Equal("inside target dir", await File.ReadAllTextAsync(Path.Combine(destDirLink, "inside.txt")));
+        Assert.Equal("inside target dir", await File.ReadAllTextAsync(Path.Combine(destDirLink, "inside.txt"), TestContext.Current.CancellationToken));
 
         var brokenLinkInfo = new FileInfo(destBrokenLink);
         Assert.True((brokenLinkInfo.Attributes & FileAttributes.ReparsePoint) != 0);

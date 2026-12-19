@@ -31,7 +31,7 @@ public sealed class ExplorerIconConverter : IValueConverter
             "Music" => "IconMusic",
             "Movies" => "IconVideo",
             "iCloud Drive" => "IconCloud",
-            "Documents" => "IconFile",
+            "Documents" => "IconDocuments",
             _ => "IconFolder"
         };
         return Icons.Value.TryGetResource(key, null, out var resource) ? resource as Geometry : null;

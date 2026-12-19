@@ -280,8 +280,8 @@ public class MainWindowTests
             window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             Dispatcher.UIThread.RunJobs();
             Assert.True(selector.IsKeyboardFocusWithin);
-            window.KeyPressQwerty(PhysicalKey.F, primary);
-            window.KeyReleaseQwerty(PhysicalKey.F, primary);
+            window.KeyPressQwerty(PhysicalKey.S, primary);
+            window.KeyReleaseQwerty(PhysicalKey.S, primary);
             Assert.True(search.IsFocused);
             window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
@@ -672,6 +672,66 @@ public class MainWindowTests
         finally
         {
             themes.Select("system");
+            window.Close();
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ThemeListSupportsUpDownNavigationAndEnterCommit()
+    {
+        var fixture = new ExplorerFixture();
+        var browser = fixture.Browser();
+        await browser.NavigateToAsync(fixture.Root);
+        var directory = Directory.CreateTempSubdirectory("MacExplorer-theme-nav-");
+        var themes = new ThemeService(Application.Current!, new ExplorerLocations(), new SettingsService(directory.FullName),
+            directory.FullName, enableLocalGhosttyDiscovery: false);
+        App.Themes = themes;
+        var vm = new MainWindowViewModel(browser, new SidebarViewModel(), Mock.Of<IDualPaneService>(), browser, fixture.Browser());
+        var window = new MainWindow(vm);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            window.OpenThemeMenu();
+            Dispatcher.UIThread.RunJobs();
+
+            var filterBox = window.ThemeFilterBox!;
+            var listBox = window.ThemeListBox!;
+            Assert.True(listBox.ItemCount >= 3);
+            Assert.Equal(0, listBox.SelectedIndex);
+
+            filterBox.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Down });
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1, listBox.SelectedIndex);
+
+            filterBox.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Down });
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(2, listBox.SelectedIndex);
+
+            filterBox.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Up });
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1, listBox.SelectedIndex);
+
+            listBox.Focus();
+            Dispatcher.UIThread.RunJobs();
+            listBox.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Down });
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(2, listBox.SelectedIndex);
+
+            listBox.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Up });
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1, listBox.SelectedIndex);
+
+            var expectedId = themes.Catalog[0].Id;
+            listBox.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(expectedId, themes.SelectedId);
+        }
+        finally
+        {
+            themes.Select("system");
+            App.Themes = null;
             window.Close();
             directory.Delete(recursive: true);
         }

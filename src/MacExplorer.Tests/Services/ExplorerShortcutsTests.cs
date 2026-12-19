@@ -22,7 +22,7 @@ public class ExplorerShortcutsTests
     [InlineData(Key.Enter, KeyModifiers.Alt, ExplorerAction.Properties)]
     [InlineData(Key.F10, KeyModifiers.Shift, ExplorerAction.ContextMenu)]
     [InlineData(Key.E, KeyModifiers.Control, ExplorerAction.FocusSearch)]
-    [InlineData(Key.F, KeyModifiers.Control, ExplorerAction.FocusSearch)]
+    [InlineData(Key.S, KeyModifiers.Control, ExplorerAction.FocusSearch)]
     [InlineData(Key.N, KeyModifiers.Control, ExplorerAction.NewWindow)]
     [InlineData(Key.Left, KeyModifiers.Alt, ExplorerAction.Back)]
     [InlineData(Key.Right, KeyModifiers.Alt, ExplorerAction.Forward)]
@@ -130,6 +130,8 @@ public class ExplorerShortcutsTests
             Assert.Equal(ExplorerAction.CycleWindows, cycle);
             Assert.True(ExplorerShortcuts.TryResolve(new KeyEventArgs { Key = Key.Oem3, KeyModifiers = KeyModifiers.Meta }, out var cycleAlias));
             Assert.Equal(ExplorerAction.CycleWindows, cycleAlias);
+            Assert.True(ExplorerShortcuts.TryResolve(new KeyEventArgs { Key = Key.F, KeyModifiers = KeyModifiers.Control }, out var fill));
+            Assert.Equal(ExplorerAction.FillWindow, fill);
         }
         else
         {
@@ -138,5 +140,49 @@ public class ExplorerShortcutsTests
             Assert.True(ExplorerShortcuts.TryResolve(new KeyEventArgs { Key = Key.F11, KeyModifiers = KeyModifiers.None }, out var fullScreen));
             Assert.Equal(ExplorerAction.ToggleFullScreen, fullScreen);
         }
+    }
+
+    [Theory]
+    [InlineData(ExplorerAction.FillWindow, "🌐⌃F")]
+    [InlineData(ExplorerAction.CenterWindow, "🌐⌃C")]
+    [InlineData(ExplorerAction.ReturnWindowSize, "🌐⌃R")]
+    [InlineData(ExplorerAction.TileLeft, "🌐⌃←")]
+    [InlineData(ExplorerAction.TileRight, "🌐⌃→")]
+    [InlineData(ExplorerAction.TileTop, "🌐⌃↑")]
+    [InlineData(ExplorerAction.TileBottom, "🌐⌃↓")]
+    [InlineData(ExplorerAction.ArrangeLeftRight, "🌐⌃⇧←")]
+    [InlineData(ExplorerAction.ArrangeRightLeft, "🌐⌃⇧→")]
+    [InlineData(ExplorerAction.ArrangeTopBottom, "🌐⌃⇧↑")]
+    [InlineData(ExplorerAction.ArrangeBottomTop, "🌐⌃⇧↓")]
+    public void WindowMenuActionsAreGlobalAndHaveFinderHintsOnMac(ExplorerAction action, string macHint)
+    {
+        Assert.True(ExplorerShortcuts.IsGlobal(action));
+        var expected = ExplorerShortcuts.IsMacOS ? macHint : string.Empty;
+        Assert.Equal(expected, ExplorerShortcuts.GetHint(action));
+    }
+
+    [Fact]
+    public void MacWindowMenuShortcutHelperDefinesExactFinderKeyEquivalents()
+    {
+        var ctrlFn = MacExplorer.Services.MacWindowMenuShortcutHelper.ModifierControl
+            | MacExplorer.Services.MacWindowMenuShortcutHelper.ModifierFunction;
+        var ctrlFnShift = ctrlFn | MacExplorer.Services.MacWindowMenuShortcutHelper.ModifierShift;
+
+        Assert.Equal(1UL << 23, MacExplorer.Services.MacWindowMenuShortcutHelper.ModifierFunction);
+        Assert.Equal(("f", ctrlFn), MacExplorer.Services.MacWindowMenuShortcutHelper.WindowItemShortcuts["Fill"]);
+        Assert.Equal(("c", ctrlFn), MacExplorer.Services.MacWindowMenuShortcutHelper.WindowItemShortcuts["Center"]);
+
+        var moveResize = MacExplorer.Services.MacWindowMenuShortcutHelper.MoveAndResizeShortcuts;
+        Assert.Equal(("\uF702", ctrlFn), moveResize["Left"]);
+        Assert.Equal(("\uF703", ctrlFn), moveResize["Right"]);
+        Assert.Equal(("\uF700", ctrlFn), moveResize["Top"]);
+        Assert.Equal(("\uF701", ctrlFn), moveResize["Bottom"]);
+        Assert.Equal(("\uF702", ctrlFnShift), moveResize["Left & Right"]);
+        Assert.Equal(("\uF703", ctrlFnShift), moveResize["Right & Left"]);
+        Assert.Equal(("\uF700", ctrlFnShift), moveResize["Top & Bottom"]);
+        Assert.Equal(("\uF701", ctrlFnShift), moveResize["Bottom & Top"]);
+        Assert.Equal(("r", ctrlFn), moveResize["Return to Previous Size"]);
+
+        _ = MacExplorer.Services.MacWindowMenuShortcutHelper.TryApplyFinderWindowShortcuts();
     }
 }

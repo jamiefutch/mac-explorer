@@ -177,7 +177,7 @@ File operations target the focused folder pane rather than text editors. Address
 | Action | Shortcut (macOS) | Shortcut (Windows) |
 | --- | --- | --- |
 | Address entry | `⌘L` or `Alt+D` | `Ctrl+L` or `Alt+D` |
-| Search focus | `⌘E` or `⌘F` | `Ctrl+E` or `Ctrl+F` |
+| Search focus | `⌘S` or `⌘E` | `Ctrl+S` or `Ctrl+E` |
 | Back | `⌘[` or `Alt+Left` | `Alt+Left` |
 | Forward | `⌘]` or `Alt+Right` | `Alt+Right` |
 | Up one folder | `⌘Up` or `Alt+Up` | `Alt+Up` or `Backspace` |
