@@ -12,7 +12,8 @@ public enum ExplorerAction
     FocusAddress, FocusSearch, Back, Forward, Up, Refresh, Copy, Cut, Paste,
     SelectAll, Rename, NewFolder, Open, Delete, PermanentDelete, Undo, Redo,
     NewTab, CloseTab, NextTab, PreviousTab, NewWindow, Properties, ContextMenu,
-    ToggleHiddenFiles, ToggleStatusMessages, ClearMessages, ToggleQuickAccess
+    ToggleHiddenFiles, ToggleStatusMessages, ClearMessages, ToggleQuickAccess,
+    MinimizeWindow, ToggleFullScreen, CycleWindows
 }
 
 /// <summary>One exact-modifier shortcut catalog for execution and visible hints.</summary>
@@ -41,7 +42,10 @@ public static class ExplorerShortcuts
         ["ToggleHiddenFiles"] = IsMacOS ? "⌘⇧." : "Ctrl+H",
         ["ToggleStatusMessages"] = IsMacOS ? "⌘⇧M" : "Ctrl+Shift+M",
         ["ToggleQuickAccess"] = IsMacOS ? "⌘⇧E" : "Ctrl+Shift+E",
-        ["ClearMessages"] = "Esc"
+        ["ClearMessages"] = "Esc",
+        ["MinimizeWindow"] = IsMacOS ? "⌘M" : string.Empty,
+        ["ToggleFullScreen"] = IsMacOS ? "⌃⌘F" : "F11",
+        ["CycleWindows"] = IsMacOS ? "⌘`" : string.Empty
     };
 
     public static string GetHint(string action) => Hints.TryGetValue(action, out var hint) ? hint : string.Empty;
@@ -88,6 +92,11 @@ public static class ExplorerShortcuts
             ExplorerAction.ToggleStatusMessages => new KeyGesture(Key.M, PrimaryModifiers | KeyModifiers.Shift),
             ExplorerAction.ToggleQuickAccess => new KeyGesture(Key.E, PrimaryModifiers | KeyModifiers.Shift),
             ExplorerAction.ClearMessages => new KeyGesture(Key.Escape),
+            ExplorerAction.MinimizeWindow => IsMacOS ? new KeyGesture(Key.M, KeyModifiers.Meta) : null,
+            ExplorerAction.ToggleFullScreen => IsMacOS
+                ? new KeyGesture(Key.F, KeyModifiers.Control | KeyModifiers.Meta)
+                : new KeyGesture(Key.F11),
+            ExplorerAction.CycleWindows => IsMacOS ? new KeyGesture(Key.OemTilde, KeyModifiers.Meta) : null,
             _ => null
         };
     }
@@ -99,6 +108,16 @@ public static class ExplorerShortcuts
         var primary = modifiers == KeyModifiers.Control || IsMacOS && modifiers == KeyModifiers.Meta;
         var primaryShift = modifiers == (KeyModifiers.Control | KeyModifiers.Shift)
             || IsMacOS && modifiers == (KeyModifiers.Meta | KeyModifiers.Shift);
+        if (IsMacOS && modifiers == (KeyModifiers.Control | KeyModifiers.Meta) && e.Key == Key.F)
+        {
+            action = ExplorerAction.ToggleFullScreen;
+            return true;
+        }
+        if (IsMacOS && modifiers == KeyModifiers.Meta && e.Key is Key.OemTilde or Key.Oem3)
+        {
+            action = ExplorerAction.CycleWindows;
+            return true;
+        }
         if (primary)
         {
             ExplorerAction? mapped = e.Key switch
@@ -109,6 +128,7 @@ public static class ExplorerShortcuts
                 Key.A => ExplorerAction.SelectAll, Key.Z => ExplorerAction.Undo,
                 Key.T => ExplorerAction.NewTab, Key.W => ExplorerAction.CloseTab,
                 Key.N => ExplorerAction.NewWindow,
+                Key.M when IsMacOS && modifiers == KeyModifiers.Meta => ExplorerAction.MinimizeWindow,
                 Key.O => ExplorerAction.Open,
                 Key.Down when IsMacOS => ExplorerAction.Open,
                 Key.Up when IsMacOS => ExplorerAction.Up,
@@ -183,6 +203,7 @@ public static class ExplorerShortcuts
         ExplorerAction? plain = e.Key switch
         {
             Key.F5 => ExplorerAction.Refresh, Key.F2 => ExplorerAction.Rename,
+            Key.F11 when !IsMacOS => ExplorerAction.ToggleFullScreen,
             Key.Enter => ExplorerAction.Open, Key.Delete when !IsMacOS => ExplorerAction.Delete,
             Key.Back => ExplorerAction.Up, Key.Escape => ExplorerAction.ClearMessages, _ => null
         };
@@ -194,7 +215,8 @@ public static class ExplorerShortcuts
     public static bool IsGlobal(ExplorerAction action) => action is ExplorerAction.FocusAddress or ExplorerAction.FocusSearch
         or ExplorerAction.Refresh or ExplorerAction.NewTab or ExplorerAction.CloseTab or ExplorerAction.NextTab
         or ExplorerAction.PreviousTab or ExplorerAction.NewWindow or ExplorerAction.ToggleHiddenFiles
-        or ExplorerAction.ToggleStatusMessages or ExplorerAction.ToggleQuickAccess;
+        or ExplorerAction.ToggleStatusMessages or ExplorerAction.ToggleQuickAccess
+        or ExplorerAction.MinimizeWindow or ExplorerAction.ToggleFullScreen or ExplorerAction.CycleWindows;
 
     public static async Task ExecuteAsync(ICommand command, object? parameter = null)
     {

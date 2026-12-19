@@ -22,9 +22,9 @@ public class ThemeServiceTests
         {
             var path = System.IO.Path.Combine(dir, "themes.json");
             File.WriteAllText(path, "[]");
-            var service = new ThemeService(Application.Current!, new ExplorerLocations(), new SettingsService(dir), dir);
+            var service = new ThemeService(Application.Current!, new ExplorerLocations(), new SettingsService(dir), dir, enableLocalGhosttyDiscovery: false);
             Assert.Equal("[]", File.ReadAllText(path));
-            Assert.Equal(41, service.Themes.Count);
+            Assert.Equal(RexThemes.Create().Count + GhosttyThemes.BuiltInCount, service.Themes.Count);
             var custom = new ThemeDefinition
             {
                 Id = "rex-abyssal-trench", Name = "Abyssal Trench", Base = "Dark",
@@ -40,7 +40,7 @@ public class ThemeServiceTests
             var contents = JsonSerializer.Serialize(new[] { custom });
             File.WriteAllText(path, contents);
             service.Reload();
-            Assert.Equal(41, service.Themes.Count);
+            Assert.Equal(RexThemes.Create().Count + GhosttyThemes.BuiltInCount, service.Themes.Count);
             service.Select(custom.Id);
             Assert.Equal(Color.Parse("#123456"), ((SolidColorBrush)Application.Current!.Resources["ExplorerChromeBrush"]!).Color);
             Assert.Equal(Color.Parse("#0A141D"), ((SolidColorBrush)Application.Current.Resources["ExplorerSurfaceBrush"]!).Color);
@@ -100,7 +100,7 @@ public class ThemeServiceTests
             var store = new SettingsService(dir);
             var path = System.IO.Path.Combine(dir, "themes.json");
             File.WriteAllText(path, "broken");
-            var service = new ThemeService(Application.Current!, settings, store, dir);
+            var service = new ThemeService(Application.Current!, settings, store, dir, enableLocalGhosttyDiscovery: false);
             Assert.Equal("custom", settings.ThemeId);
             store.Save(settings);
             Assert.Equal("custom", store.Load(new ExplorerLocations()).ThemeId);
@@ -124,7 +124,7 @@ public class ThemeServiceTests
         try
         {
             var store = new SettingsService(dir);
-            var service = new ThemeService(Application.Current!, new ExplorerLocations(), store, dir);
+            var service = new ThemeService(Application.Current!, new ExplorerLocations(), store, dir, enableLocalGhosttyDiscovery: false);
             service.Select("dark-plus");
             File.Delete(System.IO.Path.Combine(dir, "config.json"));
             Directory.CreateDirectory(System.IO.Path.Combine(dir, "config.json"));
@@ -134,7 +134,7 @@ public class ThemeServiceTests
             service.Reload();
             Assert.NotNull(service.Error);
             Assert.Equal("dark-plus", service.SelectedId);
-            Assert.Equal(45, service.Themes.Count);
+            Assert.Equal(4 + RexThemes.Create().Count + GhosttyThemes.BuiltInCount, service.Themes.Count);
             Assert.Equal(0, changes);
             Directory.Delete(System.IO.Path.Combine(dir, "config.json"));
             service.Reload();
@@ -154,9 +154,9 @@ public class ThemeServiceTests
         {
             var settings = new ExplorerLocations();
             var store = new SettingsService(dir);
-            var service = new ThemeService(Application.Current!, settings, store, dir);
+            var service = new ThemeService(Application.Current!, settings, store, dir, enableLocalGhosttyDiscovery: false);
             Assert.True(File.Exists(service.Path));
-            Assert.Equal(45, service.Themes.Count);
+            Assert.Equal(4 + RexThemes.Create().Count + GhosttyThemes.BuiltInCount, service.Themes.Count);
             service.Select("dark-modern");
             Assert.Equal("dark-modern", store.Load(new ExplorerLocations()).ThemeId);
             Assert.Equal(Color.Parse("#1F1F1F"), ((SolidColorBrush)Application.Current!.Resources["ExplorerChromeBrush"]!).Color);
@@ -174,13 +174,13 @@ public class ThemeServiceTests
         try
         {
             var settings = new ExplorerLocations();
-            var service = new ThemeService(Application.Current!, settings, new SettingsService(dir), dir);
+            var service = new ThemeService(Application.Current!, settings, new SettingsService(dir), dir, enableLocalGhosttyDiscovery: false);
             service.Select("dark-plus");
             File.WriteAllText(service.Path, "not json");
             service.Reload();
             Assert.NotNull(service.Error);
             Assert.Equal("dark-plus", service.SelectedId);
-            Assert.Equal(45, service.Themes.Count);
+            Assert.Equal(4 + RexThemes.Create().Count + GhosttyThemes.BuiltInCount, service.Themes.Count);
             File.WriteAllText(service.Path, JsonSerializer.Serialize(service.Themes.Where(t => t.Id != "dark-plus")));
             service.Reload();
             Assert.Null(service.Error);
@@ -314,10 +314,10 @@ public class ThemeServiceTests
         {
             var path = System.IO.Path.Combine(dir, "themes.json");
             File.WriteAllText(path, "broken");
-            var service = new ThemeService(Application.Current!, new ExplorerLocations(), new SettingsService(dir), dir);
+            var service = new ThemeService(Application.Current!, new ExplorerLocations(), new SettingsService(dir), dir, enableLocalGhosttyDiscovery: false);
             Assert.NotNull(service.TakeStartupError());
             Assert.Equal("broken", File.ReadAllText(path));
-            Assert.Equal(45, service.Themes.Count);
+            Assert.Equal(4 + RexThemes.Create().Count + GhosttyThemes.BuiltInCount, service.Themes.Count);
         }
         finally { Directory.Delete(dir, true); }
     }

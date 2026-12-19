@@ -22,6 +22,12 @@ public static class MacApplicationIconHelper
     {
         if (_iconSet) return true;
         if (!OperatingSystem.IsMacOS()) return false;
+        if (!ShouldOverrideDockIcon(AppContext.BaseDirectory))
+        {
+            Log.Information("Running inside a packaged app bundle with native icon resources; skipping Dock icon override.");
+            _iconSet = true;
+            return true;
+        }
 
         try
         {
@@ -134,6 +140,26 @@ public static class MacApplicationIconHelper
             Log.Error(ex, "Failed to set macOS application icon.");
             return false;
         }
+    }
+
+    /// <summary>
+    /// Returns false when running inside a packaged macOS .app bundle that already supplies
+    /// native icon resources (Assets.car or MacExplorer.icns) in Contents/Resources, so macOS
+    /// can render adaptive / Liquid Glass icons without being overridden by a flat NSImage.
+    /// </summary>
+    internal static bool ShouldOverrideDockIcon(string baseDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(baseDirectory)) return true;
+
+        var trimmed = Path.TrimEndingDirectorySeparator(baseDirectory);
+        const string macOsSuffix = ".app/Contents/MacOS";
+        var normalized = trimmed.Replace('\\', '/');
+        if (!normalized.EndsWith(macOsSuffix, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        var resourcesDir = Path.GetFullPath(Path.Combine(trimmed, "..", "Resources"));
+        return !File.Exists(Path.Combine(resourcesDir, "Assets.car"))
+            && !File.Exists(Path.Combine(resourcesDir, "MacExplorer.icns"));
     }
 
     private static byte[]? LoadIconBytes()

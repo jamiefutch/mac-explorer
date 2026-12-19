@@ -8,7 +8,7 @@
     <RootNamespace>MacExplorer</RootNamespace>
     <Product>Mac Explorer</Product>
     <Title>Mac Explorer</Title>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
   </PropertyGroup>
 
   <ItemGroup>
@@ -28,6 +28,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="MacExplorer.Tests" />
     <Compile Update="**\*.axaml.cs" />
-    <AvaloniaResource Include="Assets/**" />
+    <AvaloniaResource Include="Assets/**" Exclude="Assets/AppIcon/**;Assets/Assets.car" />
   </ItemGroup>
 </Project>

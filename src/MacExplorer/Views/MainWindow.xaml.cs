@@ -30,13 +30,30 @@ public partial class MainWindow : Window
     private FileBrowserViewModel? _leftBrowserSubscription;
     private FileBrowserViewModel? _rightBrowserSubscription;
     private NativeMenuItem? _dualPaneMenu;
-    private ContextMenu? _themeMenuControl;
-    private readonly List<(MenuItem Item, string Id)> _themeMenuItems = new();
+    private Flyout? _themeFlyout;
+    private TextBox? _themeFilterBox;
+    private ListBox? _themeListBox;
+    private readonly List<ThemePickerItem> _allThemePickerItems = new();
     private bool _themeMenuReady;
+    private bool _themeSelecting;
     private NativeMenuItem? _statusMessagesMenu;
     private NativeMenuItem? _liveRefreshMenu;
+    private NativeMenuItem? _minimizeMenu;
+    private NativeMenuItem? _fullScreenMenu;
+    private NativeMenuItem? _prevTabMenu;
+    private NativeMenuItem? _nextTabMenu;
+    private NativeMenuItem? _moveTabToWindowMenu;
+    private NativeMenuItem? _bringAllToFrontMenu;
+    private NativeMenu? _windowMenu;
+    private int _windowListStartIndex;
     private readonly List<NativeMenuItem> _viewItems = new();
     private readonly Dictionary<string, NativeMenuItem> _columnItems = new(StringComparer.Ordinal);
+
+    private sealed record ThemePickerItem(string Id, string Name, string Group, bool IsSelected)
+    {
+        public string DisplayLabel => IsSelected ? $"✓  {Name}" : $"     {Name}";
+        public string GroupLabel => Group;
+    }
 
     public MainWindow()
     {
@@ -62,6 +79,19 @@ public partial class MainWindow : Window
         Activated += OnWindowActivated;
         CreateNativeMenus();
         BuildThemeMenu();
+        PropertyChanged += OnWindowPropertyChanged;
+        if (App.Windows is { } windows)
+        {
+            windows.Register(this);
+            windows.Changed += OnWindowRegistryChanged;
+            RebuildWindowListMenu();
+        }
+        Closed += (_, _) =>
+        {
+            PropertyChanged -= OnWindowPropertyChanged;
+            if (App.Windows is { } w)
+                w.Changed -= OnWindowRegistryChanged;
+        };
         if (App.Themes is { } themes)
         {
             themes.Changed += OnThemesChanged;
@@ -340,6 +370,9 @@ public partial class MainWindow : Window
             if (vm.CanCreateNewWindow) new MainWindow(vm.CreateNewWindowViewModel()).Show();
             return;
         }
+        if (action == ExplorerAction.MinimizeWindow) { WindowRegistryService.Minimize(this); return; }
+        if (action == ExplorerAction.ToggleFullScreen) { WindowRegistryService.ToggleFullScreen(this); return; }
+        if (action == ExplorerAction.CycleWindows) { App.Windows?.CycleWindows(this); return; }
         if (action == ExplorerAction.ContextMenu) { (FocusedPane ?? ActivePane)?.OpenSelectionContextMenu(); return; }
         if (!ExplorerShortcuts.IsGlobal(action))
         {
@@ -512,7 +545,85 @@ public partial class MainWindow : Window
         view.Items.Add(ActionMenu("Clear Messages", ExplorerAction.ClearMessages));
         view.Items.Add(ActionMenu("Refresh", ExplorerAction.Refresh));
         root.Items.Add(new NativeMenuItem("View") { Menu = view });
+
+        _windowMenu = new NativeMenu();
+        _minimizeMenu = ActionMenu("Minimize", ExplorerAction.MinimizeWindow);
+        _windowMenu.Items.Add(_minimizeMenu);
+        _windowMenu.Items.Add(MenuItem("Zoom", () => { WindowRegistryService.ToggleZoom(this); return Task.CompletedTask; }));
+        _fullScreenMenu = ActionMenu(FullScreenMenuLabel(), ExplorerAction.ToggleFullScreen);
+        _windowMenu.Items.Add(_fullScreenMenu);
+        _windowMenu.Items.Add(new NativeMenuItemSeparator());
+        _prevTabMenu = ActionMenu("Show Previous Tab", ExplorerAction.PreviousTab);
+        _windowMenu.Items.Add(_prevTabMenu);
+        _nextTabMenu = ActionMenu("Show Next Tab", ExplorerAction.NextTab);
+        _windowMenu.Items.Add(_nextTabMenu);
+        _moveTabToWindowMenu = MenuItem("Move Tab to New Window", () =>
+        {
+            MoveActiveTabToNewWindow();
+            return Task.CompletedTask;
+        }, () => ViewModel?.CanMoveActiveTabToNewWindow == true);
+        _windowMenu.Items.Add(_moveTabToWindowMenu);
+        _windowMenu.Items.Add(new NativeMenuItemSeparator());
+        _bringAllToFrontMenu = MenuItem("Bring All to Front", () =>
+        {
+            App.Windows?.BringAllToFront();
+            return Task.CompletedTask;
+        }, () => (App.Windows?.Windows.Count ?? 0) > 0);
+        _windowMenu.Items.Add(_bringAllToFrontMenu);
+        _windowMenu.Items.Add(new NativeMenuItemSeparator());
+        _windowListStartIndex = _windowMenu.Items.Count;
+        root.Items.Add(new NativeMenuItem("Window") { Menu = _windowMenu });
+
         NativeMenu.SetMenu(this, root);
+    }
+
+    private string FullScreenMenuLabel() =>
+        WindowState == WindowState.FullScreen ? "Exit Full Screen" : "Enter Full Screen";
+
+    private void OnWindowPropertyChanged(object? sender, Avalonia.AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == WindowStateProperty)
+            UpdateMenuState();
+    }
+
+    private void OnWindowRegistryChanged(object? sender, EventArgs e)
+    {
+        RebuildWindowListMenu();
+        UpdateMenuState();
+    }
+
+    private void RebuildWindowListMenu()
+    {
+        if (_windowMenu is null) return;
+        while (_windowMenu.Items.Count > _windowListStartIndex)
+            _windowMenu.Items.RemoveAt(_windowMenu.Items.Count - 1);
+
+        var windows = App.Windows?.Windows;
+        if (windows is null || windows.Count == 0) return;
+
+        var active = App.Windows?.ActiveWindow;
+        foreach (var win in windows)
+        {
+            var title = string.IsNullOrWhiteSpace(win.Title) ? "Mac Explorer" : win.Title;
+            var target = win;
+            var item = MenuItem(title, () =>
+            {
+                App.Windows?.Activate(target);
+                return Task.CompletedTask;
+            });
+            item.ToggleType = MenuItemToggleType.CheckBox;
+            item.IsChecked = ReferenceEquals(target, active);
+            _windowMenu.Items.Add(item);
+        }
+    }
+
+    private void MoveActiveTabToNewWindow()
+    {
+        if (ViewModel is not { CanMoveActiveTabToNewWindow: true } vm) return;
+        var nextVm = vm.CreateViewModelForActiveTab();
+        var nextWindow = new MainWindow(nextVm);
+        nextWindow.Show();
+        vm.CloseActiveTab();
     }
 
     private void OnThemesChanged(object? sender, EventArgs e) => UpdateThemeChecks();
@@ -520,93 +631,241 @@ public partial class MainWindow : Window
 
     private void BuildThemeMenu()
     {
-        _themeMenuControl = new ContextMenu();
-        _themeMenuControl.Opened += (_, _) =>
+        _themeFilterBox = new TextBox
+        {
+            PlaceholderText = "Filter themes…",
+            Margin = new Avalonia.Thickness(0, 0, 0, 6)
+        };
+        AutomationProperties.SetName(_themeFilterBox, "Filter color themes");
+        _themeFilterBox.TextChanged += (_, _) => ApplyThemeFilter();
+        _themeFilterBox.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Down && _themeListBox is { ItemCount: > 0 })
+            {
+                e.Handled = true;
+                _themeListBox.Focus();
+                if (_themeListBox.SelectedIndex < 0) _themeListBox.SelectedIndex = 0;
+            }
+            else if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                _themeFlyout?.Hide();
+            }
+        };
+
+        _themeListBox = new ListBox
+        {
+            MaxHeight = 360,
+            MinWidth = 280,
+            BorderThickness = new Avalonia.Thickness(0),
+            Background = Avalonia.Media.Brushes.Transparent
+        };
+        AutomationProperties.SetName(_themeListBox, "Color themes");
+        _themeListBox.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<ThemePickerItem>((item, _) =>
+        {
+            var grid = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+                ColumnSpacing = 12,
+                Margin = new Avalonia.Thickness(4, 2)
+            };
+            var nameText = new TextBlock
+            {
+                Text = item?.DisplayLabel ?? string.Empty,
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis
+            };
+            var groupText = new TextBlock
+            {
+                Text = item?.GroupLabel ?? string.Empty,
+                FontSize = 11,
+                Opacity = 0.65,
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
+            };
+            Grid.SetColumn(groupText, 1);
+            grid.Children.Add(nameText);
+            grid.Children.Add(groupText);
+            grid.PointerEntered += (_, _) =>
+            {
+                if (_themeMenuReady && item is not null)
+                    App.Themes?.Preview(item.Id);
+            };
+            return grid;
+        });
+        _themeListBox.SelectionChanged += (_, _) =>
+        {
+            if (!_themeMenuReady || _themeSelecting) return;
+            if (_themeListBox.SelectedItem is ThemePickerItem item)
+                App.Themes?.Preview(item.Id);
+        };
+        _themeListBox.Tapped += (_, e) =>
+        {
+            if (e.Source is not Avalonia.Visual visual) return;
+            var listItem = visual.GetVisualAncestors().Prepend(visual).OfType<ListBoxItem>().FirstOrDefault();
+            if (listItem?.DataContext is ThemePickerItem item)
+            {
+                e.Handled = true;
+                CommitThemeSelection(item.Id);
+            }
+        };
+        _themeListBox.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter && _themeListBox.SelectedItem is ThemePickerItem item)
+            {
+                e.Handled = true;
+                CommitThemeSelection(item.Id);
+            }
+            else if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                _themeFlyout?.Hide();
+            }
+        };
+
+        var editButton = new Button { Content = "Edit Themes…", Padding = new Avalonia.Thickness(8, 4) };
+        editButton.PointerEntered += (_, _) => App.Themes?.CancelPreview();
+        editButton.Click += async (_, _) =>
+        {
+            _themeFlyout?.Hide();
+            if (App.Themes is { } themes)
+                await RunGuardedAsync(() => new ShellOpenService().OpenAsync(themes.Path));
+        };
+        var reloadButton = new Button { Content = "Reload Themes", Padding = new Avalonia.Thickness(8, 4) };
+        reloadButton.PointerEntered += (_, _) => App.Themes?.CancelPreview();
+        reloadButton.Click += async (_, _) =>
+        {
+            if (App.Themes is not { } themes) return;
+            await RunGuardedAsync(async () =>
+            {
+                themes.Reload();
+                if (themes.Error is { } error) await _dialogs.ShowMessageAsync("Could not load themes", error);
+            });
+        };
+
+        var footer = new StackPanel
+        {
+            Orientation = Avalonia.Layout.Orientation.Horizontal,
+            Spacing = 6,
+            Margin = new Avalonia.Thickness(0, 6, 0, 0),
+            Children = { editButton, reloadButton }
+        };
+
+        var content = new DockPanel
+        {
+            MinWidth = 300,
+            Children =
+            {
+                _themeFilterBox,
+                footer,
+                _themeListBox
+            }
+        };
+        DockPanel.SetDock(_themeFilterBox, Avalonia.Controls.Dock.Top);
+        DockPanel.SetDock(footer, Avalonia.Controls.Dock.Bottom);
+
+        _themeFlyout = new Flyout { Content = content };
+        _themeFlyout.Opened += (_, _) =>
         {
             _themeMenuReady = false;
-            Dispatcher.UIThread.Post(() => _themeMenuReady = true, DispatcherPriority.Input);
+            _themeFilterBox.Text = string.Empty;
+            ApplyThemeFilter();
+            Dispatcher.UIThread.Post(() =>
+            {
+                _themeMenuReady = true;
+                _themeFilterBox.Focus();
+            }, DispatcherPriority.Input);
         };
-        _themeMenuControl.Closed += (_, _) =>
+        _themeFlyout.Closed += (_, _) =>
         {
             _themeMenuReady = false;
             App.Themes?.CancelPreview();
         };
-        _themeMenuControl.PointerExited += (_, _) => Dispatcher.UIThread.Post(() =>
-        {
-            if (_themeMenuControl is { IsPointerOver: false }) App.Themes?.CancelPreview();
-        });
+
         if (this.FindControl<Button>("ThemeButton") is { } button)
             button.Click += OnThemeButtonClick;
         RebuildThemeItems();
     }
 
+    private void CommitThemeSelection(string id)
+    {
+        if (App.Themes is not { } themes) return;
+        _themeSelecting = true;
+        try
+        {
+            themes.Select(id);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Error(ex, "Unable to select theme {ThemeId}", id);
+            if (ViewModel is { } vm) vm.ActiveBrowser.StatusMessage = $"Could not save theme selection: {ex.Message}";
+        }
+        finally
+        {
+            _themeSelecting = false;
+        }
+        UpdateThemeChecks();
+        _themeFlyout?.Hide();
+    }
+
     private void OnThemeButtonClick(object? sender, RoutedEventArgs e)
     {
-        if (_themeMenuControl is null || sender is not Control control) return;
-        if (_themeMenuControl.IsOpen) _themeMenuControl.Close();
-        else _themeMenuControl.Open(control);
+        if (_themeFlyout is null || sender is not Control control) return;
+        if (_themeFlyout.IsOpen) _themeFlyout.Hide();
+        else _themeFlyout.ShowAt(control);
     }
 
     private void OpenThemeMenu()
     {
-        if (_themeMenuControl is null || this.FindControl<Button>("ThemeButton") is not { } button) return;
-        _themeMenuControl.Open(button);
+        if (_themeFlyout is null || this.FindControl<Button>("ThemeButton") is not { } button) return;
+        _themeFlyout.ShowAt(button);
     }
 
     private void RebuildThemeItems()
     {
-        if (_themeMenuControl is null || App.Themes is not { } themes) return;
-        _themeMenuControl.Items.Clear();
-        _themeMenuItems.Clear();
-        void AddTheme(string id, string name)
+        if (App.Themes is not { } themes) return;
+        _allThemePickerItems.Clear();
+        _allThemePickerItems.Add(new ThemePickerItem("system", "System", "System",
+            string.Equals(themes.SelectedId, "system", StringComparison.OrdinalIgnoreCase)));
+        foreach (var entry in themes.Catalog)
         {
-            var item = new MenuItem
-            {
-                Header = name,
-                ToggleType = MenuItemToggleType.Radio,
-                GroupName = "ColorTheme",
-                IsChecked = string.Equals(themes.SelectedId, id, StringComparison.OrdinalIgnoreCase)
-            };
-            AutomationProperties.SetName(item, name);
-            item.PointerEntered += (_, _) => themes.Preview(id);
-            item.GotFocus += (_, _) => { if (_themeMenuReady) themes.Preview(id); };
-            item.Click += (_, _) =>
-            {
-                try { themes.Select(id); }
-                catch (Exception ex)
-                {
-                    Serilog.Log.Error(ex, "Unable to select theme {ThemeId}", id);
-                    if (ViewModel is { } vm) vm.ActiveBrowser.StatusMessage = $"Could not save theme selection: {ex.Message}";
-                }
-                UpdateThemeChecks();
-            };
-            _themeMenuItems.Add((item, id));
-            _themeMenuControl.Items.Add(item);
+            _allThemePickerItems.Add(new ThemePickerItem(entry.Id, entry.Name, entry.Group,
+                string.Equals(themes.SelectedId, entry.Id, StringComparison.OrdinalIgnoreCase)));
         }
-        AddTheme("system", "System");
-        foreach (var theme in themes.Themes) AddTheme(theme.Id, theme.Name);
-        _themeMenuControl.Items.Add(new Separator());
-        var edit = new MenuItem { Header = "Edit Themes…" };
-        edit.PointerEntered += (_, _) => themes.CancelPreview();
-        edit.GotFocus += (_, _) => themes.CancelPreview();
-        edit.Click += async (_, _) => await RunGuardedAsync(() => new ShellOpenService().OpenAsync(themes.Path));
-        _themeMenuControl.Items.Add(edit);
-        var reload = new MenuItem { Header = "Reload Themes" };
-        reload.PointerEntered += (_, _) => themes.CancelPreview();
-        reload.GotFocus += (_, _) => themes.CancelPreview();
-        reload.Click += async (_, _) => await RunGuardedAsync(async () =>
+        ApplyThemeFilter();
+    }
+
+    private void ApplyThemeFilter()
+    {
+        if (_themeListBox is null) return;
+        var query = _themeFilterBox?.Text?.Trim();
+        var filtered = string.IsNullOrWhiteSpace(query)
+            ? _allThemePickerItems
+            : _allThemePickerItems
+                .Where(item => item.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                    || item.Group.Contains(query, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        _themeSelecting = true;
+        try
         {
-            themes.Reload();
-            if (themes.Error is { } error) await _dialogs.ShowMessageAsync("Could not load themes", error);
-        });
-        _themeMenuControl.Items.Add(reload);
+            _themeListBox.ItemsSource = filtered;
+        }
+        finally
+        {
+            _themeSelecting = false;
+        }
     }
 
     private void UpdateThemeChecks()
     {
         if (App.Themes is not { } themes) return;
-        foreach (var (item, id) in _themeMenuItems)
-            item.IsChecked = string.Equals(themes.SelectedId, id, StringComparison.OrdinalIgnoreCase);
+        for (var i = 0; i < _allThemePickerItems.Count; i++)
+        {
+            var entry = _allThemePickerItems[i];
+            var selected = string.Equals(themes.SelectedId, entry.Id, StringComparison.OrdinalIgnoreCase);
+            if (entry.IsSelected != selected)
+                _allThemePickerItems[i] = entry with { IsSelected = selected };
+        }
+        ApplyThemeFilter();
     }
 
     private NativeMenuItem MenuItem(string label, Func<Task> execute, Func<bool>? canExecute = null)
@@ -625,6 +884,9 @@ public partial class MainWindow : Window
     {
         if (ViewModel is not { } vm) return false;
         if (action == ExplorerAction.NewWindow) return vm.CanCreateNewWindow;
+        if (action == ExplorerAction.MinimizeWindow) return WindowState is not (WindowState.Minimized or WindowState.FullScreen);
+        if (action == ExplorerAction.ToggleFullScreen) return true;
+        if (action == ExplorerAction.CycleWindows) return (App.Windows?.Windows.Count ?? 0) > 1;
         if (action == ExplorerAction.NewTab) return vm.NewTabCommand.CanExecute(null);
         if (action == ExplorerAction.CloseTab) return true;
         if (action is ExplorerAction.NextTab or ExplorerAction.PreviousTab) return vm.Tabs.Count > 1;
@@ -650,6 +912,7 @@ public partial class MainWindow : Window
         if (_dualPaneMenu is not null) _dualPaneMenu.IsChecked = ViewModel?.IsDualPaneVisible == true;
         if (_statusMessagesMenu is not null) _statusMessagesMenu.IsChecked = ViewModel?.ShowStatusMessages == true;
         if (_liveRefreshMenu is not null) _liveRefreshMenu.IsChecked = ViewModel?.LiveRefreshEnabled == true;
+        if (_fullScreenMenu is not null) _fullScreenMenu.Header = FullScreenMenuLabel();
         for (var i = 0; i < _viewItems.Count; i++) _viewItems[i].IsChecked = ViewModel?.ViewModeIndex == i;
         var visibleColumns = ViewModel?.VisibleColumns;
         foreach (var (id, item) in _columnItems) item.IsChecked = visibleColumns?.Contains(id) == true;

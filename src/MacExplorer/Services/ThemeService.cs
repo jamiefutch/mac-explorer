@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Avalonia;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
@@ -16,8 +17,12 @@ public sealed class ThemeDefinition
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Base { get; set; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public string Group { get; set; } = "";
     public Dictionary<string, string> Colors { get; set; } = new();
 }
+
+public sealed record ThemeCatalogEntry(string Id, string Name, string Group);
 
 public sealed class ThemeService
 {
@@ -25,12 +30,16 @@ public sealed class ThemeService
     private readonly Application _app;
     private readonly ExplorerLocations _settings;
     private readonly SettingsService _storage;
+    private readonly bool _enableLocalGhosttyDiscovery;
+    private readonly IReadOnlyList<string>? _ghosttySearchDirectories;
     private readonly StyleInclude _rexStyles = new(new Uri("avares://MacExplorer/"))
     {
         Source = new Uri("avares://MacExplorer/Styles/RexControls.axaml")
     };
     private readonly HashSet<string> _appliedResources = new();
     private readonly Dictionary<string, PreparedTheme> _prepared = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, GhosttyThemeSource> _localGhosttySources = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, ThemeDefinition?> _localGhosttyCache = new(StringComparer.OrdinalIgnoreCase);
     private const int PreviewIntervalMs = 60;
     private string? _previewId;
     private int _previewToken;
@@ -41,6 +50,7 @@ public sealed class ThemeService
     private sealed record PreparedTheme(Dictionary<string, object> Resources, ThemeVariant Variant, bool Rex);
     public string Path { get; }
     public IReadOnlyList<ThemeDefinition> Themes { get; private set; } = AllDefaults();
+    public IReadOnlyList<ThemeCatalogEntry> Catalog { get; private set; } = Array.Empty<ThemeCatalogEntry>();
     public string SelectedId => _settings.ThemeId;
     public string EffectiveId => _previewId ?? SelectedId;
     public bool IsPreviewing => _previewId is not null;
@@ -50,23 +60,56 @@ public sealed class ThemeService
     public event EventHandler? Reloaded;
     public string? TakeStartupError() { var error = Error; Error = null; return error; }
 
-    public ThemeService(Application app, ExplorerLocations settings, SettingsService storage, string? directory = null)
+    public ThemeService(
+        Application app,
+        ExplorerLocations settings,
+        SettingsService storage,
+        string? directory = null,
+        bool enableLocalGhosttyDiscovery = true,
+        IEnumerable<string>? ghosttySearchDirectories = null)
     {
-        _app = app; _settings = settings; _storage = storage;
+        _app = app;
+        _settings = settings;
+        _storage = storage;
+        _enableLocalGhosttyDiscovery = enableLocalGhosttyDiscovery;
+        _ghosttySearchDirectories = ghosttySearchDirectories?.ToList();
         Path = System.IO.Path.Combine(directory ?? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MacExplorer"), "themes.json");
         try
         {
             if (!File.Exists(Path)) File.WriteAllText(Path, JsonSerializer.Serialize(Defaults(), new JsonSerializerOptions { WriteIndented = true }));
             Reload();
         }
-        catch (Exception ex) { Error = ex.Message; Apply(); }
+        catch (Exception ex)
+        {
+            Error = ex.Message;
+            RebuildCatalog();
+            Apply();
+        }
     }
+
+    public ThemeDefinition? ResolveTheme(string id)
+    {
+        if (string.Equals(id, "system", StringComparison.OrdinalIgnoreCase)) return null;
+        var materialized = Themes.FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (materialized is not null) return materialized;
+        if (!_localGhosttySources.TryGetValue(id, out var source)) return null;
+        if (_localGhosttyCache.TryGetValue(id, out var cached)) return cached;
+        var loaded = GhosttyThemes.LoadFromSource(source);
+        _localGhosttyCache[id] = loaded;
+        return loaded;
+    }
+
+    private bool HasTheme(string id) =>
+        string.Equals(id, "system", StringComparison.OrdinalIgnoreCase)
+        || Themes.Any(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase))
+        || _localGhosttySources.ContainsKey(id);
 
     public void Reload()
     {
         CancelPreviewInternal();
         _previewId = null;
         _prepared.Clear();
+        _localGhosttyCache.Clear();
         try
         {
             var themes = JsonSerializer.Deserialize<List<ThemeDefinition>>(File.ReadAllText(Path)) ?? throw new FormatException("Expected a list of themes.");
@@ -77,16 +120,40 @@ public sealed class ThemeService
                 if (string.IsNullOrWhiteSpace(theme.Id) || theme.Id.Equals("system", StringComparison.OrdinalIgnoreCase) || !ids.Add(theme.Id) || string.IsNullOrWhiteSpace(theme.Name) || (theme.Base != "Light" && theme.Base != "Dark") || theme.Colors is null)
                     throw new FormatException("Each theme needs a unique ID, name, and Light or Dark base.");
                 foreach (var key in Keys)
-                    if (!theme.Colors.TryGetValue(key, out var value) || !Color.TryParse(value, out _)) throw new FormatException($"Theme '{theme.Name}' needs a valid {key} color.");
-                if (RexThemes.IsImported(theme.Id))
+                    if (!theme.Colors.TryGetValue(key, out var value) || !Color.TryParse(value, out _))
+                        throw new FormatException($"Theme '{theme.Name}' needs a valid {key} color.");
+                if (RexThemes.IsImported(theme.Id) || GhosttyThemes.IsGhostty(theme.Id))
                     foreach (var (key, value) in theme.Colors)
-                        if (RexThemes.IsColorRole(key) && !Color.TryParse(value, out _))
+                        if ((RexThemes.IsColorRole(key) || GhosttyThemes.IsColorRole(key)) && !Color.TryParse(value, out _))
                             throw new FormatException($"Theme '{theme.Name}' needs a valid {key} color.");
             }
-            themes = themes.Select(RexThemes.Resolve).ToList();
+            themes = themes.Select(theme =>
+            {
+                if (RexThemes.IsImported(theme.Id)) return RexThemes.Resolve(theme);
+                if (GhosttyThemes.IsGhostty(theme.Id)) return GhosttyThemes.Resolve(theme);
+                return theme;
+            }).ToList();
+
             var userIds = new HashSet<string>(themes.Select(t => t.Id), StringComparer.OrdinalIgnoreCase);
             themes.AddRange(RexThemes.Create().Where(t => !userIds.Contains(t.Id)));
-            if (SelectedId != "system" && !themes.Any(t => t.Id == SelectedId))
+            var knownIds = new HashSet<string>(themes.Select(t => t.Id), StringComparer.OrdinalIgnoreCase);
+            themes.AddRange(GhosttyThemes.CreateBuiltIn().Where(t => !knownIds.Contains(t.Id)));
+
+            _localGhosttySources.Clear();
+            if (_enableLocalGhosttyDiscovery)
+            {
+                var allKnown = new HashSet<string>(themes.Select(t => t.Id), StringComparer.OrdinalIgnoreCase);
+                foreach (var source in GhosttyThemes.DiscoverLocalThemes(_ghosttySearchDirectories))
+                {
+                    if (allKnown.Contains(source.Id)) continue;
+                    _localGhosttySources[source.Id] = source;
+                }
+            }
+
+            var selectedExists = string.Equals(SelectedId, "system", StringComparison.OrdinalIgnoreCase)
+                || themes.Any(t => string.Equals(t.Id, SelectedId, StringComparison.OrdinalIgnoreCase))
+                || _localGhosttySources.ContainsKey(SelectedId);
+            if (!selectedExists)
             {
                 var previous = _settings.ThemeId;
                 _settings.ThemeId = "system";
@@ -94,16 +161,42 @@ public sealed class ThemeService
                 catch { _settings.ThemeId = previous; throw; }
             }
             Themes = themes;
+            RebuildCatalog();
             Error = null;
             Apply(); Changed?.Invoke(this, EventArgs.Empty); Reloaded?.Invoke(this, EventArgs.Empty);
         }
-        catch (Exception ex) { Error = ex.Message; _prepared.Clear(); Apply(); }
+        catch (Exception ex)
+        {
+            Error = ex.Message;
+            _prepared.Clear();
+            RebuildCatalog();
+            Apply();
+        }
+    }
+
+    private void RebuildCatalog()
+    {
+        var entries = new List<ThemeCatalogEntry>(Themes.Count + _localGhosttySources.Count);
+        foreach (var theme in Themes)
+        {
+            var group = !string.IsNullOrWhiteSpace(theme.Group)
+                ? theme.Group
+                : RexThemes.IsImported(theme.Id)
+                    ? "Rex"
+                    : GhosttyThemes.IsGhostty(theme.Id)
+                        ? GhosttyThemes.BuiltInGroup
+                        : "Standard";
+            entries.Add(new ThemeCatalogEntry(theme.Id, theme.Name, group));
+        }
+        foreach (var source in _localGhosttySources.Values.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
+            entries.Add(new ThemeCatalogEntry(source.Id, source.Name, source.Group));
+        Catalog = entries;
     }
 
     /// <summary>Temporarily apply a theme for preview without persisting or raising Changed.</summary>
     public void Preview(string id)
     {
-        if (id != "system" && !Themes.Any(t => t.Id == id)) return;
+        if (!HasTheme(id)) return;
         if (string.Equals(id, _previewId, StringComparison.OrdinalIgnoreCase)) return;
         if (string.Equals(id, SelectedId, StringComparison.OrdinalIgnoreCase))
         {
@@ -156,7 +249,7 @@ public sealed class ThemeService
 
     public void Select(string id)
     {
-        if (id != "system" && !Themes.Any(t => t.Id == id)) return;
+        if (!HasTheme(id)) return;
         CancelPreviewInternal();
         _previewId = null;
         var previous = _settings.ThemeId;
@@ -174,7 +267,7 @@ public sealed class ThemeService
     private void Apply()
     {
         var id = EffectiveId;
-        var theme = id == "system" ? null : Themes.FirstOrDefault(t => t.Id == id);
+        var theme = ResolveTheme(id);
         var prepared = GetPrepared(id, theme);
 
         foreach (var key in _appliedResources)
@@ -210,16 +303,16 @@ public sealed class ThemeService
     {
         if (_prepared.TryGetValue(id, out var cached)) return cached;
         var resources = new Dictionary<string, object>();
-        var rex = theme is not null && RexThemes.IsImported(theme.Id);
+        var fullPalette = theme is not null && GhosttyThemes.HasAllFullPaletteRoles(theme);
         if (theme is not null)
         {
             resources["SystemAccentColor"] = Color.Parse(theme.Colors["Accent"]);
             foreach (var key in Keys)
                 resources["Explorer" + key + "Brush"] = new SolidColorBrush(Color.Parse(theme.Colors[key]));
-            if (rex) RexControlResources.Add(theme, resources);
+            if (fullPalette) RexControlResources.Add(theme, resources);
         }
         var variant = theme is null ? ThemeVariant.Default : theme.Base == "Dark" ? ThemeVariant.Dark : ThemeVariant.Light;
-        var prepared = new PreparedTheme(resources, variant, rex);
+        var prepared = new PreparedTheme(resources, variant, fullPalette);
         _prepared[id] = prepared;
         return prepared;
     }
@@ -228,6 +321,7 @@ public sealed class ThemeService
     {
         var themes = Defaults();
         themes.AddRange(RexThemes.Create());
+        themes.AddRange(GhosttyThemes.CreateBuiltIn());
         return themes;
     }
 

@@ -609,4 +609,71 @@ public class MainWindowTests
         }
         finally { window.Close(); }
     }
+
+    [AvaloniaFact]
+    public async Task NativeMenuIncludesWindowMenuAfterViewWithStandardItems()
+    {
+        var fixture = new ExplorerFixture();
+        var browser = fixture.Browser();
+        await browser.NavigateToAsync(fixture.Root);
+        var vm = new MainWindowViewModel(browser, new SidebarViewModel(), Mock.Of<IDualPaneService>(), browser, fixture.Browser());
+        var window = new MainWindow(vm);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var root = NativeMenu.GetMenu(window);
+            Assert.NotNull(root);
+            var headers = root!.Items.OfType<NativeMenuItem>().Select(i => i.Header).ToList();
+            var viewIdx = headers.IndexOf("View");
+            var windowIdx = headers.IndexOf("Window");
+            Assert.True(viewIdx >= 0 && windowIdx == viewIdx + 1, $"Expected Window menu right after View; got: {string.Join(", ", headers)}");
+
+            var windowMenu = root.Items.OfType<NativeMenuItem>().Single(i => i.Header == "Window").Menu;
+            Assert.NotNull(windowMenu);
+            var itemHeaders = windowMenu!.Items.OfType<NativeMenuItem>().Select(i => i.Header).ToList();
+            Assert.Contains("Minimize", itemHeaders);
+            Assert.Contains("Zoom", itemHeaders);
+            Assert.Contains("Enter Full Screen", itemHeaders);
+            Assert.Contains("Show Previous Tab", itemHeaders);
+            Assert.Contains("Show Next Tab", itemHeaders);
+            Assert.Contains("Move Tab to New Window", itemHeaders);
+            Assert.Contains("Bring All to Front", itemHeaders);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task GhosttyThemeAppliesToMainWindowControls()
+    {
+        var fixture = new ExplorerFixture();
+        var browser = fixture.Browser();
+        await browser.NavigateToAsync(fixture.Root);
+        var vm = new MainWindowViewModel(browser, new SidebarViewModel(), Mock.Of<IDualPaneService>(), browser, fixture.Browser());
+        var window = new MainWindow(vm);
+        var directory = Directory.CreateTempSubdirectory("MacExplorer-ghostty-");
+        var themes = new ThemeService(Application.Current!, new ExplorerLocations(), new SettingsService(directory.FullName),
+            directory.FullName, enableLocalGhosttyDiscovery: false);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            themes.Select("ghostty-catppuccin-mocha");
+            Dispatcher.UIThread.RunJobs();
+
+            var colors = themes.Themes.Single(t => t.Id == "ghostty-catppuccin-mocha").Colors;
+            Assert.Equal(Color.Parse(colors["Chrome"]), Assert.IsAssignableFrom<ISolidColorBrush>(window.Background).Color);
+            var details = window.FindControl<FolderPaneView>("LeftPane")!.FindControl<DataGrid>("Details")!;
+            Assert.Equal(Color.Parse(colors["Surface"]), Assert.IsAssignableFrom<ISolidColorBrush>(details.Background).Color);
+        }
+        finally
+        {
+            themes.Select("system");
+            window.Close();
+            directory.Delete(recursive: true);
+        }
+    }
 }

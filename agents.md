@@ -150,6 +150,10 @@ A native macOS file explorer application built with C# and Avalonia UI, designed
 - Implement auto-update via Sparkle framework integration
 - Create both DMG and ZIP distribution formats
 
+**Development Standards:**
+1. No code comments. 
+2. Create a post development implementation report.
+
 ## Gauntlet Agentic Method Review Process
 
 ### Phase 1: Architecture Review (ArchAgent) - Weekly/Milestone Reviews
