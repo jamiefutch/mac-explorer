@@ -111,14 +111,14 @@ public class FileTransferTests
         using var dir = new TemporaryDirectory();
         var browser = CreateBrowser(new FileSystemService());
         browser.LiveRefreshEnabled = true;
-        await browser.NavigateToAsync(dir.Path);
+        await browser.NavigateToAsync(dir.Path, TestContext.Current.CancellationToken);
         Assert.Empty(browser.Files);
 
         File.WriteAllText(Path.Combine(dir.Path, "appeared.txt"), "x");
 
         var deadline = DateTime.UtcNow.AddSeconds(5);
         while (browser.Files.Count == 0 && DateTime.UtcNow < deadline)
-            await Task.Delay(50);
+            await Task.Delay(50, TestContext.Current.CancellationToken);
 
         Assert.Contains(browser.Files, item => item.Name == "appeared.txt");
         browser.Dispose();

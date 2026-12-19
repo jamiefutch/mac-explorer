@@ -73,7 +73,7 @@ public class FolderPaneViewTests
             var thumbnail = icons.GetVisualDescendants().OfType<Image>().Single(image => image.IsVisible);
 
             Assert.IsType<Bitmap>(thumbnail.Source);
-            Assert.Single(icons.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Where(path => path.IsVisible));
+            Assert.Single(icons.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>(), path => path.IsVisible);
         }
         finally { window.Close(); }
     }

@@ -60,6 +60,7 @@ public partial class MainWindowViewModel : ViewModelBase
     public bool CanCreateNewWindow => _browserFactory is not null;
     public bool CanMoveActiveTabToNewWindow =>
         Tabs.Count > 1 && CanCreateNewWindow && !ActiveTab.LeftBrowser.IsBusy && !ActiveTab.RightBrowser.IsBusy;
+    public bool HasBusyTab => Tabs.Any(tab => tab.LeftBrowser.IsBusy || tab.RightBrowser.IsBusy);
     public bool IsDetailsView => ViewModeIndex == 0;
     public bool IsListView => ViewModeIndex == 1;
     public bool IsIconView => ViewModeIndex == 2;
@@ -279,6 +280,38 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         CloseTabCommand.NotifyCanExecuteChanged();
         NewTabCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanMoveActiveTabToNewWindow));
+        OnPropertyChanged(nameof(HasBusyTab));
+    }
+
+    public IReadOnlyList<ExplorerTabViewModel> DetachAllTabs()
+    {
+        var detached = Tabs.ToList();
+        foreach (var tab in detached)
+        {
+            DetachBrowser(tab.LeftBrowser, dispose: false);
+            DetachBrowser(tab.RightBrowser, dispose: false);
+        }
+        Tabs.Clear();
+        return detached;
+    }
+
+    public void AdoptTabs(IEnumerable<ExplorerTabViewModel> incomingTabs)
+    {
+        foreach (var tab in incomingTabs)
+        {
+            tab.IsActive = false;
+            if (_dialogs is not null)
+            {
+                tab.LeftBrowser.ConfigureDialogs(_dialogs);
+                tab.RightBrowser.ConfigureDialogs(_dialogs);
+            }
+            Tabs.Add(tab);
+            AttachBrowser(tab.LeftBrowser);
+            AttachBrowser(tab.RightBrowser);
+        }
+        OnPropertyChanged(nameof(CanMoveActiveTabToNewWindow));
+        OnPropertyChanged(nameof(HasBusyTab));
     }
 
     public bool CloseActiveTab()
@@ -343,6 +376,8 @@ public partial class MainWindowViewModel : ViewModelBase
         if (_browserSubscriptions.ContainsKey(browser)) return;
         PropertyChangedEventHandler propertyChanged = (_, args) =>
         {
+            if (args.PropertyName == nameof(FileBrowserViewModel.IsBusy))
+                OnPropertyChanged(nameof(HasBusyTab));
             if (browser != ActiveBrowser) return;
             if (args.PropertyName == nameof(FileBrowserViewModel.CurrentPath)) SynchronizeChrome();
             if (args.PropertyName == nameof(FileBrowserViewModel.SelectedItems)) OnPropertyChanged(nameof(SelectedFiles));
@@ -380,14 +415,14 @@ public partial class MainWindowViewModel : ViewModelBase
             new BrowserSubscriptions(propertyChanged, filesChanged, selectionChanged, operationCompleted));
     }
 
-    private void DetachBrowser(FileBrowserViewModel browser)
+    private void DetachBrowser(FileBrowserViewModel browser, bool dispose = true)
     {
         if (!_browserSubscriptions.Remove(browser, out var handlers)) return;
         browser.PropertyChanged -= handlers.PropertyChanged;
         browser.Files.CollectionChanged -= handlers.FilesChanged;
         browser.SelectedItems.CollectionChanged -= handlers.SelectionChanged;
         browser.FileOperationCompleted -= handlers.OperationCompleted;
-        browser.Dispose();
+        if (dispose) browser.Dispose();
     }
 
     private sealed record BrowserSubscriptions(PropertyChangedEventHandler PropertyChanged,

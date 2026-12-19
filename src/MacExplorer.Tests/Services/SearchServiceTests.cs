@@ -29,7 +29,7 @@ public class SearchServiceTests
         var testPath = Path.GetTempPath();
 
         // Act
-        var results = await _searchService.SearchAsync(string.Empty, testPath);
+        var results = await _searchService.SearchAsync(string.Empty, testPath, TestContext.Current.CancellationToken);
 
         // Assert
         Assert.NotNull(results);
@@ -70,12 +70,12 @@ public class SearchServiceTests
         fs.Setup(x => x.GetFileSystemObjectsAsync(child, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new UnauthorizedAccessException("blocked"));
         var search = new SearchService(fs.Object);
-        var result = Assert.IsType<SearchResults>(await search.SearchAsync("match", temp.Path));
+        var result = Assert.IsType<SearchResults>(await search.SearchAsync("match", temp.Path, TestContext.Current.CancellationToken));
         Assert.Equal(file, Assert.IsType<FileItem>(Assert.Single(result)).Path);
         Assert.Contains(child, Assert.Single(result.Warnings));
         fs.Setup(x => x.GetFileSystemObjectsAsync(temp.Path, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new UnauthorizedAccessException("root blocked"));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => search.SearchAsync("match", temp.Path));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => search.SearchAsync("match", temp.Path, TestContext.Current.CancellationToken));
     }
 
     [Fact]

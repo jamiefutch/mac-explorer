@@ -36,17 +36,17 @@ public class ClipboardServiceTests
         var source = temp.File("report.txt", "new content");
         var destination = temp.Folder("destination");
         var existing = Path.Combine(destination, "report.txt");
-        await File.WriteAllTextAsync(existing, "do not overwrite");
+        await File.WriteAllTextAsync(existing, "do not overwrite", TestContext.Current.CancellationToken);
         var service = new ClipboardService(new FileSystemService());
         await service.CopyAsync(new[] { source });
-        var first = Assert.Single((await service.PasteAsync(destination)).Items);
+        var first = Assert.Single((await service.PasteAsync(destination, TestContext.Current.CancellationToken)).Items);
         Assert.Equal(PasteItemStatus.Succeeded, first.Status);
         Assert.Equal(ClipboardOperation.Copy, first.Operation);
         Assert.Equal(source, first.SourcePath);
         Assert.Equal(Path.Combine(destination, "report 1.txt"), first.DestinationPath);
-        Assert.Equal("new content", await File.ReadAllTextAsync(first.DestinationPath));
-        Assert.Equal("do not overwrite", await File.ReadAllTextAsync(existing));
-        var second = Assert.Single((await service.PasteAsync(destination)).Items);
+        Assert.Equal("new content", await File.ReadAllTextAsync(first.DestinationPath, TestContext.Current.CancellationToken));
+        Assert.Equal("do not overwrite", await File.ReadAllTextAsync(existing, TestContext.Current.CancellationToken));
+        var second = Assert.Single((await service.PasteAsync(destination, TestContext.Current.CancellationToken)).Items);
         Assert.Equal(Path.Combine(destination, "report 2.txt"), second.DestinationPath);
         Assert.Equal(PasteItemStatus.Succeeded, second.Status);
         Assert.Equal(source, Assert.Single(await service.GetClipboardPathsAsync()));
@@ -64,17 +64,17 @@ public class ClipboardServiceTests
         await service.CutAsync(new[] { source, missing });
         var notifications = 0;
         service.ClipboardChanged += (_, _) => notifications++;
-        var result = await service.PasteAsync(destination);
+        var result = await service.PasteAsync(destination, TestContext.Current.CancellationToken);
         Assert.Collection(result.Items,
             item => { Assert.Equal(PasteItemStatus.Succeeded, item.Status); Assert.Equal(source, item.SourcePath); },
             item => { Assert.Equal(PasteItemStatus.Failed, item.Status); Assert.Equal(missing, item.SourcePath); Assert.False(string.IsNullOrWhiteSpace(item.Error)); });
         Assert.False(File.Exists(source));
-        Assert.Equal("good", await File.ReadAllTextAsync(Path.Combine(destination, "good.txt")));
+        Assert.Equal("good", await File.ReadAllTextAsync(Path.Combine(destination, "good.txt"), TestContext.Current.CancellationToken));
         Assert.Equal(missing, Assert.Single(await service.GetClipboardPathsAsync()));
         Assert.Equal(ClipboardOperation.Cut, service.GetClipboardOperation());
         Assert.Equal(1, notifications);
-        await File.WriteAllTextAsync(missing, "retry");
-        var retried = Assert.Single((await service.PasteAsync(destination)).Items);
+        await File.WriteAllTextAsync(missing, "retry", TestContext.Current.CancellationToken);
+        var retried = Assert.Single((await service.PasteAsync(destination, TestContext.Current.CancellationToken)).Items);
         Assert.Equal(PasteItemStatus.Succeeded, retried.Status);
         Assert.False(await service.HasClipboardDataAsync());
         Assert.Null(service.GetClipboardOperation());
@@ -88,7 +88,7 @@ public class ClipboardServiceTests
         var source = temp.File("same.txt");
         var service = new ClipboardService(new FileSystemService());
         await service.CutAsync(new[] { source });
-        var item = Assert.Single((await service.PasteAsync(temp.Path)).Items);
+        var item = Assert.Single((await service.PasteAsync(temp.Path, TestContext.Current.CancellationToken)).Items);
         Assert.Equal(PasteItemStatus.Skipped, item.Status);
         Assert.True(File.Exists(source));
         Assert.Equal(source, Assert.Single(await service.GetClipboardPathsAsync()));
@@ -103,16 +103,16 @@ public class ClipboardServiceTests
     {
         using var temp = new TemporaryDirectory();
         var source = temp.Folder("source");
-        await File.WriteAllTextAsync(Path.Combine(source, "keep.txt"), "safe");
+        await File.WriteAllTextAsync(Path.Combine(source, "keep.txt"), "safe", TestContext.Current.CancellationToken);
         var destination = descendant ? temp.Folder("source/child") : source;
         var service = new ClipboardService(new FileSystemService());
         if (cut) await service.CutAsync(new[] { source });
         else await service.CopyAsync(new[] { source });
-        var item = Assert.Single((await service.PasteAsync(destination)).Items);
+        var item = Assert.Single((await service.PasteAsync(destination, TestContext.Current.CancellationToken)).Items);
         Assert.Equal(PasteItemStatus.Failed, item.Status);
         Assert.False(string.IsNullOrWhiteSpace(item.Error));
         Assert.False(Directory.Exists(Path.Combine(destination, "source")));
-        Assert.Equal("safe", await File.ReadAllTextAsync(Path.Combine(source, "keep.txt")));
+        Assert.Equal("safe", await File.ReadAllTextAsync(Path.Combine(source, "keep.txt"), TestContext.Current.CancellationToken));
         Assert.Equal(source, Assert.Single(await service.GetClipboardPathsAsync()));
     }
 
@@ -123,7 +123,7 @@ public class ClipboardServiceTests
         var source = temp.Folder("source");
         var service = new ClipboardService(new FileSystemService());
         await service.CutAsync(new[] { source });
-        Assert.Equal(PasteItemStatus.Skipped, Assert.Single((await service.PasteAsync(source)).Items).Status);
+        Assert.Equal(PasteItemStatus.Skipped, Assert.Single((await service.PasteAsync(source, TestContext.Current.CancellationToken)).Items).Status);
         Assert.Empty(Directory.GetFileSystemEntries(source));
         Assert.Equal(source, Assert.Single(await service.GetClipboardPathsAsync()));
     }
@@ -172,9 +172,9 @@ public class ClipboardServiceTests
         Assert.Equal(external, Assert.Single(await service.GetClipboardPathsAsync()));
         Assert.Equal(ClipboardOperation.Copy, service.GetClipboardOperation());
 
-        var pasted = Assert.Single((await service.PasteAsync(destination)).Items);
+        var pasted = Assert.Single((await service.PasteAsync(destination, TestContext.Current.CancellationToken)).Items);
         Assert.Equal(PasteItemStatus.Succeeded, pasted.Status);
-        Assert.Equal("external", await File.ReadAllTextAsync(pasted.DestinationPath));
+        Assert.Equal("external", await File.ReadAllTextAsync(pasted.DestinationPath, TestContext.Current.CancellationToken));
         Assert.True(File.Exists(original));
 
         provider.Paths = Array.Empty<string>();
@@ -193,7 +193,7 @@ public class ClipboardServiceTests
         await service.CopyAsync(new[] { first, second });
         var progress = new RecordingProgress<PasteProgressEventArgs>();
 
-        var result = await service.PasteAsync(destination, progress: progress);
+        var result = await service.PasteAsync(destination, cancellationToken: TestContext.Current.CancellationToken, progress: progress);
 
         Assert.Equal(2, result.Items.Count);
         Assert.Collection(progress.Values,
@@ -211,7 +211,7 @@ public class ClipboardServiceTests
         var service = new ClipboardService(new FileSystemService(), provider);
         await service.CutAsync(new[] { source });
 
-        var result = await service.PasteAsync(destination);
+        var result = await service.PasteAsync(destination, TestContext.Current.CancellationToken);
 
         Assert.Equal(PasteItemStatus.Succeeded, Assert.Single(result.Items).Status);
         Assert.Empty(provider.Paths);
@@ -230,7 +230,7 @@ public class ClipboardServiceTests
         await service.CutAsync(new[] { source });
         provider.FailSet = true;
 
-        var result = await service.PasteAsync(destination);
+        var result = await service.PasteAsync(destination, TestContext.Current.CancellationToken);
 
         Assert.Equal(PasteItemStatus.Succeeded, Assert.Single(result.Items).Status);
         Assert.Equal("clipboard failed", result.ClipboardSyncError);
@@ -244,7 +244,7 @@ public class ClipboardServiceTests
         using var temp = new TemporaryDirectory();
         var realDir = temp.Folder("real");
         var sourceFolder = temp.Folder("real/folder-to-move");
-        await File.WriteAllTextAsync(Path.Combine(sourceFolder, "inside.txt"), "moved");
+        await File.WriteAllTextAsync(Path.Combine(sourceFolder, "inside.txt"), "moved", TestContext.Current.CancellationToken);
         var aliasDir = Path.Combine(temp.Path, "alias");
         Directory.CreateSymbolicLink(aliasDir, realDir);
         var aliasSourceFolder = Path.Combine(aliasDir, "folder-to-move");
@@ -257,12 +257,12 @@ public class ClipboardServiceTests
         Assert.Equal(aliasSourceFolder, Assert.Single(await service.GetClipboardPathsAsync()));
         Assert.Equal(ClipboardOperation.Cut, service.GetClipboardOperation());
 
-        var result = await service.PasteAsync(destination);
+        var result = await service.PasteAsync(destination, TestContext.Current.CancellationToken);
         var item = Assert.Single(result.Items);
         Assert.Equal(PasteItemStatus.Succeeded, item.Status);
         Assert.Equal(ClipboardOperation.Cut, item.Operation);
         Assert.False(Directory.Exists(sourceFolder));
-        Assert.Equal("moved", await File.ReadAllTextAsync(Path.Combine(destination, "folder-to-move", "inside.txt")));
+        Assert.Equal("moved", await File.ReadAllTextAsync(Path.Combine(destination, "folder-to-move", "inside.txt"), TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -270,7 +270,7 @@ public class ClipboardServiceTests
     {
         using var temp = new TemporaryDirectory();
         var targetDir = temp.Folder("targetDir");
-        await File.WriteAllTextAsync(Path.Combine(targetDir, "file.txt"), "hello");
+        await File.WriteAllTextAsync(Path.Combine(targetDir, "file.txt"), "hello", TestContext.Current.CancellationToken);
         var symlinkPath = Path.Combine(temp.Path, "ApplicationsLink");
         Directory.CreateSymbolicLink(symlinkPath, targetDir);
 
@@ -278,7 +278,7 @@ public class ClipboardServiceTests
         var service = new ClipboardService(new FileSystemService());
         await service.CopyAsync(new[] { symlinkPath });
 
-        var result = await service.PasteAsync(destination);
+        var result = await service.PasteAsync(destination, TestContext.Current.CancellationToken);
         var item = Assert.Single(result.Items);
         Assert.Equal(PasteItemStatus.Succeeded, item.Status);
         Assert.Null(item.Error);
@@ -288,7 +288,7 @@ public class ClipboardServiceTests
         var dirInfo = new DirectoryInfo(pastedLink);
         Assert.True((dirInfo.Attributes & FileAttributes.ReparsePoint) != 0);
         Assert.Equal(targetDir, dirInfo.LinkTarget);
-        Assert.Equal("hello", await File.ReadAllTextAsync(Path.Combine(pastedLink, "file.txt")));
+        Assert.Equal("hello", await File.ReadAllTextAsync(Path.Combine(pastedLink, "file.txt"), TestContext.Current.CancellationToken));
     }
 
     private sealed class CanonicalizingFileClipboardProvider : IFileClipboardProvider

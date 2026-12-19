@@ -16,12 +16,14 @@
     <Setter Property="Foreground" Value="{DynamicResource ExplorerMutedBrush}" />
   </Style>
   <Style Selector="Path.icon">
-    <Setter Property="Stroke" Value="{DynamicResource ExplorerTextBrush}" />
+    <Setter Property="Fill" Value="{DynamicResource ExplorerTextBrush}" />
+    <Setter Property="StrokeThickness" Value="0" />
   </Style>
   <Style Selector="Path.sidebarIcon, Path.fileIcon">
-    <Setter Property="Stroke" Value="{DynamicResource ExplorerMutedBrush}" />
+    <Setter Property="Fill" Value="{DynamicResource ExplorerMutedBrush}" />
+    <Setter Property="StrokeThickness" Value="0" />
   </Style>
   <Style Selector="Path.fileIcon.folder">
-    <Setter Property="Stroke" Value="{DynamicResource ExplorerFolderBrush}" />
+    <Setter Property="Fill" Value="{DynamicResource ExplorerFolderBrush}" />
   </Style>
 </Styles>

@@ -42,7 +42,7 @@ public class ExplorerDialogServiceTests
             var dialog = Assert.Single(owner.OwnedWindows);
             Dispatcher.UIThread.RunJobs();
             var buttons = dialog.GetVisualDescendants().OfType<Button>().ToArray();
-            var cancel = Assert.Single(buttons.Where(b => b.IsDefault));
+            var cancel = Assert.Single(buttons, b => b.IsDefault);
             Assert.Equal("Cancel", cancel.Content);
             Assert.True(cancel.IsCancel);
             Assert.False(buttons.Single(b => Equals(b.Content, "Delete permanently")).IsDefault);
@@ -69,7 +69,7 @@ public class ExplorerDialogServiceTests
             var input = Assert.Single(dialog.GetVisualDescendants().OfType<TextBox>());
             Assert.Equal(0, input.SelectionStart);
             Assert.Equal("report".Length, input.SelectionEnd);
-            Assert.Single(dialog.GetVisualDescendants().OfType<Button>().Where(b => b.IsDefault && Equals(b.Content, "Rename")));
+            Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), b => b.IsDefault && Equals(b.Content, "Rename"));
             dialog.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             Dispatcher.UIThread.RunJobs();
             Assert.True(pending.IsCompleted);
@@ -93,7 +93,7 @@ public class ExplorerDialogServiceTests
             Dispatcher.UIThread.RunJobs();
             var input = Assert.Single(dialog.GetVisualDescendants().OfType<TextBox>());
             input.Text = "../escape";
-            var accept = Assert.Single(dialog.GetVisualDescendants().OfType<Button>().Where(b => b.IsDefault));
+            var accept = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), b => b.IsDefault);
             accept.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();
             Assert.False(applied);

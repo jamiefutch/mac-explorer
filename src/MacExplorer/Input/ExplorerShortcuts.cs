@@ -13,7 +13,10 @@ public enum ExplorerAction
     SelectAll, Rename, NewFolder, Open, Delete, PermanentDelete, Undo, Redo,
     NewTab, CloseTab, NextTab, PreviousTab, NewWindow, Properties, ContextMenu,
     ToggleHiddenFiles, ToggleStatusMessages, ClearMessages, ToggleQuickAccess,
-    MinimizeWindow, ToggleFullScreen, CycleWindows
+    MinimizeWindow, ToggleFullScreen, CycleWindows,
+    FillWindow, CenterWindow, ReturnWindowSize,
+    TileLeft, TileRight, TileTop, TileBottom,
+    ArrangeLeftRight, ArrangeRightLeft, ArrangeTopBottom, ArrangeBottomTop
 }
 
 /// <summary>One exact-modifier shortcut catalog for execution and visible hints.</summary>
@@ -25,7 +28,7 @@ public static class ExplorerShortcuts
 
     public static IReadOnlyDictionary<string, string> Hints { get; } = new Dictionary<string, string>
     {
-        ["FocusAddress"] = $"{Primary}L / Alt+D", ["FocusSearch"] = $"{Primary}E / {Primary}F",
+        ["FocusAddress"] = $"{Primary}L / Alt+D", ["FocusSearch"] = $"{Primary}S / {Primary}E",
         ["Back"] = IsMacOS ? "⌘[ / Alt+Left" : "Alt+Left",
         ["Forward"] = IsMacOS ? "⌘] / Alt+Right" : "Alt+Right",
         ["Up"] = IsMacOS ? "⌘Up / Alt+Up" : "Alt+Up / Backspace",
@@ -45,7 +48,18 @@ public static class ExplorerShortcuts
         ["ClearMessages"] = "Esc",
         ["MinimizeWindow"] = IsMacOS ? "⌘M" : string.Empty,
         ["ToggleFullScreen"] = IsMacOS ? "⌃⌘F" : "F11",
-        ["CycleWindows"] = IsMacOS ? "⌘`" : string.Empty
+        ["CycleWindows"] = IsMacOS ? "⌘`" : string.Empty,
+        ["FillWindow"] = IsMacOS ? "🌐⌃F" : string.Empty,
+        ["CenterWindow"] = IsMacOS ? "🌐⌃C" : string.Empty,
+        ["ReturnWindowSize"] = IsMacOS ? "🌐⌃R" : string.Empty,
+        ["TileLeft"] = IsMacOS ? "🌐⌃←" : string.Empty,
+        ["TileRight"] = IsMacOS ? "🌐⌃→" : string.Empty,
+        ["TileTop"] = IsMacOS ? "🌐⌃↑" : string.Empty,
+        ["TileBottom"] = IsMacOS ? "🌐⌃↓" : string.Empty,
+        ["ArrangeLeftRight"] = IsMacOS ? "🌐⌃⇧←" : string.Empty,
+        ["ArrangeRightLeft"] = IsMacOS ? "🌐⌃⇧→" : string.Empty,
+        ["ArrangeTopBottom"] = IsMacOS ? "🌐⌃⇧↑" : string.Empty,
+        ["ArrangeBottomTop"] = IsMacOS ? "🌐⌃⇧↓" : string.Empty
     };
 
     public static string GetHint(string action) => Hints.TryGetValue(action, out var hint) ? hint : string.Empty;
@@ -57,7 +71,7 @@ public static class ExplorerShortcuts
         return action switch
         {
             ExplorerAction.FocusAddress => new KeyGesture(Key.L, primary),
-            ExplorerAction.FocusSearch => new KeyGesture(Key.E, primary),
+            ExplorerAction.FocusSearch => new KeyGesture(Key.S, primary),
             ExplorerAction.Back => new KeyGesture(Key.Left, KeyModifiers.Alt),
             ExplorerAction.Forward => new KeyGesture(Key.Right, KeyModifiers.Alt),
             ExplorerAction.Up => new KeyGesture(Key.Up, KeyModifiers.Alt),
@@ -118,12 +132,17 @@ public static class ExplorerShortcuts
             action = ExplorerAction.CycleWindows;
             return true;
         }
+        if (IsMacOS && modifiers == KeyModifiers.Control && e.Key == Key.F)
+        {
+            action = ExplorerAction.FillWindow;
+            return true;
+        }
         if (primary)
         {
             ExplorerAction? mapped = e.Key switch
             {
                 Key.L => ExplorerAction.FocusAddress,
-                Key.E or Key.F => ExplorerAction.FocusSearch,
+                Key.S or Key.E => ExplorerAction.FocusSearch,
                 Key.C => ExplorerAction.Copy, Key.X => ExplorerAction.Cut, Key.V => ExplorerAction.Paste,
                 Key.A => ExplorerAction.SelectAll, Key.Z => ExplorerAction.Undo,
                 Key.T => ExplorerAction.NewTab, Key.W => ExplorerAction.CloseTab,
@@ -216,7 +235,11 @@ public static class ExplorerShortcuts
         or ExplorerAction.Refresh or ExplorerAction.NewTab or ExplorerAction.CloseTab or ExplorerAction.NextTab
         or ExplorerAction.PreviousTab or ExplorerAction.NewWindow or ExplorerAction.ToggleHiddenFiles
         or ExplorerAction.ToggleStatusMessages or ExplorerAction.ToggleQuickAccess
-        or ExplorerAction.MinimizeWindow or ExplorerAction.ToggleFullScreen or ExplorerAction.CycleWindows;
+        or ExplorerAction.MinimizeWindow or ExplorerAction.ToggleFullScreen or ExplorerAction.CycleWindows
+        or ExplorerAction.FillWindow or ExplorerAction.CenterWindow or ExplorerAction.ReturnWindowSize
+        or ExplorerAction.TileLeft or ExplorerAction.TileRight or ExplorerAction.TileTop or ExplorerAction.TileBottom
+        or ExplorerAction.ArrangeLeftRight or ExplorerAction.ArrangeRightLeft
+        or ExplorerAction.ArrangeTopBottom or ExplorerAction.ArrangeBottomTop;
 
     public static async Task ExecuteAsync(ICommand command, object? parameter = null)
     {

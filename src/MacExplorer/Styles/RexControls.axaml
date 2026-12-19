@@ -50,7 +50,7 @@
     <Setter Property="Foreground" Value="{DynamicResource ExplorerOnSelectedBrush}" />
   </Style>
   <Style Selector="ListBox:focus-within ListBoxItem:selected Path.icon, ListBox:focus-within ListBoxItem:selected Path.fileIcon, DataGrid:focus-within DataGridRow:selected Path.fileIcon">
-    <Setter Property="Stroke" Value="{DynamicResource ExplorerOnSelectedBrush}" />
+    <Setter Property="Fill" Value="{DynamicResource ExplorerOnSelectedBrush}" />
   </Style>
 
   <Style Selector="ContextMenu">
