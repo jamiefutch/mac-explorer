@@ -10,9 +10,49 @@ A .NET 10 / Avalonia 12 desktop file-browser, with a Windows Explorer-inspired w
 
 AI tools were used to assist with some parts of the creation of Mac Explorer. The application was developed and reviewed by its human contributors, who remain responsible for its design, implementation, and release.
 
+## Keyboard shortcuts
+
+File operations target the focused folder pane rather than text editors. Address/search focus and navigation/refresh are window-global actions. On macOS the primary modifier is `⌘` (Cmd); Control aliases are also recognized.
+
+| Action | Shortcut (macOS) | Shortcut (Windows) |
+| --- | --- | --- |
+| Address entry | `⌘L` or `Alt+D` | `Ctrl+L` or `Alt+D` |
+| Search focus | `⌘S` or `⌘E` | `Ctrl+S` or `Ctrl+E` |
+| Back | `⌘[` or `Alt+Left` | `Alt+Left` |
+| Forward | `⌘]` or `Alt+Right` | `Alt+Right` |
+| Up one folder | `⌘Up` or `Alt+Up` | `Alt+Up` or `Backspace` |
+| Refresh | `⌘R` or `F5` | `F5` |
+| Copy / Cut / Paste | `⌘C` / `⌘X` / `⌘V` | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` |
+| Select all | `⌘A` | `Ctrl+A` |
+| Jump to item (type-ahead) | `A-Z`, `0-9` | `A-Z`, `0-9` |
+| Navigate items | `Up` / `Down` (or `Left` / `Right` in Icons) | `Up` / `Down` (or `Left` / `Right` in Icons) |
+| Range selection | `Shift + Up/Down` (`Shift + Left/Right`) | `Shift + Up/Down` (`Shift + Left/Right`) |
+| Toggle item selection | `Space` | `Space` |
+| First / last item | `Home` / `End` | `Home` / `End` |
+| New folder | `⌘⇧N` | `Ctrl+Shift+N` |
+| Rename | `F2` | `F2` |
+| Open | `Enter`, `⌘Down`, or `⌘O` | `Enter` |
+| Move to Recycle Bin / Trash | `⌘Backspace` | `Delete` |
+| Permanently delete (confirmation) | `⌘⇧Backspace` | `Shift+Delete` |
+| Undo / Redo | `⌘Z` / `⌘⇧Z` | `Ctrl+Z` / `Ctrl+Y` |
+| New / close tab | `⌘T` / `⌘W` | `Ctrl+T` / `Ctrl+W` |
+| Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| New window | `⌘N` | `Ctrl+N` |
+| Toggle hidden files | `⌘⇧.` | `Ctrl+H` |
+| Toggle status messages | `⌘⇧M` | `Ctrl+Shift+M` |
+| Toggle Quick access focus | `⌘⇧E` | `Ctrl+Shift+E` |
+| Properties | `Alt+Enter` | `Alt+Enter` |
+| Context menu | `Shift+F10` | `Shift+F10` |
+| Cancel address/search editing | `Escape` in editor | `Escape` in editor |
+| Clear status and operation messages | `Escape` (when not editing) | `Escape` (when not editing) |
+
+On macOS, Control aliases are also recognized for the primary-modifier shortcuts. Keyboard actions use the focused folder pane and do not intercept text-editing shortcuts. Shortcut declarations and headless assertions are not a substitute for target-platform interaction testing.
+
+
+
 The current version is 1.0.4. Packaging produces `artifacts/MacExplorer-1.0.4-arm64.pkg`, `artifacts/MacExplorer-1.0.4-arm64.dmg`, `artifacts/MacExplorer-1.0.4-x64.pkg`, and `artifacts/MacExplorer-1.0.4-x64.dmg`.
 
-## Implemented surfaces
+## Features
 
 The current source includes:
 
@@ -159,44 +199,6 @@ Archive operations require 7-Zip. Mac Explorer searches `PATH` and common macOS 
 - **Input**: Centralized platform-aware keyboard shortcut resolution and hint generation (`ExplorerShortcuts`, `ExplorerUiHints`).
 
 The production application is in [the application project](src/MacExplorer/MacExplorer.csproj); regression code is in [the test project](src/MacExplorer.Tests/MacExplorer.Tests.csproj); build and distribution scripts are in [scripts/](scripts/).
-
-## Keyboard shortcuts
-
-File operations target the focused folder pane rather than text editors. Address/search focus and navigation/refresh are window-global actions. On macOS the primary modifier is `⌘` (Cmd); Control aliases are also recognized.
-
-| Action | Shortcut (macOS) | Shortcut (Windows) |
-| --- | --- | --- |
-| Address entry | `⌘L` or `Alt+D` | `Ctrl+L` or `Alt+D` |
-| Search focus | `⌘S` or `⌘E` | `Ctrl+S` or `Ctrl+E` |
-| Back | `⌘[` or `Alt+Left` | `Alt+Left` |
-| Forward | `⌘]` or `Alt+Right` | `Alt+Right` |
-| Up one folder | `⌘Up` or `Alt+Up` | `Alt+Up` or `Backspace` |
-| Refresh | `⌘R` or `F5` | `F5` |
-| Copy / Cut / Paste | `⌘C` / `⌘X` / `⌘V` | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` |
-| Select all | `⌘A` | `Ctrl+A` |
-| Jump to item (type-ahead) | `A-Z`, `0-9` | `A-Z`, `0-9` |
-| Navigate items | `Up` / `Down` (or `Left` / `Right` in Icons) | `Up` / `Down` (or `Left` / `Right` in Icons) |
-| Range selection | `Shift + Up/Down` (`Shift + Left/Right`) | `Shift + Up/Down` (`Shift + Left/Right`) |
-| Toggle item selection | `Space` | `Space` |
-| First / last item | `Home` / `End` | `Home` / `End` |
-| New folder | `⌘⇧N` | `Ctrl+Shift+N` |
-| Rename | `F2` | `F2` |
-| Open | `Enter`, `⌘Down`, or `⌘O` | `Enter` |
-| Move to Recycle Bin / Trash | `⌘Backspace` | `Delete` |
-| Permanently delete (confirmation) | `⌘⇧Backspace` | `Shift+Delete` |
-| Undo / Redo | `⌘Z` / `⌘⇧Z` | `Ctrl+Z` / `Ctrl+Y` |
-| New / close tab | `⌘T` / `⌘W` | `Ctrl+T` / `Ctrl+W` |
-| Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
-| New window | `⌘N` | `Ctrl+N` |
-| Toggle hidden files | `⌘⇧.` | `Ctrl+H` |
-| Toggle status messages | `⌘⇧M` | `Ctrl+Shift+M` |
-| Toggle Quick access focus | `⌘⇧E` | `Ctrl+Shift+E` |
-| Properties | `Alt+Enter` | `Alt+Enter` |
-| Context menu | `Shift+F10` | `Shift+F10` |
-| Cancel address/search editing | `Escape` in editor | `Escape` in editor |
-| Clear status and operation messages | `Escape` (when not editing) | `Escape` (when not editing) |
-
-On macOS, Control aliases are also recognized for the primary-modifier shortcuts. Keyboard actions use the focused folder pane and do not intercept text-editing shortcuts. Shortcut declarations and headless assertions are not a substitute for target-platform interaction testing.
 
 ## License
 
