@@ -79,6 +79,8 @@ BUNDLE="$PUBLISH_DIR/$APP_NAME"
 MACOS_DIR="$BUNDLE/Contents/MacOS"
 RES_DIR="$BUNDLE/Contents/Resources"
 mkdir -p "$MACOS_DIR" "$RES_DIR"
+cp "$PROJECT_ROOT/THIRD-PARTY-NOTICES.md" "$RES_DIR/"
+cp -R "$PROJECT_ROOT/third-party-licenses" "$RES_DIR/"
 
 # Everything in the publish output goes beside the executable (standard for
 # self-contained .NET bundles); strip symbols to slim the bundle.

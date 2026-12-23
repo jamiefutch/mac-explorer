@@ -8,13 +8,6 @@ A .NET 10 / Avalonia 12 desktop file-browser, with a Windows Explorer-inspired w
 
 The current version is 1.0.4. Packaging produces `artifacts/MacExplorer-1.0.4-arm64.pkg`, `artifacts/MacExplorer-1.0.4-arm64.dmg`, `artifacts/MacExplorer-1.0.4-x64.pkg`, and `artifacts/MacExplorer-1.0.4-x64.dmg`.
 
-## Release 1.0.2
-
-- Migrated the application and test projects to .NET 10 (`net10.0`); the SDK is pinned in `global.json`.
-- Bumped `Microsoft.Extensions.DependencyInjection` to 10.0.0 and `Microsoft.NET.Test.Sdk` to 17.14.1.
-- Upgraded Avalonia to 12.2.2 (with `Avalonia.Controls.DataGrid` 12.1.2, `Avalonia.Headless.XUnit` 12.2.2, SkiaSharp 3.119.4, and xUnit v3 3.2.2 for the test project); migrated drag-and-drop to `DataTransfer`, native menu toggle types to `MenuItemToggleType`, focus event args to `FocusChangedEventArgs`, and added explicit `x:DataType` to compiled-binding scopes.
-- The packaging and install scripts now read the app version from `src/MacExplorer/MacExplorer.csproj` instead of hardcoding it.
-
 ## Implemented surfaces
 
 The current source includes:
@@ -39,7 +32,7 @@ The current source includes:
 - **Undo / Redo**: Operation history and undo/redo for supported file operations. Moving to Trash records undo only when the operating system returns a recoverable Trash path.
 - **File & Directory Opening**: File opening through the operating system's default application; directory opening navigates inside the active browser pane. Double-click or `Enter` / `⌘Down` / `⌘O` opens items.
 - **File Management Dialogs**: Rename (`F2`), new folder (`⌘⇧N`), and comprehensive file-properties dialogs (`Alt+Enter`). Delete moves items to the Recycle Bin/Trash; permanent deletion is a separate action with explicit confirmation and a Cancel default.
-- **State States & Persistence**: Clear loading, empty-folder, and no-search-results states. View mode, dual-pane visibility, show dot files, and show status messages are persisted across sessions in local settings.
+- **States & Persistence**: Clear loading, empty-folder, and no-search-results states. View mode, dual-pane visibility, show dot files, and show status messages are persisted across sessions in local settings.
 - **Native Menu & Shortcuts**: A native File/Edit/View menu declaration and guarded shortcut dispatch.
 - **Configurable Locations**: Quick access and initial pane roots can be overridden in the MacExplorer `config.json` under the platform's Application Data directory. Supported properties are:
   - `HomePath`, `DesktopPath`, `DocumentsPath`, `DownloadsPath`, `PicturesPath`, `MusicPath`, `VideosPath`, `ICloudDrivePath`, `InitialLeftPath`, and `InitialRightPath` (platform known folders are defaults for missing or non-absolute values)
@@ -49,7 +42,7 @@ The current source includes:
   - `ShowStatusMessages` (`true` or `false`)
   - `LiveRefreshEnabled` (`true` or `false`; watches the active folder and refreshes after debounced filesystem changes)
 
-These describe the implementation. The Release regression suite contains 182 tests, including headless UI coverage. Layout was additionally verified against self-rendered window captures in both single- and dual-pane states (`dotnet run --project src/MacExplorer/MacExplorer.csproj -- --screenshot=<file> [--dual-pane] [--exit-after-capture]`). Native macOS chrome behaviors (menu bar application name, real-key input, native window title bar) and accessibility still require interactive verification because automated Screen Recording/Accessibility capture is permission-gated on this machine.
+The test project includes filesystem and headless UI coverage. Native macOS interactions and accessibility require interactive verification.
 
 ## Safety and limitations
 
@@ -61,7 +54,7 @@ These describe the implementation. The Release regression suite contains 182 tes
 
 ## Build and test
 
-Install the .NET 10 SDK or later. From the repository root:
+Install the .NET 10 SDK (the SDK version and roll-forward policy are specified in [global.json](global.json)). From the repository root:
 
 ```bash
 ./scripts/build.sh
@@ -75,23 +68,15 @@ To run the application in development:
 ./scripts/run.sh
 ```
 
-Or run via the scripts suite:
-
-```bash
-./scripts/run.sh
-```
-
 To run the regression project directly:
 
 ```bash
 dotnet test src/MacExplorer.Tests/MacExplorer.Tests.csproj --configuration Release
 ```
 
-During parallel implementation, do not run builds/restores/tests concurrently with another lane; the lead coordinates compilation.
-
 ## Packaging and installation (macOS)
 
-The repository provides build and packaging scripts for macOS application bundles, native installer packages (`.pkg`), and disk images (`.dmg`):
+The repository provides build and packaging scripts for macOS application bundles, native installer packages (`.pkg`), and disk images (`.dmg`). Packaging requires macOS developer tools; DMG creation also requires `create-dmg` on `PATH`. The script may skip DMG creation if it fails:
 
 ### 1. Package the Application
 
@@ -107,7 +92,7 @@ The [package script](scripts/package.sh):
 - Publishes a self-contained Release build (`dotnet publish`)
 - Strips debug symbols (`.pdb`) to slim the bundle
 - Assembles a standard macOS application bundle (`MacExplorer.app`) with `Info.plist` and high-resolution icons (`MacExplorer.icns`)
-- Signs the bundle: uses `MACOS_SIGN_IDENTITY` with hardened runtime and optional notarization when `MACOS_NOTARY_PROFILE` is set, otherwise falls back to ad-hoc signing for Gatekeeper compliance
+- Signs the bundle: uses `MACOS_SIGN_IDENTITY` with hardened runtime and optional notarization when `MACOS_NOTARY_PROFILE` is set, otherwise falls back to ad-hoc signing for local use; this does not provide Developer ID notarization
 - Creates a native macOS installer package (`artifacts/MacExplorer-<version>-<arch>.pkg`) with pre/post-install lifecycle scripts to gracefully quit running instances and update in-place
 - Assembles a drag-and-drop DMG installer (`artifacts/MacExplorer-<version>-<arch>.dmg`) with an `/Applications` symlink
 
@@ -153,7 +138,7 @@ The standalone [test application](src/MacExplorer.Tests/TestApplication.cs) load
 
 Assertions cover availability for zero/single/multiple selection and busy states, transactional failed Back navigation, selection refresh, delayed search cancellation/navigation, actual collision destinations, partial cut retention, persistent copy, self/descendant safety, selection across presentations, rendered Details headers, pane widths at 960/1280/1600, focused-pane versus text-editing shortcuts, shell dispatch, dialog default/cancel/validation behavior, keyboard navigation and type-to-select, range selection with Shift+Arrow keys, and hidden-files/status-messages toggling.
 
-**Verification status:** `dotnet test src/MacExplorer.Tests/MacExplorer.Tests.csproj --configuration Release` passes with 169 tests. No coverage percentage is claimed.
+Run the command above for the current results. No coverage percentage is claimed.
 
 ## 7-Zip archives
 
@@ -211,14 +196,14 @@ On macOS, Control aliases are also recognized for the primary-modifier shortcuts
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License; see [LICENSE](LICENSE). Dependencies, tools, and theme acknowledgements are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 
 ## Color themes
 
-Choose **View → Color Theme…** (or the toolbar **Theme** button) to select System, a VS Code-inspired theme (Dark Modern, Light Modern, Dark+, or Light+), or one of 41 Rex-inspired themes. Hovering or keyboard-focusing a theme previews it temporarily; closing the menu or pressing Escape restores the saved theme, and clicking/Enter saves the selection. System follows the operating system appearance. Your selection is saved between sessions and shared by open windows.
+Choose **View → Color Theme…** (or the toolbar **Theme** button) to select System, a VS Code-inspired theme (Dark Modern, Light Modern, Dark+, or Light+), one of 41 Rex-inspired themes, or a built-in or locally discovered Ghostty-format theme. Hovering or keyboard-focusing a theme previews it temporarily; closing the menu or pressing Escape restores the saved theme, and clicking/Enter saves the selection. System follows the operating system appearance. Your selection is saved between sessions and shared by open windows.
 
-The Rex-inspired themes are: Abyssal Trench, Alpine Milk, Basalt Shore, Buttercream Diner, Cathode Amber, Charcoal Atelier, Cinder Peak, Coastal Linen, Cobalt Foundry, Ember Hollow, Glacier Mint, Heliotrope Haze, Ink Meridian, Ivory Gallery, Juniper Smoke, Lavender Postcard, Merino Dark, Merino Light, Midnight Tundra, Misty Forest, Moss Cathedral, Neon Arcade, Newsprint Fog, Nocturne Rose, Orchard Breeze, Oxblood Library, Peach Veranda, Petrol Lagoon, Phosphor Archive, Polar Aurora, Porcelain Morning, Roasted Umber, Saffron Nightfall, Silver Point Dark, Silver Point Light, Sonoran Dusk, Static Noir, Sunlit Parchment, Terracotta Noon, Velvet Dusk, Whitby Bay. They use the bundled sRGB UI palettes from Rex Beta 0.1.0 (build 2061) with its **Use Theme** appearance as the reference. The colors cover window surfaces, tabs, pane borders, controls, menus, dialogs, and interaction states. Mac Explorer adjusts bundled foreground and focus colors where needed for contrast on its own surfaces.
+Ghostty-format themes can also be discovered from `~/.config/ghostty/themes` and, on macOS, the Ghostty application bundle. The Rex-inspired themes are: Abyssal Trench, Alpine Milk, Basalt Shore, Buttercream Diner, Cathode Amber, Charcoal Atelier, Cinder Peak, Coastal Linen, Cobalt Foundry, Ember Hollow, Glacier Mint, Heliotrope Haze, Ink Meridian, Ivory Gallery, Juniper Smoke, Lavender Postcard, Merino Dark, Merino Light, Midnight Tundra, Misty Forest, Moss Cathedral, Neon Arcade, Newsprint Fog, Nocturne Rose, Orchard Breeze, Oxblood Library, Peach Veranda, Petrol Lagoon, Phosphor Archive, Polar Aurora, Porcelain Morning, Roasted Umber, Saffron Nightfall, Silver Point Dark, Silver Point Light, Sonoran Dusk, Static Noir, Sunlit Parchment, Terracotta Noon, Velvet Dusk, Whitby Bay. They use the bundled sRGB UI palettes from Rex Beta 0.1.0 (build 2061) with its **Use Theme** appearance as the reference. The colors cover window surfaces, tabs, pane borders, controls, menus, dialogs, and interaction states. Mac Explorer adjusts bundled foreground and focus colors where needed for contrast on its own surfaces.
 
 Choose **Edit Themes…** to open the per-user `MacExplorer/themes.json` file in the application data directory (on macOS, `~/Library/Application Support/MacExplorer/themes.json`). On first launch, Mac Explorer creates the file with the four VS Code-inspired themes and loads the 41 Rex themes from the application bundle. To customize a Rex theme, add its definition using its `rex-` ID (for example, `rex-abyssal-trench`). Existing Rex entries keep their edited colors. Colors matching the original terminal-derived defaults pick up the new palette in memory. Removing the entry restores the bundled version. The file contains a JSON array such as this one.
 
