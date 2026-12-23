@@ -77,6 +77,8 @@ public partial class FolderPaneView : UserControl
     private readonly ListBox _list;
     private readonly ListBox _icons;
     private readonly Border _activeIndicator;
+    private readonly Border _paneBorder;
+    private Control? _dropTarget;
     internal static readonly DataFormat<string> DragPathsFormat = DataFormat.CreateStringApplicationFormat("MacExplorer.FilePaths");
     private readonly IComparer _nameComparer = new FolderNameComparer();
     private Point _dragStart;
@@ -99,6 +101,7 @@ public partial class FolderPaneView : UserControl
         _list = this.FindControl<ListBox>("List")!;
         _icons = this.FindControl<ListBox>("Icons")!;
         _activeIndicator = this.FindControl<Border>("ActiveIndicator")!;
+        _paneBorder = this.FindControl<Border>("PaneBorder")!;
         _details.Columns[0].CustomSortComparer = _nameComparer;
         _details.SelectionChanged += (_, _) => SelectionChanged(_details);
         _list.SelectionChanged += (_, _) => SelectionChanged(_list);
@@ -114,6 +117,7 @@ public partial class FolderPaneView : UserControl
         AddHandler(DoubleTappedEvent, OnDoubleTapped, RoutingStrategies.Bubble);
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
+        AddHandler(DragDrop.DragLeaveEvent, OnDragLeave);
         AddHandler(DragDrop.DropEvent, OnDrop);
         AddHandler(PointerMovedEvent, OnPanePointerMoved, RoutingStrategies.Bubble, true);
         AddHandler(PointerReleasedEvent, OnPanePointerReleased, RoutingStrategies.Bubble, true);
@@ -131,6 +135,7 @@ public partial class FolderPaneView : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        SetDropTarget(null);
         AttachBrowser(null);
         base.OnDetachedFromVisualTree(e);
     }
@@ -743,6 +748,7 @@ public partial class FolderPaneView : UserControl
 
     private void OnDragOver(object? sender, DragEventArgs e)
     {
+        SetDropTarget(null);
         if (_browser is null || _browser.IsBusy || !TryGetDropPaths(e, out var paths, out var external))
         {
             e.DragEffects = DragDropEffects.None;
@@ -755,16 +761,28 @@ public partial class FolderPaneView : UserControl
             return;
         }
         var copy = external || e.KeyModifiers.HasFlag(KeyModifiers.Alt) || paths.Any(source => IsCrossVolume(source, destination));
+        if (!CanDrop(paths, destination, copy))
+        {
+            e.DragEffects = DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
+        var visual = this.GetVisualAt(e.GetPosition(this));
+        var container = visual?.GetVisualAncestors().Prepend(visual).OfType<Control>()
+            .FirstOrDefault(control => control is DataGridRow or ListBoxItem);
+        SetDropTarget(container?.DataContext is FileSystemObject { IsFolder: true } ? container : _paneBorder);
         e.DragEffects = copy ? DragDropEffects.Copy : DragDropEffects.Move;
         e.Handled = true;
     }
 
     private async void OnDrop(object? sender, DragEventArgs e)
     {
+        SetDropTarget(null);
         if (_browser is null || _browser.IsBusy || !TryGetDropPaths(e, out var paths, out var external)) return;
         var destination = DropTargetFolder(e);
         if (string.IsNullOrWhiteSpace(destination)) return;
         var copy = external || e.KeyModifiers.HasFlag(KeyModifiers.Alt) || paths.Any(source => IsCrossVolume(source, destination));
+        if (!CanDrop(paths, destination, copy)) { e.DragEffects = DragDropEffects.None; e.Handled = true; return; }
         e.DragEffects = copy ? DragDropEffects.Copy : DragDropEffects.Move;
         e.Handled = true;
         try { await _browser.TransferPathsAsync(paths, destination, copy); }
@@ -772,6 +790,36 @@ public partial class FolderPaneView : UserControl
         {
             Serilog.Log.Error(ex, "Drop onto {Destination} failed", destination);
             _browser.StatusMessage = $"Drop failed: {ex.Message}";
+        }
+    }
+
+    private void OnDragLeave(object? sender, RoutedEventArgs e) => SetDropTarget(null);
+
+    private void SetDropTarget(Control? target)
+    {
+        if (ReferenceEquals(_dropTarget, target)) return;
+        _dropTarget?.Classes.Remove("dropTarget");
+        _dropTarget = target;
+        _dropTarget?.Classes.Add("dropTarget");
+    }
+
+    private static bool CanDrop(IEnumerable<string> paths, string destination, bool copy)
+    {
+        try
+        {
+            var dest = PathSafety.FullPath(destination);
+            foreach (var path in paths)
+            {
+                var source = PathSafety.FullPath(path);
+                PathSafety.EnsureNotRoot(source);
+                PathSafety.EnsureOutside(source, dest);
+                if (!copy && PathSafety.Comparer.Equals(System.IO.Path.GetDirectoryName(source), dest)) return false;
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or ArgumentException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return false;
         }
     }
 
