@@ -8,14 +8,14 @@ public class AppVersionTests
     public void GetDisplayVersionReturnsCurrentVersionWithoutBuildMetadata()
     {
         var version = App.GetDisplayVersion();
-        Assert.Equal("1.0.3", version);
+        Assert.Equal("1.0.4", version);
         Assert.DoesNotContain('+', version);
     }
 
     [Fact]
     public void FormatAboutMessageIncludesVersionAndDescription()
     {
-        var message = App.FormatAboutMessage("1.0.3");
-        Assert.Equal("Mac Explorer\nVersion 1.0.3\nA keyboard-friendly, dual-pane file manager.", message);
+        var message = App.FormatAboutMessage("1.0.4");
+        Assert.Equal("Mac Explorer\nVersion 1.0.4\nA keyboard-friendly, dual-pane file manager.", message);
     }
 }

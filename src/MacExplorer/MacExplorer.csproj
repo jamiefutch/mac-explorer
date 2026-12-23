@@ -8,7 +8,7 @@
     <RootNamespace>MacExplorer</RootNamespace>
     <Product>Mac Explorer</Product>
     <Title>Mac Explorer</Title>
-    <Version>1.0.3</Version>
+    <Version>1.0.4</Version>
   </PropertyGroup>
 
   <ItemGroup>
