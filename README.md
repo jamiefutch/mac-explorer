@@ -50,7 +50,12 @@ On macOS, Control aliases are also recognized for the primary-modifier shortcuts
 
 
 
-The current version is 1.0.4. Packaging produces `artifacts/MacExplorer-1.0.4-arm64.pkg`, `artifacts/MacExplorer-1.0.4-arm64.dmg`, `artifacts/MacExplorer-1.0.4-x64.pkg`, and `artifacts/MacExplorer-1.0.4-x64.dmg`.
+## Current release
+
+Version 1.0.4 packages are available for Apple Silicon and Intel Macs:
+
+- Apple Silicon: `artifacts/MacExplorer-1.0.4-arm64.pkg` and `artifacts/MacExplorer-1.0.4-arm64.dmg`
+- Intel: `artifacts/MacExplorer-1.0.4-x64.pkg` and `artifacts/MacExplorer-1.0.4-x64.dmg`
 
 ## Features
 
