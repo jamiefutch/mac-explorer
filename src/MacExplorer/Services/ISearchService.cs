@@ -20,6 +20,8 @@ public interface ISearchService
     /// </summary>
     Task<IEnumerable<object>> FilterAsync(IEnumerable<object> items, SearchFilters filters);
 
+    void ClearCache(string searchPath);
+
     /// <summary>
     /// Search using Spotlight (macOS)
     /// </summary>

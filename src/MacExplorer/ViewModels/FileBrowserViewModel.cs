@@ -364,6 +364,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     {
         if (IsWorking || string.IsNullOrWhiteSpace(path)) return;
         StopSearch();
+        _searchService.ClearCache(CurrentPath);
         // Clear the previous folder's query before loading, never after an await:
         // text entered while loading belongs to the new search request.
         SetQuerySilently(string.Empty);
@@ -408,6 +409,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         if (IsWorking || string.IsNullOrWhiteSpace(CurrentPath)) return;
         _refreshPending = false;
         StopSearch();
+        _searchService.ClearCache(CurrentPath);
         if (!string.IsNullOrWhiteSpace(SearchQuery)) _deferredSearchGeneration = _searchGeneration;
         IsWorking = true;
         try
@@ -856,6 +858,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private void CancelSearch()
     {
         StopSearch();
+        _searchService.ClearCache(CurrentPath);
         SetQuerySilently(string.Empty);
         ReplaceFiles(_listing);
         StatusMessage = string.Empty;
@@ -887,6 +890,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         }
         if (string.IsNullOrWhiteSpace(query))
         {
+            _searchService.ClearCache(CurrentPath);
             ReplaceFiles(_listing);
             StatusMessage = string.Empty;
             return;
