@@ -1,5 +1,6 @@
 using System.IO;
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -23,6 +24,40 @@ public class FileSystemServiceTests
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             new FileSystemService().GetFileSystemObjectsAsync(temp.Path, cancellation.Token));
+    }
+
+    [Fact]
+    public void EnumerateEntries_ReportsNamesKindsAndSymlinks()
+    {
+        using var temp = new TemporaryDirectory();
+        temp.File("file.txt");
+        temp.File(".hidden");
+        var folder = temp.Folder("folder");
+        Directory.CreateSymbolicLink(Path.Combine(temp.Path, "link"), folder);
+        var entries = new FileSystemService().EnumerateEntries(temp.Path, TestContext.Current.CancellationToken).ToArray();
+        Assert.Contains(entries, e => e.Name == "file.txt" && !e.IsDirectory && !e.IsReparsePoint && e.Path == Path.Combine(temp.Path, "file.txt"));
+        Assert.Contains(entries, e => e.Name == ".hidden" && !e.IsDirectory);
+        Assert.Contains(entries, e => e.Name == "folder" && e.IsDirectory && !e.IsReparsePoint);
+        Assert.Contains(entries, e => e.Name == "link" && e.IsDirectory && e.IsReparsePoint);
+    }
+
+    [Fact]
+    public void EnumerateEntries_HonorsCancellation()
+    {
+        using var temp = new TemporaryDirectory();
+        temp.File("file.txt");
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() =>
+            new FileSystemService().EnumerateEntries(temp.Path, cancellation.Token).ToArray());
+    }
+
+    [Fact]
+    public void EnumerateEntries_ThrowsForMissingDirectory()
+    {
+        using var temp = new TemporaryDirectory();
+        Assert.Throws<DirectoryNotFoundException>(() =>
+            new FileSystemService().EnumerateEntries(Path.Combine(temp.Path, "missing"), TestContext.Current.CancellationToken).ToArray());
     }
 
     [Fact]
