@@ -10,6 +10,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
@@ -877,6 +878,8 @@ public partial class FolderPaneView : UserControl
         menu.Items.Add(new Separator());
         menu.Items.Add(CommandItem(browser, "Cut", ExplorerAction.Cut, "IconCut", "CutCommand"));
         menu.Items.Add(CommandItem(browser, "Copy", ExplorerAction.Copy, "IconCopy", "CopyCommand"));
+        menu.Items.Add(PathItem(browser, "Copy path", false));
+        menu.Items.Add(PathItem(browser, "Copy relative path", true));
         menu.Items.Add(CommandItem(browser, "Paste", ExplorerAction.Paste, "IconPaste", "PasteCommand"));
         menu.Items.Add(new Separator());
         menu.Items.Add(ActionItem(browser, "Rename…", ExplorerAction.Rename, "IconRename", "CanRename", () => RenameRequested?.Invoke(this, EventArgs.Empty)));
@@ -890,7 +893,34 @@ public partial class FolderPaneView : UserControl
         return menu;
     }
 
-    private MenuItem MenuItem(string header, ExplorerAction action, string iconKey)
+    private MenuItem PathItem(FileBrowserViewModel browser, string header, bool relative)
+    {
+        var item = MenuItem(header, null, "IconCopy");
+        item.Bind(IsEnabledProperty, new Binding(nameof(FileBrowserViewModel.CanOperateOnSelection)) { Source = browser });
+        item.Click += async (_, _) =>
+        {
+            Activate();
+            try
+            {
+                var clipboard = TopLevel.GetTopLevel(this)?.Clipboard
+                    ?? throw new InvalidOperationException("The operating system clipboard is unavailable.");
+                var paths = browser.SelectedItems.Select(selected => relative
+                    ? System.IO.Path.GetRelativePath(browser.CurrentPath, selected.Path)
+                    : System.IO.Path.GetFullPath(selected.Path)).ToArray();
+                if (paths.Length == 0) return;
+                await clipboard.SetTextAsync(string.Join(Environment.NewLine, paths));
+                await browser.RefreshClipboardAvailabilityAsync();
+                browser.StatusMessage = relative ? "Copied relative path" : "Copied path";
+            }
+            catch (Exception ex)
+            {
+                browser.StatusMessage = $"Could not copy path: {ex.Message}";
+            }
+        };
+        return item;
+    }
+
+    private MenuItem MenuItem(string header, ExplorerAction? action, string iconKey)
     {
         var icon = new Path
         {
@@ -900,7 +930,7 @@ public partial class FolderPaneView : UserControl
         icon.Bind(Shape.FillProperty, this.GetResourceObservable("ExplorerTextBrush"));
         var label = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), MinWidth = 230 };
         label.Children.Add(new TextBlock { Text = header });
-        var hint = new TextBlock { Text = ExplorerShortcuts.GetHint(action), Margin = new Thickness(20, 0, 0, 0), Opacity = 0.65 };
+        var hint = new TextBlock { Text = action is { } shortcut ? ExplorerShortcuts.GetHint(shortcut) : string.Empty, Margin = new Thickness(20, 0, 0, 0), Opacity = 0.65 };
         Grid.SetColumn(hint, 1);
         label.Children.Add(hint);
         var item = new MenuItem { Header = label, Icon = icon };
