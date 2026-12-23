@@ -4,12 +4,14 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Input;
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Input;
@@ -25,6 +27,7 @@ namespace MacExplorer;
 public partial class MainWindow : Window
 {
     private readonly ExplorerDialogService _dialogs;
+    private SidebarItem? _sidebarContextItem;
     private readonly List<AsyncRelayCommand> _menuCommands = new();
     private MainWindowViewModel? _configuredViewModel;
     private FileBrowserViewModel? _leftBrowserSubscription;
@@ -75,6 +78,7 @@ public partial class MainWindow : Window
         // Avalonia 12 marks Enter/Space handled when a ListBoxItem updates selection, so the
         // sidebar activation handler must also observe already-handled key events.
         this.FindControl<ListBox>("SidebarList")?.AddHandler(KeyDownEvent, OnSidebarKeyDown, RoutingStrategies.Bubble, handledEventsToo: true);
+        ConfigureQuickAccess();
         AddHandler(GotFocusEvent, (_, _) => UpdateMenuState(), RoutingStrategies.Bubble);
         Activated += OnWindowActivated;
         CreateNativeMenus();
@@ -294,6 +298,70 @@ public partial class MainWindow : Window
     {
         OnPaneActivated(sender, e);
         if (ViewModel is { } vm) await vm.CreateArchiveAsync(vm.ActiveBrowser);
+    }
+
+    private void ConfigureQuickAccess()
+    {
+        if (this.FindControl<ListBox>("SidebarList") is not { } sidebar) return;
+        var menu = new ContextMenu();
+        var add = new MenuItem { Header = "Add Quick Access Shortcut…" };
+        var remove = new MenuItem { Header = "Remove from Quick Access" };
+        add.Click += async (_, _) =>
+        {
+            try
+            {
+                var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+                    { Title = "Add Quick Access Shortcut", AllowMultiple = true });
+                ViewModel?.AddQuickAccessPaths(folders.Select(folder => folder.TryGetLocalPath()).OfType<string>());
+            }
+            catch (Exception ex) { if (ViewModel is { } vm) vm.ActiveBrowser.StatusMessage = $"Could not add shortcut: {ex.Message}"; }
+        };
+        remove.Click += (_, _) => ViewModel?.RemoveQuickAccessItem(_sidebarContextItem);
+        menu.Items.Add(add);
+        menu.Items.Add(remove);
+        menu.Opening += (_, _) => remove.IsVisible = _sidebarContextItem?.IsUserAdded == true;
+        sidebar.ContextMenu = menu;
+        sidebar.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (!e.GetCurrentPoint(sidebar).Properties.IsRightButtonPressed) return;
+            _sidebarContextItem = (e.Source as Visual)?.GetSelfAndVisualAncestors()
+                .OfType<ListBoxItem>().FirstOrDefault()?.DataContext as SidebarItem;
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+        DragDrop.SetAllowDrop(sidebar, true);
+        sidebar.AddHandler(DragDrop.DragOverEvent, OnQuickAccessDragOver);
+        sidebar.AddHandler(DragDrop.DropEvent, OnQuickAccessDrop);
+    }
+
+    private static string[] QuickAccessDropPaths(DragEventArgs e)
+    {
+        var data = e.DataTransfer;
+        if (data is null) return Array.Empty<string>();
+        try
+        {
+            if (data.Contains(FolderPaneView.DragPathsFormat) && data.TryGetValue(FolderPaneView.DragPathsFormat) is string raw)
+                return raw.Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(Directory.Exists).ToArray();
+            return data.TryGetFiles()?.Select(file => file.TryGetLocalPath()).OfType<string>()
+                .Where(Directory.Exists).ToArray() ?? Array.Empty<string>();
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "Unable to read quick access drop");
+            return Array.Empty<string>();
+        }
+    }
+
+    private void OnQuickAccessDragOver(object? sender, DragEventArgs e)
+    {
+        e.DragEffects = QuickAccessDropPaths(e).Length > 0 ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void OnQuickAccessDrop(object? sender, DragEventArgs e)
+    {
+        var paths = QuickAccessDropPaths(e);
+        e.DragEffects = paths.Length > 0 ? DragDropEffects.Copy : DragDropEffects.None;
+        if (paths.Length > 0) ViewModel?.AddQuickAccessPaths(paths);
+        e.Handled = true;
     }
 
     private async void OnSidebarTapped(object? sender, TappedEventArgs e)

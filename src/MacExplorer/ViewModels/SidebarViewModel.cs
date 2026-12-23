@@ -1,6 +1,7 @@
 using System;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 using MacExplorer.Services;
 
@@ -20,6 +21,19 @@ public partial class SidebarViewModel : ViewModelBase
     {
         _locations = locations ?? ExplorerLocations.CreateDefault();
         LoadItems();
+        _locations.QuickAccessPathsChanged += OnQuickAccessPathsChanged;
+    }
+
+    public void Dispose() => _locations.QuickAccessPathsChanged -= OnQuickAccessPathsChanged;
+
+    private void OnQuickAccessPathsChanged(object? sender, EventArgs e) => RefreshUserItems();
+
+    private void RefreshUserItems()
+    {
+        foreach (var item in Items.Where(item => item.IsUserAdded).ToArray()) Items.Remove(item);
+        foreach (var path in _locations.QuickAccessPaths ?? new())
+            Items.Add(new SidebarItem { Name = System.IO.Path.GetFileName(path) is { Length: > 0 } name ? name : path,
+                Path = path, ItemType = SidebarItemType.Folder, IsUserAdded = true });
     }
 
     private void LoadItems()
@@ -98,6 +112,7 @@ public partial class SidebarViewModel : ViewModelBase
                 ItemType = SidebarItemType.Cloud
             });
         }
+        RefreshUserItems();
     }
 
 }
@@ -108,6 +123,7 @@ public class SidebarItem
     public string Path { get; set; } = string.Empty;
     public string Icon { get; set; } = string.Empty;
     public SidebarItemType ItemType { get; set; }
+    public bool IsUserAdded { get; set; }
     public bool IsExpanded { get; set; }
     public bool IsSelected { get; set; }
 }
