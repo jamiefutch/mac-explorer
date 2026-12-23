@@ -6,6 +6,10 @@
 
 A .NET 10 / Avalonia 12 desktop file-browser, with a Windows Explorer-inspired workflow and macOS keyboard conventions. It is not a complete Finder or Windows Explorer replacement.
 
+## AI usage notice
+
+AI tools were used to assist with some parts of the creation of Mac Explorer. The application was developed and reviewed by its human contributors, who remain responsible for its design, implementation, and release.
+
 The current version is 1.0.4. Packaging produces `artifacts/MacExplorer-1.0.4-arm64.pkg`, `artifacts/MacExplorer-1.0.4-arm64.dmg`, `artifacts/MacExplorer-1.0.4-x64.pkg`, and `artifacts/MacExplorer-1.0.4-x64.dmg`.
 
 ## Implemented surfaces
