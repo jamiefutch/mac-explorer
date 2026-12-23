@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.IO;
+using System.IO.Enumeration;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -28,6 +29,43 @@ public class FileSystemService : IFileSystemService
 
     public Task<IEnumerable<object>> GetFileSystemObjectsAsync(string path) =>
         GetFileSystemObjectsAsync(path, CancellationToken.None);
+
+    public IEnumerable<FileSystemEntry> EnumerateEntries(string path, CancellationToken cancellationToken)
+    {
+        var fullPath = PathSafety.FullPath(path);
+        var options = new EnumerationOptions
+        {
+            IgnoreInaccessible = false,
+            RecurseSubdirectories = false,
+            AttributesToSkip = 0,
+            ReturnSpecialDirectories = false
+        };
+        var entries = new FileSystemEnumerable<FileSystemEntry>(fullPath,
+            (ref System.IO.Enumeration.FileSystemEntry entry) =>
+            {
+                var name = entry.FileName.ToString();
+                var isDirectory = entry.IsDirectory;
+                var isReparsePoint = isDirectory && IsLink(System.IO.Path.Combine(fullPath, name));
+                return new FileSystemEntry(fullPath, name, isDirectory, isReparsePoint);
+            }, options);
+        foreach (var entry in entries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return entry;
+        }
+    }
+
+    private static bool IsLink(string path)
+    {
+        try
+        {
+            return new FileInfo(path).LinkTarget is not null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 
     public Task<IEnumerable<object>> GetFileSystemObjectsAsync(string path, CancellationToken cancellationToken)
         => Task.Run<IEnumerable<object>>(() =>

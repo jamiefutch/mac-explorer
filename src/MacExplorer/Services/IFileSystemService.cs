@@ -20,6 +20,8 @@ public interface IFileSystemService
     /// <param name="cancellationToken">A token that cancels enumeration.</param>
     Task<IEnumerable<object>> GetFileSystemObjectsAsync(string path, CancellationToken cancellationToken);
 
+    IEnumerable<FileSystemEntry> EnumerateEntries(string path, CancellationToken cancellationToken);
+
     /// <summary>
     /// Copy files or directories
     /// </summary>
