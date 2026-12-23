@@ -17,6 +17,34 @@ namespace MacExplorer.Tests.ViewModels;
 public class FileBrowserViewModelTests
 {
     [AvaloniaFact]
+    public async Task MovingFolderRefreshesSourceAndAnnouncesBothDirectories()
+    {
+        using var temp = new TemporaryDirectory();
+        var source = temp.Folder("source");
+        var destination = temp.Folder("destination");
+        var f = new ExplorerFixture();
+        var sourceItem = new DirectoryItem(source);
+        var destinationItem = new DirectoryItem(destination);
+        f.Listings[temp.Path] = new FileSystemObject[] { sourceItem, destinationItem };
+        f.FileSystem.Setup(x => x.MoveAsync(source, Path.Combine(destination, "source")))
+            .Callback(() => f.Listings[temp.Path] = new FileSystemObject[] { destinationItem })
+            .Returns(Task.CompletedTask);
+        var vm = f.Browser();
+        await vm.NavigateToAsync(temp.Path);
+        IReadOnlyCollection<string>? affected = null;
+        vm.FileOperationCompleted += (_, e) => affected = e.AffectedDirectories;
+
+        await vm.TransferPathsAsync(new[] { source }, destination, false);
+
+        Assert.DoesNotContain(vm.Files, item => item.Path == source);
+        Assert.Contains(vm.Files, item => item.Path == destination);
+        Assert.NotNull(affected);
+        Assert.Contains(temp.Path, affected);
+        Assert.Contains(destination, affected);
+        Assert.Contains("Moved 1 item", vm.StatusMessage);
+    }
+
+    [AvaloniaFact]
     public async Task ClipboardOperationFailureIsShownInAnErrorDialog()
     {
         var f = new ExplorerFixture();
