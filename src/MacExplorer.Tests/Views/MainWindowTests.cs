@@ -26,6 +26,44 @@ namespace MacExplorer.Tests.Views;
 
 public class MainWindowTests
 {
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EnterInAddressNavigatesAndKeepsFocus(bool rightPaneSelected)
+    {
+        var fixture = new ExplorerFixture();
+        var left = fixture.Browser();
+        var right = fixture.Browser();
+        await left.NavigateToAsync(fixture.Root);
+        await right.NavigateToAsync(fixture.Root);
+        var vm = new MainWindowViewModel(left, new SidebarViewModel(), Mock.Of<IDualPaneService>(), left, right)
+            { IsDualPaneVisible = true };
+        var window = new MainWindow(vm);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var pane = window.FindControl<FolderPaneView>(rightPaneSelected ? "RightPane" : "LeftPane")!;
+            var address = pane.FindControl<TextBox>("PaneAddressTextBox")!;
+            var browser = rightPaneSelected ? right : left;
+            var other = rightPaneSelected ? left : right;
+            var target = fixture.Folder("destination");
+            Assert.True(address.Focus());
+            Dispatcher.UIThread.RunJobs();
+            address.Text = target;
+
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(target, browser.CurrentPath);
+            Assert.Equal(fixture.Root, other.CurrentPath);
+            Assert.Equal(target, address.Text);
+            Assert.True(address.IsFocused);
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaFact]
     public async Task OpenWindowsApplyAndRemoveRexControlStyles()
     {

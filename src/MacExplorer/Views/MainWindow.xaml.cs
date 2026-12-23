@@ -437,7 +437,6 @@ public partial class MainWindow : Window
         {
             e.Handled = true;
             await RunGuardedAsync(() => vm.NavigateAddressAsync(browser));
-            FocusPaneContents(pane);
         }
         else if (e.Key == Key.Escape)
         {
