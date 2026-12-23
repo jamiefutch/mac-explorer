@@ -979,7 +979,9 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         var failures = new List<string>();
         try
         {
-            await MutateAsync(new[] { dest }, async () =>
+            var affected = snapshot.Select(Path.GetDirectoryName).OfType<string>()
+                .Append(dest).Distinct(PathSafety.Comparer).ToArray();
+            await MutateAsync(affected, async () =>
             {
                 foreach (var source in snapshot)
                 {
@@ -1015,7 +1017,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
                         failures.Add($"{Path.GetFileName(source)}: {ex.Message}");
                     }
                 }
-            }, created.ToArray());
+            });
             var status = failures.Count == 0 ? "Completed" : "Completed with errors";
             var details = $"{created.Count} succeeded; {failures.Count} failed."
                 + (failures.Count > 0 ? $" {failures[0]}" : string.Empty);
