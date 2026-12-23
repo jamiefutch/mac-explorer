@@ -114,6 +114,7 @@ public partial class MainWindowViewModel : ViewModelBase
     public void Dispose()
     {
         _locations.VisibleColumnsChanged -= OnVisibleColumnsChanged;
+        _sidebarViewModel.Dispose();
         Tabs.CollectionChanged -= OnTabsChanged;
         foreach (var tab in Tabs)
         {
@@ -478,6 +479,20 @@ public partial class MainWindowViewModel : ViewModelBase
         try { await browser.NavigateToAsync(item.Path); }
         catch (Exception ex) { browser.StatusMessage = ex.Message; }
         finally { SynchronizeSidebarSelection(); }
+    }
+
+    public void AddQuickAccessPaths(IEnumerable<string> paths)
+    {
+        var changed = false;
+        foreach (var path in paths) changed |= _locations.AddQuickAccessPath(path);
+        if (changed) PersistUiSettings();
+    }
+
+    public void RemoveQuickAccessItem(SidebarItem? item)
+    {
+        if (item is not { IsUserAdded: true } || !_locations.RemoveQuickAccessPath(item.Path)) return;
+        SynchronizeSidebarSelection();
+        PersistUiSettings();
     }
 
     partial void OnIsDualPaneVisibleChanged(bool value)

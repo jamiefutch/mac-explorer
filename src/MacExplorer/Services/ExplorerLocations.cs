@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace MacExplorer.Services;
 
@@ -26,7 +27,31 @@ public sealed class ExplorerLocations
     public bool LiveRefreshEnabled { get; set; } = true;
     /// <summary>Visible Details columns. Null means this setting was not saved by an older version.</summary>
     public List<string>? VisibleColumns { get; set; }
+    public List<string> QuickAccessPaths { get; set; } = new();
+    public event EventHandler? QuickAccessPathsChanged;
     public event EventHandler? VisibleColumnsChanged;
+
+    public bool AddQuickAccessPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || !Directory.Exists(path)) return false;
+        try { path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
+        QuickAccessPaths ??= new();
+        if (QuickAccessPaths.Any(existing => PathSafety.Comparer.Equals(existing, path))) return false;
+        QuickAccessPaths.Add(path);
+        QuickAccessPathsChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    public bool RemoveQuickAccessPath(string path)
+    {
+        if (QuickAccessPaths is null) return false;
+        var index = QuickAccessPaths.FindIndex(existing => PathSafety.Comparer.Equals(existing, path));
+        if (index < 0) return false;
+        QuickAccessPaths.RemoveAt(index);
+        QuickAccessPathsChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
 
     public void SetVisibleColumns(IEnumerable<string> columns)
     {
@@ -76,6 +101,7 @@ public sealed class ExplorerLocations
         ShowDotFiles = ShowDotFiles,
         ShowStatusMessages = ShowStatusMessages,
         LiveRefreshEnabled = LiveRefreshEnabled,
+        QuickAccessPaths = (QuickAccessPaths ?? new List<string>()).Where(path => !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path)).Select(path => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path))).Distinct(PathSafety.Comparer).ToList(),
         VisibleColumns = VisibleColumns is null ? null : ExplorerColumnCatalog.Normalize(VisibleColumns)
     };
 
