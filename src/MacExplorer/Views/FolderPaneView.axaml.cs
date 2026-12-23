@@ -79,7 +79,7 @@ public partial class FolderPaneView : UserControl
     private readonly Border _activeIndicator;
     private readonly Border _paneBorder;
     private Control? _dropTarget;
-    private static readonly DataFormat<string> DragPathsFormat = DataFormat.CreateStringApplicationFormat("MacExplorer.FilePaths");
+    internal static readonly DataFormat<string> DragPathsFormat = DataFormat.CreateStringApplicationFormat("MacExplorer.FilePaths");
     private readonly IComparer _nameComparer = new FolderNameComparer();
     private Point _dragStart;
     private FileSystemObject? _dragCandidate;
