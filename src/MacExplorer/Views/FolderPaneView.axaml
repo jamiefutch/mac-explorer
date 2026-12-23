@@ -16,6 +16,16 @@
     </ResourceDictionary>
   </UserControl.Resources>
   <UserControl.Styles>
+    <Style Selector="DataGridRow.dropTarget /template/ Rectangle#BackgroundRectangle">
+      <Setter Property="Fill" Value="{DynamicResource ExplorerAccentBrush}" />
+    </Style>
+    <Style Selector="ListBoxItem.dropTarget /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource ExplorerAccentBrush}" />
+    </Style>
+    <Style Selector="Border.dropTarget">
+      <Setter Property="BorderBrush" Value="{DynamicResource ExplorerAccentBrush}" />
+      <Setter Property="BorderThickness" Value="2" />
+    </Style>
     <Style Selector="DataGridColumnHeader">
       <Setter Property="MinHeight" Value="30" />
       <Setter Property="FontSize" Value="12" />
