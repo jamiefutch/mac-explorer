@@ -9,6 +9,9 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Automation;
+using Avalonia.Interactivity;
 using Avalonia.Input.Raw;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
@@ -24,6 +27,80 @@ namespace MacExplorer.Tests.Views;
 
 public class FolderPaneViewTests
 {
+    [AvaloniaTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task RightClickOpensContextMenuForClickedItem(int viewMode)
+    {
+        var f = new ExplorerFixture();
+        var browser = f.Browser();
+        var file = f.File("notes.txt");
+        f.Listings[f.Root] = new FileSystemObject[] { file };
+        await browser.NavigateToAsync(f.Root);
+        var pane = new FolderPaneView { DataContext = browser, ViewModeIndex = viewMode };
+        var window = new Window { Width = 900, Height = 500, Content = pane };
+        try
+        {
+            window.Show();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            var host = viewMode switch
+            {
+                1 => (Control)pane.FindControl<ListBox>("List")!,
+                2 => pane.FindControl<ListBox>("Icons")!,
+                _ => pane.FindControl<DataGrid>("Details")!
+            };
+            var row = host.GetVisualDescendants().OfType<Control>()
+                .First(control => control is DataGridRow or ListBoxItem && ReferenceEquals(control.DataContext, file));
+            var point = row.TranslatePoint(new Point(row.Bounds.Width / 2, row.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(point, MouseButton.Right);
+            window.MouseUp(point, MouseButton.Right);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Same(file, browser.SelectedFile);
+            Assert.True(host.ContextMenu!.IsOpen);
+            Assert.Contains(host.ContextMenu.Items.OfType<MenuItem>(), item => AutomationProperties.GetName(item) == "Copy path" && item.IsEnabled);
+            Assert.Contains(host.ContextMenu.Items.OfType<MenuItem>(), item => AutomationProperties.GetName(item) == "Copy relative path" && item.IsEnabled);
+        }
+        finally { window.Close(); browser.Dispose(); }
+    }
+
+    [AvaloniaFact]
+    public async Task PathMenuCopiesSelectedFilesAndFoldersAsTextRelativeToCurrentFolder()
+    {
+        var f = new ExplorerFixture();
+        var browser = f.Browser();
+        var file = f.File(System.IO.Path.Combine("nested", "notes.txt"));
+        var folder = new DirectoryItem(f.Folder("folder"));
+        f.Listings[f.Root] = new FileSystemObject[] { file, folder };
+        await browser.NavigateToAsync(f.Root);
+        var pane = new FolderPaneView { DataContext = browser };
+        var window = new Window { Width = 900, Height = 500, Content = pane };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var menu = pane.FindControl<DataGrid>("Details")!.ContextMenu!;
+            var full = menu.Items.OfType<MenuItem>().Single(item => AutomationProperties.GetName(item) == "Copy path");
+            var relative = menu.Items.OfType<MenuItem>().Single(item => AutomationProperties.GetName(item) == "Copy relative path");
+            Assert.False(full.IsEnabled);
+            Assert.False(relative.IsEnabled);
+
+            browser.SetSelectedItems(new FileSystemObject[] { file, folder });
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(full.IsEnabled);
+            full.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.Equal(string.Join(Environment.NewLine, file.Path, folder.Path), await window.Clipboard!.TryGetTextAsync());
+
+            relative.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.Equal(string.Join(Environment.NewLine, System.IO.Path.Combine("nested", "notes.txt"), "folder"),
+                await window.Clipboard!.TryGetTextAsync());
+        }
+        finally { window.Close(); browser.Dispose(); }
+    }
+
     [AvaloniaFact]
     public void IconThumbnailLoadsSupportedImagesAndIgnoresOtherFiles()
     {
