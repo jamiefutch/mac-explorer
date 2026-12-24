@@ -88,5 +88,16 @@ public class FolderInsightTests
         Assert.ThrowsAny<Exception>(() => FinderTagService.Decode(new byte[64]));
     }
 
+    [Fact]
+    public void ChangingTheTagColorKeepsOtherFinderFlags()
+    {
+        var info = Enumerable.Repeat((byte)0xFF, 32).ToArray();
+        var red = FinderTagService.WithLabel(info, new[] { new FinderTag("Red", 6), new FinderTag("Work", 0) });
+        Assert.Equal(0xFD, red[9]);
+        red[9] = 0xFF;
+        Assert.Equal(info, red);
+        Assert.Equal(0xF1, FinderTagService.WithLabel(info, Array.Empty<FinderTag>())[9]);
+    }
+
     private const string ReferencePlist = "62706C6973743030A20102555265640A36650047007200F600DF0065080B11000000000000010100000000000000030000000000000000000000000000001C";
 }

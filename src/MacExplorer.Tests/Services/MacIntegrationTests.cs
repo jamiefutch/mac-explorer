@@ -86,6 +86,41 @@ public class MacIntegrationTests
     }
 
     [Theory]
+    [InlineData("Red,Blue")]
+    [InlineData("Blue,Red")]
+    [InlineData("Green,Project,Orange")]
+    [InlineData("Purple,Yellow,Project")]
+    public void SeveralTagsGiveTheSameColorAsMacOs(string names)
+    {
+        RequireMac();
+        using var temp = new TemporaryDirectory();
+        var (ours, apples) = (Path.Combine(temp.Path, "ours"), Path.Combine(temp.Path, "apples"));
+        File.WriteAllText(ours, "");
+        File.WriteAllText(apples, "");
+        SetAppleTags(apples, names);
+        new FinderTagService().Write(ours, names.Split(',').Select(name =>
+            FinderTag.Standard.FirstOrDefault(tag => tag.Name == name) ?? new FinderTag(name, 0)).ToArray());
+        Assert.Equal(AppleTags(apples), AppleTags(ours));
+    }
+
+    [Fact]
+    public void TaggingAHiddenFileKeepsItHidden()
+    {
+        RequireMac();
+        using var temp = new TemporaryDirectory();
+        var path = Path.Combine(temp.Path, "a.txt");
+        File.WriteAllText(path, "");
+        // Byte 8, bit 0x40 is Finder's own "invisible" flag.
+        Run("/usr/bin/xattr", "-wx", "com.apple.FinderInfo", new string('0', 16) + "40" + new string('0', 46), path);
+        var tags = new FinderTagService();
+        tags.Write(path, new[] { new FinderTag("Red", 6) });
+        Assert.Equal("Red|6", AppleTags(path));
+        tags.Write(path, Array.Empty<FinderTag>());
+        Assert.Equal("|0", AppleTags(path));
+        Assert.StartsWith("0000000000000000" + "4000", string.Concat(Run("/usr/bin/xattr", "-px", "com.apple.FinderInfo", path).Where(char.IsAsciiHexDigit)));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task TrashCanBeUndoneAndRedone(bool folder)

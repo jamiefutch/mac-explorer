@@ -31,6 +31,9 @@ public interface IFinderTagService
 public sealed class FinderTagService : IFinderTagService
 {
     private const string Attribute = "com.apple.metadata:_kMDItemUserTags";
+    // Holds the colour label, which macOS keeps in step with the tags, among unrelated flags.
+    private const string FinderInfo = "com.apple.FinderInfo";
+    private const int FinderInfoSize = 32;
     private const int NoSuchAttribute = 93;
 
     public bool IsSupported => OperatingSystem.IsMacOS();
@@ -54,13 +57,37 @@ public sealed class FinderTagService : IFinderTagService
     public void Write(string path, IReadOnlyList<FinderTag> tags)
     {
         if (!IsSupported) throw new PlatformNotSupportedException("Finder tags are only available on macOS.");
-        var data = Encode(tags);
-        var result = tags.Count == 0 ? RemoveAttribute(path, Attribute, 0) : SetAttribute(path, Attribute, data, data.Length, 0, 0);
-        if (result == 0) return;
-        var error = Marshal.GetLastPInvokeError();
-        if (tags.Count == 0 && error == NoSuchAttribute) return;
-        throw new IOException($"Could not change tags: {Marshal.GetPInvokeErrorMessage(error)}");
+        Store(path, Attribute, tags.Count == 0 ? null : Encode(tags));
+
+        var info = new byte[FinderInfoSize];
+        if (GetAttribute(path, FinderInfo, info, info.Length, 0, 0) < 0) ThrowUnlessMissing();
+        var updated = WithLabel(info, tags);
+        if (!updated.AsSpan().SequenceEqual(info)) Store(path, FinderInfo, updated.All(value => value == 0) ? null : updated);
     }
+
+    /// <summary>Sets the label to the last coloured tag, leaving flags such as "hidden" and "has a custom icon" alone.</summary>
+    internal static byte[] WithLabel(byte[] finderInfo, IReadOnlyList<FinderTag> tags)
+    {
+        var color = tags.LastOrDefault(tag => tag.Color is > 0 and < 8)?.Color ?? 0;
+        var updated = (byte[])finderInfo.Clone();
+        // The flags are a big-endian 16-bit value at offset 8, for files and folders alike; bits 1 to 3 are the label.
+        updated[9] = (byte)(updated[9] & ~0x0E | color << 1);
+        return updated;
+    }
+
+    private static void Store(string path, string name, byte[]? value)
+    {
+        if (value is null) { if (RemoveAttribute(path, name, 0) != 0) ThrowUnlessMissing(); }
+        else if (SetAttribute(path, name, value, value.Length, 0, 0) != 0) Throw(Marshal.GetLastPInvokeError());
+    }
+
+    private static void ThrowUnlessMissing()
+    {
+        var error = Marshal.GetLastPInvokeError();
+        if (error != NoSuchAttribute) Throw(error);
+    }
+
+    private static void Throw(int error) => throw new IOException($"Could not change tags: {Marshal.GetPInvokeErrorMessage(error)}");
 
     internal static byte[] Encode(IReadOnlyList<FinderTag> tags)
     {
