@@ -819,6 +819,57 @@ public class MainWindowTests
         finally { window.Close(); }
     }
 
+    [AvaloniaTheory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ArrowKeysWalkEveryQuickAccessItemAfterEitherShortcut(bool toggle, bool startOnListedFolder)
+    {
+        var f = new ExplorerFixture();
+        var left = f.Browser();
+        // The real default items (Home, Desktop, Documents, ...), not a hand-built list.
+        var sidebarVm = new SidebarViewModel(new ExplorerLocations
+        {
+            HomePath = f.Folder("home"), DesktopPath = f.Folder("desktop"), DocumentsPath = f.Folder("documents"),
+            DownloadsPath = f.Folder("downloads"), PicturesPath = f.Folder("pictures"),
+            MusicPath = f.Folder("music"), VideosPath = f.Folder("videos")
+        });
+        var start = startOnListedFolder ? 2 : 0;
+        var origin = startOnListedFolder ? sidebarVm.Items[start].Path : f.Root;
+        await left.NavigateToAsync(origin);
+        var vm = new MainWindowViewModel(left, sidebarVm, Mock.Of<IDualPaneService>(), left, f.Browser());
+        var window = new MainWindow(vm);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var sidebar = window.FindControl<ListBox>("SidebarList")!;
+            Assert.True(window.FindControl<FolderPaneView>("LeftPane")!.FindControl<DataGrid>("Details")!.Focus());
+
+            if (toggle) PressPrimary(window, PhysicalKey.E, RawInputModifiers.Shift);
+            else PressPrimary(window, PhysicalKey.Digit0);
+            AssertSidebarLanding(sidebar, start);
+
+            for (var index = start + 1; index < sidebar.ItemCount; index++)
+            {
+                Press(window, PhysicalKey.ArrowDown);
+                AssertSidebarLanding(sidebar, index);
+            }
+            for (var index = sidebar.ItemCount - 2; index >= 0; index--)
+            {
+                Press(window, PhysicalKey.ArrowUp);
+                AssertSidebarLanding(sidebar, index);
+            }
+            Assert.Equal(origin, left.CurrentPath);
+
+            Press(window, PhysicalKey.ArrowDown);
+            Press(window, PhysicalKey.Enter);
+            Assert.Equal(sidebarVm.Items[1].Path, left.CurrentPath);
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaFact]
     public async Task ViewMenuIncludesFocusQuickAccessWithCatalogGesture()
     {
