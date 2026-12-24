@@ -1,0 +1,40 @@
+name: Tests
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      AVALONIA_TELEMETRY_OPTOUT: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Build
+        run: dotnet build src/MacExplorer.Tests/MacExplorer.Tests.csproj -c Release -nologo -v q
+      - name: Test
+        run: |
+          set +e
+          dotnet test src/MacExplorer.Tests/MacExplorer.Tests.csproj -c Release --no-build --nologo 2>&1 | tee tests.log
+          result=${PIPESTATUS[0]}
+          echo "::notice title=Result ($(sw_vers -productVersion) $(uname -m))::$(grep -E '^(Passed|Failed)!' tests.log)"
+          # Show each failure on the run page.
+          grep -E '^ +Failed ' -A9 tests.log | awk '/^ +Failed /{if(t)print "::error::" t; t=$0; next}{t=t "%0A" $0}END{if(t)print "::error::" t}'
+          exit $result
