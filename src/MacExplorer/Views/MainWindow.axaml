@@ -130,7 +130,7 @@
           <TextBox x:Name="SearchTextBox" Grid.Column="1" Classes="search" Text="{Binding ActiveBrowser.SearchQuery, Mode=TwoWay}"
                    PlaceholderText="Search this folder" KeyDown="OnSearchKeyDown"
                    ToolTip.Tip="{x:Static controls:ExplorerUiHints.Search}" AutomationProperties.Name="Search this folder" />
-          <Button x:Name="SaveSearchButton" Grid.Column="2" Classes="nav" Command="{Binding SaveSearchCommand}" Content="Save" FontSize="12"
+          <Button x:Name="SaveSearchButton" Grid.Column="2" Classes="nav" Command="{Binding SaveSearchCommand}" Content="Save" FontSize="12" Width="NaN" Padding="8,0"
                   IsVisible="{Binding ActiveBrowser.CanCancelSearch}" ToolTip.Tip="Save this search in Quick Access" AutomationProperties.Name="Save search" />
           <Button Grid.Column="3" Classes="nav" Command="{Binding ActiveBrowser.CancelSearchCommand}"
                   IsVisible="{Binding ActiveBrowser.CanCancelSearch}" ToolTip.Tip="Cancel search" AutomationProperties.Name="Cancel search">

@@ -29,6 +29,11 @@ File operations target the focused folder pane rather than text editors. Address
 | Range selection | `Shift + Up/Down` (`Shift + Left/Right`) | `Shift + Up/Down` (`Shift + Left/Right`) |
 | Toggle item selection | `Space` | `Space` |
 | First / last item | `Home` / `End` | `Home` / `End` |
+| Filter the current folder | `⌘F` | `Ctrl+F` |
+| Go to a recent or Quick Access folder | `⌘P` | `Ctrl+P` |
+| Show or hide the preview pane | `⌘⇧P` | `Ctrl+Shift+P` |
+| Copy / move to the other pane | `⌘⇧C` / `⌘⇧X` | `Ctrl+Shift+C` / `Ctrl+Shift+X` |
+| Duplicate | `⌘D` | `Ctrl+D` |
 | New folder | `⌘⇧N` | `Ctrl+Shift+N` |
 | Rename | `F2` | `F2` |
 | Open | `Enter`, `⌘Down`, or `⌘O` | `Enter` |
@@ -75,13 +80,24 @@ The current source includes:
 - **Hidden Files & Status Message Toggles**:
   - **Show/Hide Hidden (Dot) Files**: Toggle hidden files and folders (`.`-prefixed and hidden-attribute entries) via toolbar button or keyboard shortcut (`⌘⇧.` on macOS / `Ctrl+H` on Windows).
   - **Show/Hide Status Messages**: Toggle the bottom status bar and completed operation notification cards via toolbar button or keyboard shortcut (`⌘⇧M` on macOS / `Ctrl+Shift+M` on Windows).
-- **Search**: Folder-scoped recursive name search with cancellation and stale-result rejection. Unreadable descendant folders produce warnings; root failures are reported.
-- **Clipboard Operations**: Copy, cut, and paste with Avalonia system file-clipboard integration where supported. Collision names are suffixed (keep both), copy entries remain available, visual cut feedback is rendered (dimming), and only successfully moved cut entries are consumed and removed from the OS clipboard. Paste reports per-item progress, status, and actual destination paths.
+- **Search**: Folder-scoped recursive search with cancellation and stale-result rejection. Unreadable descendant folders produce warnings; root failures are reported. Combine words with wildcards and filters:
+  - `*.pdf` or `report-?.txt` match the whole name; plain words match part of it.
+  - `type:image` (also `video`, `audio`, `document`, `archive`, `folder`, `file`, or an extension such as `type:md`)
+  - `size:>10mb` or `size:<500kb`
+  - `modified:today`, `week`, `month` or `year`, or a date: `modified:2026-01-31`, `modified:>2026-01-31`, `modified:<2026-01-31`
+  - `content:"some text"` looks inside text files up to 64 MB.
+  - **Save** keeps a search in Quick Access. Right-click it there to remove it.
+- **Folder Filter**: `⌘F` narrows the current folder as you type, without searching subfolders. On macOS, `tag:red` filters by Finder tag.
+- **Preview Pane**: Shows text files (the first 256 KB), common image formats, and basic details of the selected item.
+- **Git Status**: Inside a repository, the pane shows the branch and marks items as modified (M), added (A), untracked (U), ignored (I) or conflicted (C). Requires Git; turn it off under **View → Git Status**.
+- **Folder Sizes & Disk Usage**: **View → Folder Sizes** measures folders in the background for the Size column. **Disk Usage…** ranks the items inside a folder. Symbolic links are not followed.
+- **Finder Tags (macOS)**: Tags appear beside item names and can be changed from the context menu.
+- **Clipboard Operations**: Copy, cut, and paste with Avalonia system file-clipboard integration where supported. When an item already exists you can replace it, skip it or keep both; a replaced item goes to the Trash. Copy entries remain available, visual cut feedback is rendered (dimming), and only successfully moved cut entries are consumed and removed from the OS clipboard. Paste reports per-item progress, status, and actual destination paths.
 - **Operation Activity Panel**: Live progress for paste, Trash moves, and permanent deletion, including partial-result details and cancellation at safe item boundaries.
-- **Undo / Redo**: Operation history and undo/redo for supported file operations. Moving to Trash records undo only when the operating system returns a recoverable Trash path.
+- **Undo / Redo**: Operation history and undo/redo for supported file operations. An operation on several items is undone in one step, and undoing a copy or a new item moves it to the Trash instead of deleting it. Moving to Trash records undo only when the operating system returns a recoverable Trash path.
 - **File & Directory Opening**: File opening through the operating system's default application; directory opening navigates inside the active browser pane. Double-click or `Enter` / `⌘Down` / `⌘O` opens items.
-- **File Management Dialogs**: Rename (`F2`), new folder (`⌘⇧N`), and comprehensive file-properties dialogs (`Alt+Enter`). Delete moves items to the Recycle Bin/Trash; permanent deletion is a separate action with explicit confirmation and a Cancel default.
-- **States & Persistence**: Clear loading, empty-folder, and no-search-results states. View mode, dual-pane visibility, show dot files, and show status messages are persisted across sessions in local settings.
+- **File Management Dialogs**: Rename (`F2`; several selected items open a batch rename with a live preview), new folder (`⌘⇧N`), and comprehensive file-properties dialogs (`Alt+Enter`). Delete moves items to the Recycle Bin/Trash; permanent deletion is a separate action with explicit confirmation and a Cancel default.
+- **States & Persistence**: Clear loading, empty-folder, and no-search-results states. View mode, sort order, dual-pane and preview visibility, show dot files, and show status messages are persisted across sessions in local settings. The tabs of the last closed window reopen at launch; turn this off under **View → Restore Tabs at Launch**.
 - **Native Menu & Shortcuts**: A native File/Edit/View menu declaration and guarded shortcut dispatch.
 - **Configurable Locations**: Quick access and initial pane roots can be overridden in the MacExplorer `config.json` under the platform's Application Data directory. Supported properties are:
   - `HomePath`, `DesktopPath`, `DocumentsPath`, `DownloadsPath`, `PicturesPath`, `MusicPath`, `VideosPath`, `ICloudDrivePath`, `InitialLeftPath`, and `InitialRightPath` (platform known folders are defaults for missing or non-absolute values)
@@ -90,6 +106,7 @@ The current source includes:
   - `ShowDotFiles` (`true` or `false`)
   - `ShowStatusMessages` (`true` or `false`)
   - `LiveRefreshEnabled` (`true` or `false`; watches the active folder and refreshes after debounced filesystem changes)
+  - `RestoreSession`, `ShowGitStatus`, `ShowFolderSizes`, and `IsPreviewVisible` (`true` or `false`)
 
 The test project includes filesystem and headless UI coverage. Native macOS interactions and accessibility require interactive verification.
 
@@ -99,7 +116,7 @@ The test project includes filesystem and headless UI coverage. Native macOS inte
 - System file-clipboard interoperability and native Trash behavior require interactive macOS verification. External file lists are treated as copies because Avalonia does not expose a portable cut marker. Windows Recycle Bin moves do not currently expose a restore path to app-level Undo. Partial directory copies may leave partial destinations and are reported as failures.
 - Recursive copy refuses symbolic links; self/descendant destinations and filesystem-root mutations are guarded.
 - Search is scoped to the active folder, not Spotlight/global indexed search.
-- Drag-and-drop (internal moves/copies plus external file drops) and live filesystem watching are implemented; integrated previews, saved searches, non-iCloud cloud-provider integration, and performance/accessibility guarantees are not completed features. Signed/notarized packaging is scripted but requires a Developer ID identity and notary profile (see Packaging).
+- Drag-and-drop (internal moves/copies plus external file drops) and live filesystem watching are implemented; non-iCloud cloud-provider integration, and performance/accessibility guarantees are not completed features. Signed/notarized packaging is scripted but requires a Developer ID identity and notary profile (see Packaging).
 
 ## Build and test
 
