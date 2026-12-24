@@ -11,6 +11,8 @@ public sealed record ArchiveCreationOptions(string ArchivePath, ArchiveFormat Fo
 public interface IExplorerDialogService
 {
     Task EditNameAsync(string title, string initialName, string acceptLabel, Func<string, Task> apply);
+    Task BatchRenameAsync(IReadOnlyList<string> paths, Func<IReadOnlyList<BatchRenameItem>, Task> apply);
+    Task<string?> PickApplicationAsync();
     Task<bool> ConfirmPermanentDeleteAsync(IReadOnlyList<string> paths);
     /// <summary>Ask what to do with an item that already exists. Null keeps both.</summary>
     Task<PasteConflictDecision?> ResolveConflictAsync(PasteConflict conflict, CancellationToken cancellationToken);

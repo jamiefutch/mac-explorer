@@ -44,6 +44,10 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private string[]? _preferredSelection;
 
     [ObservableProperty] private string _currentPath = string.Empty;
+    /// <summary>Narrows the items already shown; unlike search it never looks in subfolders.</summary>
+    [ObservableProperty] private string _filterText = string.Empty;
+    [ObservableProperty] private bool _isFilterVisible;
+    private IReadOnlyCollection<FileSystemObject> _unfiltered = Array.Empty<FileSystemObject>();
     [ObservableProperty] private string _addressText = string.Empty;
     [ObservableProperty] private ObservableCollection<FileSystemObject> _files = new();
     [ObservableProperty] private ObservableCollection<DirectoryItem> _directories = new();
@@ -83,6 +87,8 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     public bool ShowEmptyState => !IsBusy && IsEmpty;
     public string EmptyStateMessage => string.IsNullOrWhiteSpace(CurrentPath)
         ? "Choose a folder to get started."
+        : FilterText.Length > 0 && _unfiltered.Count > 0
+            ? "No items match the filter."
         : !string.IsNullOrWhiteSpace(SearchQuery)
             ? "No matching items. Try another search."
             : "This folder is empty.";
@@ -149,6 +155,8 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     partial void OnIsSearchingChanged(bool value) => NotifyAvailability();
     partial void OnIsWorkingChanged(bool value) => NotifyAvailability();
     partial void OnShowDotFilesChanged(bool value) => ReplaceFiles(_listing);
+    partial void OnFilterTextChanged(string value) => ReplaceFiles(_unfiltered);
+    partial void OnIsFilterVisibleChanged(bool value) { if (!value) FilterText = string.Empty; }
     partial void OnShowStatusMessagesChanged(bool value)
     {
         OnPropertyChanged(nameof(VisibleOperations));
@@ -374,6 +382,11 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             var target = PathSafety.FullPath(path);
             var loaded = await FetchAsync(target, cancellationToken);
             var same = PathSafety.Comparer.Equals(target, CurrentPath);
+            if (!same)
+            {
+                _unfiltered = Array.Empty<FileSystemObject>();
+                IsFilterVisible = false;
+            }
             await ReplaceFilesBatchedAsync(loaded, same ? null : Array.Empty<string>(), cancellationToken);
             // Commit history only after a successful load. Failed Back/Forward does not lose its entry.
             if (historyDirection < 0) _history.GoBack();
@@ -635,6 +648,37 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             });
         }, new[] { target });
     }
+    public Task CreateFileInAsync(string parentPath, string name)
+    {
+        var parent = PathSafety.FullPath(parentPath);
+        PathSafety.ValidateName(name);
+        var target = Path.Combine(parent, name);
+        return MutateAsync(new[] { parent }, async () =>
+        {
+            await _fileSystemService.CreateFileAsync(target);
+            await _undoRedoService.RecordOperationAsync(new UndoableOperation
+            {
+                OperationType = "createfile", DestinationPath = target, Timestamp = DateTime.UtcNow
+            });
+        }, new[] { target });
+    }
+
+    public Task RenameItemsAsync(IReadOnlyList<BatchRenameItem> plan)
+    {
+        var steps = new List<UndoableOperation>();
+        return MutateAsync(plan.Select(item => Path.GetDirectoryName(item.Path)!).Distinct(PathSafety.Comparer).ToArray(),
+            () => RecordAfterAsync(steps, () => BatchRename.ApplyAsync(_fileSystemService, plan, steps)),
+            plan.Select(item => Path.Combine(Path.GetDirectoryName(item.Path)!, item.NewName)).ToArray());
+    }
+
+    /// <summary>Copy each item next to itself.</summary>
+    public async Task DuplicateAsync(IReadOnlyList<string> paths)
+    {
+        // Search results can come from several folders.
+        foreach (var group in paths.GroupBy(path => Path.GetDirectoryName(path)!, PathSafety.Comparer))
+            await TransferPathsAsync(group.ToArray(), group.Key, copy: true);
+    }
+
     /// <summary>Record whatever completed as one undo step, even when the work fails or is cancelled part-way.</summary>
     private async Task RecordAfterAsync(List<UndoableOperation> completed, Func<Task> work)
     {
@@ -943,10 +987,14 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     public void ToggleShowDotFiles() => ShowDotFiles = !ShowDotFiles;
 
+    private bool IsShown(FileSystemObject item) => (ShowDotFiles || (!item.IsHidden && !item.Name.StartsWith('.')))
+        && (FilterText.Length == 0 || item.Name.Contains(FilterText, StringComparison.CurrentCultureIgnoreCase));
+
     private void ReplaceFiles(IEnumerable<FileSystemObject> items, IEnumerable<string>? selectedPaths = null)
     {
         var keep = new HashSet<string>(selectedPaths ?? SelectedItems.Select(x => x.Path), PathSafety.Comparer);
-        var visible = items.Where(x => ShowDotFiles || (!x.IsHidden && !x.Name.StartsWith('.')));
+        _unfiltered = items as IReadOnlyCollection<FileSystemObject> ?? items.ToList();
+        var visible = _unfiltered.Where(IsShown);
         Files = new ObservableCollection<FileSystemObject>(visible);
         SetSelectedItems(Files.Where(x => keep.Contains(x.Path)));
         RunInBackground(UpdateClipboardAsync, "Clipboard refresh");
@@ -964,7 +1012,8 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         }
 
         var keep = new HashSet<string>(selectedPaths ?? SelectedItems.Select(x => x.Path), PathSafety.Comparer);
-        var visible = source.Where(x => ShowDotFiles || (!x.IsHidden && !x.Name.StartsWith('.'))).ToList();
+        _unfiltered = source.ToList();
+        var visible = _unfiltered.Where(IsShown).ToList();
         var collection = new ObservableCollection<FileSystemObject>();
         Files = collection;
         for (var i = 0; i < visible.Count; i += FileBatchSize)

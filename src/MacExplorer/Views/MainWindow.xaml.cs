@@ -259,6 +259,12 @@ public partial class MainWindow : Window
         if (sender is FolderPaneView { DataContext: FileBrowserViewModel browser } && ViewModel is { } vm)
             await RunGuardedAsync(() => vm.OpenItemAsync(browser, e.Item));
     }
+    private async void OnPaneActionRequested(object? sender, ExplorerAction action)
+    {
+        OnPaneActivated(sender, EventArgs.Empty);
+        // A menu choice is explicit, so it runs even while the address box still has focus.
+        if (ViewModel is { } vm) await ExecuteCommandAsync(CommandFor(vm, vm.ActiveBrowser, action));
+    }
     private async void OnPaneRenameRequested(object? sender, EventArgs e)
     {
         OnPaneActivated(sender, e);
@@ -420,6 +426,7 @@ public partial class MainWindow : Window
         if (ViewModel is not { } vm) return;
         if (action == ExplorerAction.FocusAddress) { FocusAddressBox(); return; }
         if (action == ExplorerAction.FocusSearch) { FocusSearchBox(); return; }
+        if (action == ExplorerAction.FilterFolder) { (FocusedPane ?? ActivePane)?.ShowFilter(); return; }
         if (action == ExplorerAction.ToggleHiddenFiles) { vm.ToggleShowDotFilesCommand.Execute(null); return; }
         if (action == ExplorerAction.ToggleStatusMessages) { vm.ToggleShowStatusMessagesCommand.Execute(null); return; }
         if (action == ExplorerAction.ToggleQuickAccess) { ToggleQuickAccessFocus(); return; }
@@ -473,7 +480,11 @@ public partial class MainWindow : Window
             browser.SetSelectedItems(browser.Files.ToArray());
             return;
         }
-        ICommand? command = action switch
+        var command = CommandFor(vm, browser, action);
+        if (command is not null) await ExplorerShortcuts.ExecuteAsync(command);
+    }
+
+    private static ICommand? CommandFor(MainWindowViewModel vm, FileBrowserViewModel browser, ExplorerAction action) => action switch
         {
             ExplorerAction.Back => browser.GoBackCommand, ExplorerAction.Forward => browser.GoForwardCommand,
             ExplorerAction.Up => browser.UpCommand, ExplorerAction.Refresh => browser.RefreshCommand,
@@ -486,10 +497,11 @@ public partial class MainWindow : Window
             ExplorerAction.NewFolder => vm.NewFolderCommand,
             ExplorerAction.CopyToOtherPane => vm.CopyToOtherPaneCommand,
             ExplorerAction.MoveToOtherPane => vm.MoveToOtherPaneCommand,
+            ExplorerAction.NewFile => vm.NewFileCommand, ExplorerAction.Duplicate => vm.DuplicateCommand,
+            ExplorerAction.OpenInNewTab => vm.OpenInNewTabCommand, ExplorerAction.OpenWith => vm.OpenWithCommand,
+            ExplorerAction.Reveal => vm.RevealCommand, ExplorerAction.OpenTerminal => vm.OpenTerminalCommand,
             ExplorerAction.ClearMessages => browser.ClearMessagesCommand, _ => null
         };
-        if (command is not null) await ExplorerShortcuts.ExecuteAsync(command);
-    }
 
     private void FocusAddressBox()
     {
@@ -561,6 +573,9 @@ public partial class MainWindow : Window
         file.Items.Add(ActionMenu("New window", ExplorerAction.NewWindow));
         file.Items.Add(ActionMenu("Close tab", ExplorerAction.CloseTab));
         file.Items.Add(ActionMenu("New Folder…", ExplorerAction.NewFolder));
+        file.Items.Add(ActionMenu("New File…", ExplorerAction.NewFile));
+        file.Items.Add(ActionMenu("Duplicate", ExplorerAction.Duplicate));
+        file.Items.Add(ActionMenu("Open in Terminal", ExplorerAction.OpenTerminal));
         file.Items.Add(ActionMenu("Rename…", ExplorerAction.Rename));
         file.Items.Add(ActionMenu("Move to Trash", ExplorerAction.Delete));
         file.Items.Add(ActionMenu("Delete Permanently…", ExplorerAction.PermanentDelete));
@@ -618,6 +633,7 @@ public partial class MainWindow : Window
         _liveRefreshMenu = MenuItem("Live Refresh", () => { ViewModel?.ToggleLiveRefresh(); return Task.CompletedTask; });
         _liveRefreshMenu.ToggleType = MenuItemToggleType.CheckBox;
         view.Items.Add(_liveRefreshMenu);
+        view.Items.Add(ActionMenu("Filter Folder", ExplorerAction.FilterFolder));
         view.Items.Add(ActionMenu("Toggle Quick Access", ExplorerAction.ToggleQuickAccess));
         view.Items.Add(ActionMenu("Clear Messages", ExplorerAction.ClearMessages));
         view.Items.Add(ActionMenu("Refresh", ExplorerAction.Refresh));
@@ -1090,20 +1106,7 @@ public partial class MainWindow : Window
         if (ExplorerShortcuts.IsGlobal(action)) return true;
         if (IsEditing) return FocusedTextBox is not null && action is ExplorerAction.Copy or ExplorerAction.Cut or ExplorerAction.Paste or ExplorerAction.SelectAll;
         var browser = FocusedPane is { DataContext: FileBrowserViewModel paneBrowser } ? paneBrowser : vm.ActiveBrowser;
-        return action switch
-        {
-            ExplorerAction.Open => vm.OpenCommand.CanExecute(null), ExplorerAction.Rename => vm.RenameCommand.CanExecute(null),
-            ExplorerAction.Delete => vm.DeleteCommand.CanExecute(null), ExplorerAction.NewFolder => vm.NewFolderCommand.CanExecute(null),
-            ExplorerAction.PermanentDelete => vm.PermanentlyDeleteCommand.CanExecute(null),
-            ExplorerAction.Properties => vm.PropertiesCommand.CanExecute(null),
-            ExplorerAction.CopyToOtherPane => vm.CopyToOtherPaneCommand.CanExecute(null),
-            ExplorerAction.MoveToOtherPane => vm.MoveToOtherPaneCommand.CanExecute(null),
-            ExplorerAction.Undo => browser.UndoCommand.CanExecute(null),
-            ExplorerAction.Redo => browser.RedoCommand.CanExecute(null),
-            ExplorerAction.Copy => browser.CopyCommand.CanExecute(null), ExplorerAction.Cut => browser.CutCommand.CanExecute(null),
-            ExplorerAction.Paste => browser.PasteCommand.CanExecute(null),
-            ExplorerAction.ClearMessages => browser.ClearMessagesCommand.CanExecute(null), _ => !browser.IsBusy
-        };
+        return CommandFor(vm, browser, action)?.CanExecute(null) ?? !browser.IsBusy;
     }
     private void UpdateMenuState()
     {

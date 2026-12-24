@@ -22,6 +22,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private readonly IDualPaneService _dualPaneService;
     private readonly IShellOpenService _shellOpen;
     private readonly IArchiveService _archiveService;
+    private readonly IExternalAppService _externalApps;
     private readonly ExplorerLocations _locations;
     private readonly Func<FileBrowserViewModel>? _browserFactory;
     private readonly SettingsService? _settingsService;
@@ -74,12 +75,13 @@ public partial class MainWindowViewModel : ViewModelBase
         IDualPaneService dualPaneService, FileBrowserViewModel leftBrowser, FileBrowserViewModel rightBrowser,
         IShellOpenService? shellOpen = null, IExplorerDialogService? dialogs = null, ExplorerLocations? locations = null,
         Func<FileBrowserViewModel>? browserFactory = null, SettingsService? settingsService = null,
-        IArchiveService? archiveService = null)
+        IArchiveService? archiveService = null, IExternalAppService? externalApps = null)
     {
         _sidebarViewModel = sidebarViewModel;
         _dualPaneService = dualPaneService;
         _shellOpen = shellOpen ?? new ShellOpenService();
         _archiveService = archiveService ?? new ArchiveService();
+        _externalApps = externalApps ?? new ExternalAppService();
         _dialogs = dialogs;
         _locations = locations ?? ExplorerLocations.CreateDefault();
         _locations.VisibleColumns ??= new List<string>(ExplorerColumnCatalog.Defaults);
@@ -206,7 +208,9 @@ public partial class MainWindowViewModel : ViewModelBase
     private void SelectTab(ExplorerTabViewModel? tab) => ActivateTab(tab);
 
     [RelayCommand(CanExecute = nameof(CanCreateTab))]
-    private async Task NewTabAsync()
+    private Task NewTabAsync() => OpenTabAsync(null);
+
+    private async Task OpenTabAsync(string? folder)
     {
         if (_browserFactory is null) return;
         var left = _browserFactory();
@@ -228,8 +232,8 @@ public partial class MainWindowViewModel : ViewModelBase
         AttachBrowser(left);
         AttachBrowser(right);
         var sourceTab = ActiveTab;
-        var leftPath = string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath)
-            ? _locations.HomePath : ActiveBrowser.CurrentPath;
+        var leftPath = folder ?? (string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath)
+            ? _locations.HomePath : ActiveBrowser.CurrentPath);
         var rightPath = string.IsNullOrWhiteSpace(sourceTab.RightBrowser.CurrentPath)
             ? leftPath : sourceTab.RightBrowser.CurrentPath;
         try
@@ -346,7 +350,7 @@ public partial class MainWindowViewModel : ViewModelBase
         right.LiveRefreshEnabled = _locations.LiveRefreshEnabled;
         var viewModel = new MainWindowViewModel(left, new SidebarViewModel(_locations), new DualPaneService(_locations),
             left, right, _shellOpen, locations: _locations, browserFactory: _browserFactory,
-            settingsService: _settingsService);
+            settingsService: _settingsService, archiveService: _archiveService, externalApps: _externalApps);
         if (!string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath))
             viewModel.SetInitialPath(ActiveBrowser.CurrentPath);
         return viewModel;
@@ -367,7 +371,7 @@ public partial class MainWindowViewModel : ViewModelBase
         right.LiveRefreshEnabled = ActiveTab.RightBrowser.LiveRefreshEnabled;
         var viewModel = new MainWindowViewModel(left, new SidebarViewModel(_locations), new DualPaneService(_locations),
             left, right, _shellOpen, locations: _locations, browserFactory: _browserFactory,
-            settingsService: _settingsService);
+            settingsService: _settingsService, archiveService: _archiveService, externalApps: _externalApps);
         viewModel.SetInitialPaths(ActiveTab.LeftBrowser.CurrentPath, ActiveTab.RightBrowser.CurrentPath, IsDualPaneVisible);
         return viewModel;
     }
@@ -627,7 +631,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private bool CanOpen() => !_dialogBusy && !ActiveBrowser.IsBusy && ActiveBrowser.SelectedItems.Count == 1;
     private bool CanNewFolder() => _dialogs is not null && !_dialogBusy && !ActiveBrowser.IsBusy && !string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath);
-    private bool CanRename() => _dialogs is not null && !_dialogBusy && ActiveBrowser.CanRename;
+    private bool CanRename() => _dialogs is not null && !_dialogBusy && ActiveBrowser.CanOperateOnSelection;
     private bool CanDelete() => _dialogs is not null && !_dialogBusy && ActiveBrowser.CanOperateOnSelection;
     private bool CanProperties() => _dialogs is not null && !_dialogBusy && !ActiveBrowser.IsBusy && ActiveBrowser.SelectedItems.Count == 1;
     private void UpdateCommands()
@@ -640,6 +644,61 @@ public partial class MainWindowViewModel : ViewModelBase
         PropertiesCommand.NotifyCanExecuteChanged();
         CopyToOtherPaneCommand.NotifyCanExecuteChanged();
         MoveToOtherPaneCommand.NotifyCanExecuteChanged();
+        NewFileCommand.NotifyCanExecuteChanged();
+        DuplicateCommand.NotifyCanExecuteChanged();
+        OpenInNewTabCommand.NotifyCanExecuteChanged();
+        RevealCommand.NotifyCanExecuteChanged();
+        OpenTerminalCommand.NotifyCanExecuteChanged();
+        OpenWithCommand.NotifyCanExecuteChanged();
+    }
+
+    public bool CanOpenWithOtherApp => _externalApps.CanOpenWith;
+    private bool HasSingleSelection => !_dialogBusy && !ActiveBrowser.IsBusy && ActiveBrowser.SelectedItems.Count == 1;
+    private bool CanDuplicate => !_dialogBusy && ActiveBrowser.CanOperateOnSelection;
+    private bool CanOpenInNewTab => HasSingleSelection && CanCreateTab() && ActiveBrowser.SelectedItems[0].IsFolder;
+    private bool CanOpenWith => HasSingleSelection && CanOpenWithOtherApp && _dialogs is not null && !ActiveBrowser.SelectedItems[0].IsFolder;
+    private bool CanOpenTerminal => !string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath);
+
+    [RelayCommand(CanExecute = nameof(CanNewFolder))]
+    private async Task NewFileAsync()
+    {
+        var browser = ActiveBrowser;
+        var parent = browser.CurrentPath;
+        await WithDialogAsync(browser, () => _dialogs!.EditNameAsync("New file", "New file.txt", "Create",
+            name => browser.CreateFileInAsync(parent, name)));
+    }
+
+    [RelayCommand(CanExecute = nameof(CanDuplicate))]
+    private Task DuplicateAsync() => ActiveBrowser.DuplicateAsync(ActiveBrowser.SelectedItems.Select(item => item.Path).ToArray());
+
+    [RelayCommand(CanExecute = nameof(CanOpenInNewTab))]
+    private Task OpenInNewTabAsync() => OpenTabAsync(ActiveBrowser.SelectedItems[0].Path);
+
+    [RelayCommand(CanExecute = nameof(HasSingleSelection))]
+    private void Reveal() => RunExternal(() => _externalApps.Reveal(ActiveBrowser.SelectedItems[0].Path));
+
+    /// <summary>Opens at the selected folder, or at the current folder when no single folder is selected.</summary>
+    [RelayCommand(CanExecute = nameof(CanOpenTerminal))]
+    private void OpenTerminal() => RunExternal(() => _externalApps.OpenTerminal(
+        ActiveBrowser.SelectedFile is { IsFolder: true } folder ? folder.Path : ActiveBrowser.CurrentPath));
+
+    [RelayCommand(CanExecute = nameof(CanOpenWith))]
+    private async Task OpenWithAsync()
+    {
+        var path = ActiveBrowser.SelectedItems[0].Path;
+        string? application = null;
+        if (OperatingSystem.IsMacOS() && (application = await _dialogs!.PickApplicationAsync()) is null) return;
+        RunExternal(() => _externalApps.OpenWith(path, application));
+    }
+
+    private void RunExternal(Action action)
+    {
+        try { action(); }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "Unable to start another application");
+            ActiveBrowser.StatusMessage = $"Could not open another application: {ex.Message}";
+        }
     }
 
     private FileBrowserViewModel OtherBrowser => IsLeftActive ? RightBrowser : LeftBrowser;
@@ -747,6 +806,12 @@ public partial class MainWindowViewModel : ViewModelBase
     private async Task RenameAsync()
     {
         var browser = ActiveBrowser;
+        if (browser.SelectedItems.Count > 1)
+        {
+            var paths = browser.SelectedItems.Select(item => item.Path).ToArray();
+            await WithDialogAsync(browser, () => _dialogs!.BatchRenameAsync(paths, browser.RenameItemsAsync));
+            return;
+        }
         var selected = browser.SelectedItems.SingleOrDefault();
         if (selected is null) return;
         var path = selected.Path;
