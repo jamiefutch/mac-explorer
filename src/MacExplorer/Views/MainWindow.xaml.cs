@@ -47,6 +47,10 @@ public partial class MainWindow : Window
     private NativeMenuItem? _nextTabMenu;
     private NativeMenuItem? _moveTabToWindowMenu;
     private NativeMenuItem? _bringAllToFrontMenu;
+    private NativeMenuItem? _previewMenu;
+    private NativeMenuItem? _gitStatusMenu;
+    private NativeMenuItem? _folderSizesMenu;
+    private NativeMenuItem? _restoreSessionMenu;
     private NativeMenu? _windowMenu;
     private int _windowListStartIndex;
     private readonly List<NativeMenuItem> _viewItems = new();
@@ -71,6 +75,7 @@ public partial class MainWindow : Window
                 vm.CloseWindowRequested -= OnCloseWindowRequested;
                 vm.PropertyChanged -= OnViewModelChanged;
                 UnsubscribeBrowsers();
+                vm.SaveSession();
                 vm.Dispose();
             }
         };
@@ -198,6 +203,7 @@ public partial class MainWindow : Window
 
     private async void OnOpened(object? sender, EventArgs e)
     {
+        Activated += (_, _) => _ = ViewModel?.RefreshMarksAsync();
         MacApplicationIconHelper.TrySetApplicationIcon();
         ConfigureViewModel();
         Avalonia.Threading.Dispatcher.UIThread.Post(() => MacWindowMenuShortcutHelper.TryApplyFinderWindowShortcuts());
@@ -258,6 +264,12 @@ public partial class MainWindow : Window
     {
         if (sender is FolderPaneView { DataContext: FileBrowserViewModel browser } && ViewModel is { } vm)
             await RunGuardedAsync(() => vm.OpenItemAsync(browser, e.Item));
+    }
+    private async void OnPaneActionRequested(object? sender, ExplorerAction action)
+    {
+        OnPaneActivated(sender, EventArgs.Empty);
+        // A menu choice is explicit, so it runs even while the address box still has focus.
+        if (ViewModel is { } vm) await ExecuteCommandAsync(CommandFor(vm, vm.ActiveBrowser, action));
     }
     private async void OnPaneRenameRequested(object? sender, EventArgs e)
     {
@@ -425,6 +437,9 @@ public partial class MainWindow : Window
         if (ViewModel is not { } vm) return;
         if (action == ExplorerAction.FocusAddress) { FocusAddressBox(); return; }
         if (action == ExplorerAction.FocusSearch) { FocusSearchBox(); return; }
+        if (action == ExplorerAction.TogglePreview) { vm.TogglePreviewCommand.Execute(null); return; }
+        if (action == ExplorerAction.QuickJump) { await vm.QuickJumpCommand.ExecuteAsync(null); return; }
+        if (action == ExplorerAction.FilterFolder) { (FocusedPane ?? ActivePane)?.ShowFilter(); return; }
         if (action == ExplorerAction.ToggleHiddenFiles) { vm.ToggleShowDotFilesCommand.Execute(null); return; }
         if (action == ExplorerAction.ToggleStatusMessages) { vm.ToggleShowStatusMessagesCommand.Execute(null); return; }
         if (action == ExplorerAction.FocusQuickAccess) { FocusQuickAccess(); return; }
@@ -485,7 +500,11 @@ public partial class MainWindow : Window
             browser.SetSelectedItems(browser.Files.ToArray());
             return;
         }
-        ICommand? command = action switch
+        var command = CommandFor(vm, browser, action);
+        if (command is not null) await ExplorerShortcuts.ExecuteAsync(command);
+    }
+
+    private static ICommand? CommandFor(MainWindowViewModel vm, FileBrowserViewModel browser, ExplorerAction action) => action switch
         {
             ExplorerAction.Back => browser.GoBackCommand, ExplorerAction.Forward => browser.GoForwardCommand,
             ExplorerAction.Up => browser.UpCommand, ExplorerAction.Refresh => browser.RefreshCommand,
@@ -496,10 +515,14 @@ public partial class MainWindow : Window
             ExplorerAction.Undo => browser.UndoCommand, ExplorerAction.Redo => browser.RedoCommand,
             ExplorerAction.Properties => vm.PropertiesCommand,
             ExplorerAction.NewFolder => vm.NewFolderCommand,
+            ExplorerAction.CopyToOtherPane => vm.CopyToOtherPaneCommand,
+            ExplorerAction.MoveToOtherPane => vm.MoveToOtherPaneCommand,
+            ExplorerAction.NewFile => vm.NewFileCommand, ExplorerAction.Duplicate => vm.DuplicateCommand,
+            ExplorerAction.OpenInNewTab => vm.OpenInNewTabCommand, ExplorerAction.OpenWith => vm.OpenWithCommand,
+            ExplorerAction.Reveal => vm.RevealCommand, ExplorerAction.OpenTerminal => vm.OpenTerminalCommand,
+            ExplorerAction.DiskUsage => vm.DiskUsageCommand,
             ExplorerAction.ClearMessages => browser.ClearMessagesCommand, _ => null
         };
-        if (command is not null) await ExplorerShortcuts.ExecuteAsync(command);
-    }
 
     private void FocusAddressBox()
     {
@@ -584,6 +607,9 @@ public partial class MainWindow : Window
         file.Items.Add(ActionMenu("New window", ExplorerAction.NewWindow));
         file.Items.Add(ActionMenu("Close tab", ExplorerAction.CloseTab));
         file.Items.Add(ActionMenu("New Folder…", ExplorerAction.NewFolder));
+        file.Items.Add(ActionMenu("New File…", ExplorerAction.NewFile));
+        file.Items.Add(ActionMenu("Duplicate", ExplorerAction.Duplicate));
+        file.Items.Add(ActionMenu("Open in Terminal", ExplorerAction.OpenTerminal));
         file.Items.Add(ActionMenu("Rename…", ExplorerAction.Rename));
         file.Items.Add(ActionMenu("Move to Trash", ExplorerAction.Delete));
         file.Items.Add(ActionMenu("Delete Permanently…", ExplorerAction.PermanentDelete));
@@ -596,6 +622,8 @@ public partial class MainWindow : Window
         edit.Items.Add(ActionMenu("Cut", ExplorerAction.Cut));
         edit.Items.Add(ActionMenu("Copy", ExplorerAction.Copy));
         edit.Items.Add(ActionMenu("Paste", ExplorerAction.Paste));
+        edit.Items.Add(ActionMenu("Copy to Other Pane", ExplorerAction.CopyToOtherPane));
+        edit.Items.Add(ActionMenu("Move to Other Pane", ExplorerAction.MoveToOtherPane));
         edit.Items.Add(new NativeMenuItemSeparator());
         edit.Items.Add(ActionMenu("Select All", ExplorerAction.SelectAll));
         root.Items.Add(new NativeMenuItem("Edit") { Menu = edit });
@@ -639,6 +667,26 @@ public partial class MainWindow : Window
         _liveRefreshMenu = MenuItem("Live Refresh", () => { ViewModel?.ToggleLiveRefresh(); return Task.CompletedTask; });
         _liveRefreshMenu.ToggleType = MenuItemToggleType.CheckBox;
         view.Items.Add(_liveRefreshMenu);
+        _previewMenu = ActionMenu("Preview", ExplorerAction.TogglePreview);
+        _previewMenu.ToggleType = MenuItemToggleType.CheckBox;
+        view.Items.Add(_previewMenu);
+        _restoreSessionMenu = MenuItem("Restore Tabs at Launch", () => { ViewModel?.ToggleRestoreSession(); return Task.CompletedTask; });
+        _restoreSessionMenu.ToggleType = MenuItemToggleType.CheckBox;
+        view.Items.Add(_restoreSessionMenu);
+        _gitStatusMenu = MenuItem("Git Status", () => { _ = ViewModel?.ToggleGitStatusAsync(); return Task.CompletedTask; });
+        _gitStatusMenu.ToggleType = MenuItemToggleType.CheckBox;
+        view.Items.Add(_gitStatusMenu);
+        _folderSizesMenu = MenuItem("Folder Sizes", () =>
+        {
+            // Measuring can take minutes; the menu must not wait for it.
+            _ = ViewModel?.ToggleFolderSizesAsync();
+            return Task.CompletedTask;
+        });
+        _folderSizesMenu.ToggleType = MenuItemToggleType.CheckBox;
+        view.Items.Add(_folderSizesMenu);
+        view.Items.Add(ActionMenu("Disk Usage…", ExplorerAction.DiskUsage));
+        view.Items.Add(ActionMenu("Go to Folder…", ExplorerAction.QuickJump));
+        view.Items.Add(ActionMenu("Filter Folder", ExplorerAction.FilterFolder));
         view.Items.Add(ActionMenu("Focus Quick Access", ExplorerAction.FocusQuickAccess));
         view.Items.Add(ActionMenu("Toggle Quick Access", ExplorerAction.ToggleQuickAccess));
         view.Items.Add(ActionMenu("Clear Messages", ExplorerAction.ClearMessages));
@@ -1112,18 +1160,7 @@ public partial class MainWindow : Window
         if (ExplorerShortcuts.IsGlobal(action)) return true;
         if (IsEditing) return FocusedTextBox is not null && action is ExplorerAction.Copy or ExplorerAction.Cut or ExplorerAction.Paste or ExplorerAction.SelectAll;
         var browser = FocusedPane is { DataContext: FileBrowserViewModel paneBrowser } ? paneBrowser : vm.ActiveBrowser;
-        return action switch
-        {
-            ExplorerAction.Open => vm.OpenCommand.CanExecute(null), ExplorerAction.Rename => vm.RenameCommand.CanExecute(null),
-            ExplorerAction.Delete => vm.DeleteCommand.CanExecute(null), ExplorerAction.NewFolder => vm.NewFolderCommand.CanExecute(null),
-            ExplorerAction.PermanentDelete => vm.PermanentlyDeleteCommand.CanExecute(null),
-            ExplorerAction.Properties => vm.PropertiesCommand.CanExecute(null),
-            ExplorerAction.Undo => browser.UndoCommand.CanExecute(null),
-            ExplorerAction.Redo => browser.RedoCommand.CanExecute(null),
-            ExplorerAction.Copy => browser.CopyCommand.CanExecute(null), ExplorerAction.Cut => browser.CutCommand.CanExecute(null),
-            ExplorerAction.Paste => browser.PasteCommand.CanExecute(null),
-            ExplorerAction.ClearMessages => browser.ClearMessagesCommand.CanExecute(null), _ => !browser.IsBusy
-        };
+        return CommandFor(vm, browser, action)?.CanExecute(null) ?? !browser.IsBusy;
     }
     private void UpdateMenuState()
     {
@@ -1131,6 +1168,10 @@ public partial class MainWindow : Window
         if (_dualPaneMenu is not null) _dualPaneMenu.IsChecked = ViewModel?.IsDualPaneVisible == true;
         if (_statusMessagesMenu is not null) _statusMessagesMenu.IsChecked = ViewModel?.ShowStatusMessages == true;
         if (_liveRefreshMenu is not null) _liveRefreshMenu.IsChecked = ViewModel?.LiveRefreshEnabled == true;
+        if (_previewMenu is not null) _previewMenu.IsChecked = ViewModel?.IsPreviewVisible == true;
+        if (_gitStatusMenu is not null) _gitStatusMenu.IsChecked = ViewModel?.ShowGitStatus == true;
+        if (_folderSizesMenu is not null) _folderSizesMenu.IsChecked = ViewModel?.ShowFolderSizes == true;
+        if (_restoreSessionMenu is not null) _restoreSessionMenu.IsChecked = ViewModel?.RestoreSession == true;
         if (_fullScreenMenu is not null) _fullScreenMenu.Header = FullScreenMenuLabel();
         for (var i = 0; i < _viewItems.Count; i++) _viewItems[i].IsChecked = ViewModel?.ViewModeIndex == i;
         var visibleColumns = ViewModel?.VisibleColumns;

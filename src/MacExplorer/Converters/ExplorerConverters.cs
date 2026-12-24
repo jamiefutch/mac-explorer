@@ -22,9 +22,10 @@ public sealed class ExplorerIconConverter : IValueConverter
     });
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is SidebarItem { ItemType: not SidebarItemType.Drive } sidebarItem) value = sidebarItem.Name;
+        if (value is SidebarItem { ItemType: not (SidebarItemType.Drive or SidebarItemType.Search) } sidebarItem) value = sidebarItem.Name;
         var key = value switch
         {
+            SidebarItem { ItemType: SidebarItemType.Search } => "IconSearch",
             SidebarItem => "IconDrive",
             FileSystemObject item => item.IsFolder ? "IconFolder" : "IconFile",
             "Home" => "IconHome",
@@ -78,27 +79,6 @@ public sealed class BooleanNegationConverter : IValueConverter
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value is not true;
-}
-
-public sealed class ExplorerSizeConverter : IValueConverter
-{
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        if (value is not FileSystemObject item || item.IsFolder) return string.Empty;
-        return FormatSize(item.Size, culture);
-    }
-
-    internal static string FormatSize(long bytes, CultureInfo culture)
-    {
-        double size = Math.Max(0, bytes);
-        string[] units = { "B", "KB", "MB", "GB", "TB", "PB" };
-        var unit = 0;
-        while (size >= 1024 && unit < units.Length - 1) { size /= 1024; unit++; }
-        return $"{size.ToString(unit == 0 ? "N0" : "N1", culture)} {units[unit]}";
-    }
-
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        throw new NotSupportedException();
 }
 
 public sealed class CutOpacityConverter : IValueConverter

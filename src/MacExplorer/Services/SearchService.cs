@@ -46,6 +46,7 @@ public class SearchService : ISearchService
         cancellationToken.ThrowIfCancellationRequested();
         var root = PathSafety.FullPath(searchPath);
         if (!Directory.Exists(root)) throw new DirectoryNotFoundException(root);
+        var parsed = SearchQuery.Parse(query);
         var index = GetIndex(root);
         var results = new List<object>();
         var warnings = new List<string>();
@@ -56,33 +57,40 @@ public class SearchService : ISearchService
             cancellationToken.ThrowIfCancellationRequested();
             var matches = new List<(string Path, bool IsDirectory)>();
             Task changed;
-            bool completed;
+            bool completed, drained;
             Exception? error;
             lock (index.Gate)
             {
                 var entries = index.Entries;
-                while (cursor < entries.Count)
+                // Filters that read files run outside the lock, so take their candidates in small groups.
+                var limit = parsed.NeedsFile ? 200 : MaxResults - results.Count;
+                while (cursor < entries.Count && matches.Count < limit)
                 {
                     var entry = entries[cursor++];
-                    if (!entry.Name.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!parsed.MatchesName(entry.Name, entry.IsDirectory)) continue;
                     matches.Add((Path.Combine(index.Directories[entry.DirectoryIndex], entry.Name), entry.IsDirectory));
-                    if (results.Count + matches.Count >= MaxResults)
-                    {
-                        truncated = true;
-                        break;
-                    }
                 }
+                drained = cursor >= entries.Count;
                 completed = index.Completed;
                 error = index.Error;
                 if (index.Changed.IsCompleted) index.ResetChanged();
                 changed = index.Changed;
             }
-            foreach (var match in matches) results.Add(CreateObject(match.Path, match.IsDirectory));
+            foreach (var match in matches)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (parsed.MatchesFile(match.Path, match.IsDirectory, cancellationToken))
+                    results.Add(CreateObject(match.Path, match.IsDirectory));
+                if (results.Count < MaxResults) continue;
+                truncated = true;
+                break;
+            }
             if (truncated)
             {
                 warnings.AddRange(index.WarningsSnapshot());
                 break;
             }
+            if (!drained) continue;
             if (completed)
             {
                 if (error is not null) ExceptionDispatchInfo.Capture(error).Throw();

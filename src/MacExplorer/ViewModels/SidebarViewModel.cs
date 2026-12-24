@@ -1,12 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
-using MacExplorer.Converters;
+using MacExplorer.Models;
 using MacExplorer.Services;
 
 namespace MacExplorer.ViewModels;
@@ -71,7 +70,7 @@ public partial class SidebarViewModel : ViewModelBase
                 changed = true;
             }
             Items[index].FreeSpace = volume.FreeBytes is { } bytes
-                ? $"{ExplorerSizeConverter.FormatSize(bytes, CultureInfo.CurrentCulture)} free" : null;
+                ? $"{FileSystemObject.FormatBytes(bytes)} free" : null;
             index++;
         }
         if (changed)
@@ -90,6 +89,9 @@ public partial class SidebarViewModel : ViewModelBase
         foreach (var path in _locations.QuickAccessPaths ?? new())
             Items.Add(new SidebarItem { Name = System.IO.Path.GetFileName(path) is { Length: > 0 } name ? name : path,
                 Path = path, ItemType = SidebarItemType.Folder, IsUserAdded = true });
+        foreach (var search in _locations.SavedSearches)
+            Items.Add(new SidebarItem { Name = search.Name, Path = search.Folder, Query = search.Query,
+                ItemType = SidebarItemType.Search, IsUserAdded = true });
     }
 
     private void LoadItems()
@@ -177,6 +179,8 @@ public partial class SidebarItem : ObservableObject
 {
     public string Name { get; set; } = string.Empty;
     public string Path { get; set; } = string.Empty;
+    /// <summary>For a saved search, what to look for in <see cref="Path"/>.</summary>
+    public string Query { get; set; } = string.Empty;
     public string Icon { get; set; } = string.Empty;
     public SidebarItemType ItemType { get; set; }
     public bool IsUserAdded { get; set; }
@@ -197,5 +201,6 @@ public enum SidebarItemType
     Group,
     Folder,
     Drive,
-    Cloud
+    Cloud,
+    Search
 }

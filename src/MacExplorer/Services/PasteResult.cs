@@ -29,6 +29,8 @@ public sealed class PasteItemResult
     public ClipboardOperation Operation { get; init; }
     public PasteItemStatus Status { get; init; }
     public string? Error { get; init; }
+    /// <summary>Set when an existing item was replaced and its place in Trash is known.</summary>
+    public string? ReplacedTrashPath { get; init; }
 }
 
 public sealed class PasteResult

@@ -10,6 +10,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Threading;
+using MacExplorer.Models;
 using MacExplorer.Services;
 
 namespace MacExplorer.Dialogs;
@@ -96,6 +97,242 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         await dialog.ShowDialog(_owner);
     }
 
+    public async Task<string?> PickApplicationAsync()
+    {
+        var storage = _owner.StorageProvider;
+        var files = await storage.OpenFilePickerAsync(new Avalonia.Platform.Storage.FilePickerOpenOptions
+        {
+            Title = "Choose an application", AllowMultiple = false,
+            SuggestedStartLocation = await storage.TryGetFolderFromPathAsync(new Uri("file:///Applications")),
+            FileTypeFilter = new[]
+            {
+                new Avalonia.Platform.Storage.FilePickerFileType("Applications")
+                {
+                    Patterns = new[] { "*.app" }, AppleUniformTypeIdentifiers = new[] { "com.apple.application" }
+                }
+            }
+        });
+        return files.FirstOrDefault()?.Path.LocalPath.TrimEnd('/');
+    }
+
+    /// <summary>Folder-name matches first, then matches anywhere in the path; each keeps the most recent first.</summary>
+    internal static IReadOnlyList<string> MatchFolders(IReadOnlyList<string> folders, string text)
+    {
+        var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        bool Matches(string value) => words.All(word => value.Contains(word, StringComparison.CurrentCultureIgnoreCase));
+        return folders.Where(Matches).OrderBy(path => Matches(Path.GetFileName(path)) ? 0 : 1).ToArray();
+    }
+
+    public async Task<string?> PickFolderAsync(IReadOnlyList<string> folders, Action clearRecent)
+    {
+        var dialog = Create("Go to folder");
+        dialog.Width = 560;
+        var input = new TextBox { PlaceholderText = "Type part of a folder name" };
+        Avalonia.Automation.AutomationProperties.SetName(input, "Folder name");
+        var list = new ListBox { Height = 280, ItemsSource = folders, SelectedIndex = 0 };
+        var clear = new Button { Content = "Clear recent folders" };
+        input.TextChanged += (_, _) =>
+        {
+            list.ItemsSource = MatchFolders(folders, input.Text ?? string.Empty);
+            list.SelectedIndex = 0;
+        };
+        void Accept() { if (list.SelectedItem is string folder) dialog.Close(folder); }
+        list.DoubleTapped += (_, _) => Accept();
+        clear.Click += (_, _) => { clearRecent(); dialog.Close(null); };
+        // Tunnel, so the text box does not swallow the keys that drive the list.
+        dialog.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Escape) dialog.Close(null);
+            else if (e.Key == Key.Enter && !clear.IsFocused) Accept();
+            else if (e.Key == Key.Down && input.IsFocused) list.SelectedIndex = Math.Min(list.ItemCount - 1, list.SelectedIndex + 1);
+            else if (e.Key == Key.Up && input.IsFocused) list.SelectedIndex = Math.Max(0, list.SelectedIndex - 1);
+            else return;
+            if (list.SelectedItem is { } selected) list.ScrollIntoView(selected);
+            e.Handled = true;
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        dialog.Content = new StackPanel { Margin = new Thickness(20), Spacing = 12, Children = { input, list, clear } };
+        dialog.Opened += (_, _) => Dispatcher.UIThread.Post(() => input.Focus(), DispatcherPriority.Input);
+        return await dialog.ShowDialog<string?>(_owner);
+    }
+
+    public async Task<string?> ShowDiskUsageAsync(string folder)
+    {
+        var dialog = Create("Disk usage");
+        dialog.Width = 640;
+        var current = folder;
+        CancellationTokenSource? measuring = null;
+        long total = 0;
+        var location = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, FontWeight = Avalonia.Media.FontWeight.SemiBold };
+        var status = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        Avalonia.Automation.AutomationProperties.SetName(status, "Disk usage status");
+        var list = new ListBox { Height = 340 };
+        list.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<DiskUsageEntry>((entry, _) =>
+        {
+            if (entry is null) return new TextBlock();
+            var share = total == 0 ? 0 : entry.Bytes * 100d / total;
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,120,50,90"), ColumnSpacing = 10 };
+            void Add(Control control, int column) { Grid.SetColumn(control, column); control.VerticalAlignment = VerticalAlignment.Center; row.Children.Add(control); }
+            Add(new TextBlock { Text = entry.IsFolder ? entry.Name + "/" : entry.Name, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis }, 0);
+            Add(new ProgressBar { Value = share, Height = 6, MinWidth = 0 }, 1);
+            Add(new TextBlock { Text = $"{share:0}%", HorizontalAlignment = HorizontalAlignment.Right }, 2);
+            Add(new TextBlock { Text = FileSystemObject.FormatBytes(entry.Bytes), HorizontalAlignment = HorizontalAlignment.Right }, 3);
+            return row;
+        });
+        var up = new Button { Content = "Up" };
+        var stop = new Button { Content = "Stop" };
+        var open = new Button { Content = "Open Folder" };
+        var close = new Button { Content = "Close", IsCancel = true };
+
+        async Task MeasureAsync(string path)
+        {
+            measuring?.Cancel();
+            var cancellation = measuring = new CancellationTokenSource();
+            current = path;
+            location.Text = path;
+            list.ItemsSource = null;
+            status.Text = "Measuring…";
+            up.IsEnabled = Path.GetDirectoryName(path) is not null;
+            stop.IsEnabled = true;
+            var done = false;
+            var progress = new Progress<string>(name =>
+            {
+                // Reports are queued, so late ones can arrive after the result.
+                if (!done && !cancellation.IsCancellationRequested) status.Text = $"Measuring {name}…";
+            });
+            try
+            {
+                var usage = await FolderSizeService.MeasureChildrenAsync(path, progress, cancellation.Token);
+                if (cancellation.IsCancellationRequested) return;
+                total = usage.TotalBytes;
+                list.ItemsSource = usage.Entries;
+                list.SelectedIndex = 0;
+                status.Text = $"{FileSystemObject.FormatBytes(total)} in {usage.Entries.Count} items"
+                    + (usage.UnreadableFolders > 0 ? $"; {usage.UnreadableFolders} folder(s) could not be read, so the total is higher" : string.Empty);
+            }
+            catch (OperationCanceledException) { if (measuring == cancellation) status.Text = "Stopped."; }
+            catch (Exception ex) { if (measuring == cancellation) status.Text = $"Could not measure this folder: {ex.Message}"; }
+            finally
+            {
+                done = true;
+                if (measuring == cancellation) stop.IsEnabled = false;
+            }
+        }
+        void DrillIn() { if (list.SelectedItem is DiskUsageEntry { IsFolder: true } entry) _ = MeasureAsync(entry.Path); }
+        list.DoubleTapped += (_, _) => DrillIn();
+        list.KeyDown += (_, e) => { if (e.Key == Key.Enter) { DrillIn(); e.Handled = true; } };
+        up.Click += (_, _) => { if (Path.GetDirectoryName(current) is { } parent) _ = MeasureAsync(parent); };
+        stop.Click += (_, _) => measuring?.Cancel();
+        open.Click += (_, _) => dialog.Close(current);
+        close.Click += (_, _) => dialog.Close(null);
+        dialog.Closed += (_, _) => measuring?.Cancel();
+        dialog.Opened += (_, _) => _ = MeasureAsync(folder);
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(20), Spacing = 12,
+            Children =
+            {
+                location, status, list,
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right,
+                    Children = { up, stop, open, close }
+                }
+            }
+        };
+        return await dialog.ShowDialog<string?>(_owner);
+    }
+
+    public async Task BatchRenameAsync(IReadOnlyList<string> paths, Func<IReadOnlyList<BatchRenameItem>, Task> apply)
+    {
+        var dialog = Create($"Rename {paths.Count} items");
+        dialog.Width = 620;
+        var find = new TextBox { PlaceholderText = "Find" };
+        var replace = new TextBox { PlaceholderText = "Replace with" };
+        var prefix = new TextBox { PlaceholderText = "Add before name" };
+        var suffix = new TextBox { PlaceholderText = "Add after name" };
+        var number = new CheckBox { Content = "Number the items, starting at" };
+        var start = new NumericUpDown { Minimum = 0, Maximum = 1_000_000, Value = 1, Increment = 1, FormatString = "0", Width = 130 };
+        foreach (var (input, name) in new (Control, string)[] { (find, "Find"), (replace, "Replace with"),
+            (prefix, "Add before name"), (suffix, "Add after name"), (start, "First number") })
+            Avalonia.Automation.AutomationProperties.SetName(input, name);
+        var preview = new ListBox { Height = 240 };
+        preview.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<BatchRenameItem>((item, _) =>
+        {
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,24,*") };
+            if (item is null) return row;
+            var arrow = new TextBlock { Text = "→", HorizontalAlignment = HorizontalAlignment.Center };
+            var renamed = new TextBlock
+            {
+                Text = item.Error is null ? item.NewName : $"{item.NewName} — {item.Error}",
+                TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis, Opacity = item.IsChanged ? 1 : 0.5
+            };
+            if (item.Error is not null) renamed.Classes.Add("error");
+            Grid.SetColumn(arrow, 1);
+            Grid.SetColumn(renamed, 2);
+            row.Children.Add(new TextBlock { Text = item.OldName, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis });
+            row.Children.Add(arrow);
+            row.Children.Add(renamed);
+            return row;
+        });
+        var status = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 88 };
+        var accept = new Button { Content = "Rename", IsDefault = true, MinWidth = 88 };
+        accept.Classes.Add("primary");
+        IReadOnlyList<BatchRenameItem> plan = Array.Empty<BatchRenameItem>();
+        var busy = false;
+        void Update()
+        {
+            plan = BatchRename.Plan(paths, new BatchRenameOptions(find.Text ?? "", replace.Text ?? "", prefix.Text ?? "",
+                suffix.Text ?? "", number.IsChecked == true, (int)(start.Value ?? 1)));
+            preview.ItemsSource = plan;
+            var errors = plan.Count(item => item.Error is not null);
+            var changed = plan.Count(item => item.IsChanged);
+            status.Text = errors > 0 ? $"{errors} name(s) need attention." : $"{changed} of {plan.Count} items will be renamed.";
+            accept.IsEnabled = !busy && errors == 0 && changed > 0;
+        }
+        foreach (var input in new[] { find, replace, prefix, suffix }) input.TextChanged += (_, _) => Update();
+        number.IsCheckedChanged += (_, _) => Update();
+        start.ValueChanged += (_, _) => Update();
+        cancel.Click += (_, _) => dialog.Close();
+        dialog.Closing += (_, e) => { if (busy) e.Cancel = true; };
+        accept.Click += async (_, _) =>
+        {
+            if (busy) return;
+            busy = true;
+            accept.IsEnabled = cancel.IsEnabled = false;
+            string? failure = null;
+            try { await apply(plan); }
+            catch (Exception ex) { failure = ex.Message; }
+            busy = false;
+            cancel.IsEnabled = true;
+            if (failure is null) { dialog.Close(); return; }
+            Update();
+            status.Text = failure;
+        };
+        var fields = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), RowDefinitions = new RowDefinitions("Auto,Auto"), ColumnSpacing = 8, RowSpacing = 8 };
+        foreach (var (input, column, row) in new[] { (find, 0, 0), (replace, 1, 0), (prefix, 0, 1), (suffix, 1, 1) })
+        {
+            Grid.SetColumn(input, column);
+            Grid.SetRow(input, row);
+            fields.Children.Add(input);
+        }
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(20), Spacing = 12,
+            Children =
+            {
+                fields,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { number, start } },
+                preview, status,
+                new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+                    Spacing = 8, Children = { cancel, accept } }
+            }
+        };
+        Update();
+        dialog.Opened += (_, _) => Dispatcher.UIThread.Post(() => find.Focus(), DispatcherPriority.Input);
+        await dialog.ShowDialog(_owner);
+    }
+
     public static void ValidateName(string name)
     {
         if (string.IsNullOrWhiteSpace(name) || name is "." or ".." || Path.IsPathRooted(name)
@@ -121,6 +358,52 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         };
         dialog.Opened += (_, _) => cancel.Focus();
         return await dialog.ShowDialog<bool>(_owner);
+    }
+
+    public async Task<PasteConflictDecision?> ResolveConflictAsync(PasteConflict conflict, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var dialog = Create("Item already exists");
+        dialog.Width = 520;
+        var applyToAll = new CheckBox { Content = "Apply to all remaining conflicts", IsVisible = conflict.RemainingCount > 1 };
+        Button Choice(string label, PasteConflictAction action)
+        {
+            var button = new Button { Content = label, MinWidth = 88, IsDefault = action == PasteConflictAction.KeepBoth };
+            button.Click += (_, _) => dialog.Close(new PasteConflictDecision(action, applyToAll.IsChecked == true));
+            return button;
+        }
+        var cancel = Choice("Cancel", PasteConflictAction.Cancel);
+        var keep = Choice("Keep both", PasteConflictAction.KeepBoth);
+        keep.Classes.Add("primary");
+        dialog.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape) return;
+            e.Handled = true;
+            dialog.Close(new PasteConflictDecision(PasteConflictAction.Cancel));
+        };
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(20), Spacing = 16,
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = $"“{Path.GetFileName(conflict.DestinationPath)}” already exists in "
+                        + $"“{Path.GetFileName(Path.GetDirectoryName(conflict.DestinationPath))}”.\n\nReplace moves the existing item to Trash.",
+                    TextWrapping = Avalonia.Media.TextWrapping.Wrap
+                },
+                applyToAll,
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8,
+                    Children = { cancel, Choice("Skip", PasteConflictAction.Skip), Choice("Replace", PasteConflictAction.Replace), keep }
+                }
+            }
+        };
+        dialog.Opened += (_, _) => keep.Focus();
+        // Cancelling the operation elsewhere, or closing the window, cancels rather than guessing.
+        using var registration = cancellationToken.Register(() => Dispatcher.UIThread.Post(() => dialog.Close()));
+        return await dialog.ShowDialog<PasteConflictDecision?>(_owner) ?? new PasteConflictDecision(PasteConflictAction.Cancel);
     }
 
     public async Task ShowPropertiesAsync(string path)

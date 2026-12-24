@@ -41,12 +41,9 @@
     <Style Selector="Border.searchBox">
       <Setter Property="Height" Value="34" />
       <Setter Property="VerticalAlignment" Value="Top" />
-      <Setter Property="BorderBrush" Value="{DynamicResource ExplorerBorderBrush}" />
     </Style>
-    <Style Selector="Border.searchBox:focus-within">
-      <Setter Property="BorderBrush" Value="{DynamicResource ExplorerAccentBrush}" />
-    </Style>
-    <Style Selector="TextBox.search:focus /template/ Border#PART_BorderElement">
+    <Style Selector="TextBox.search:pointerover /template/ Border#PART_BorderElement, TextBox.search:focus /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
     </Style>
     <Style Selector="Path.searchIcon">
@@ -55,13 +52,14 @@
       <Setter Property="VerticalAlignment" Value="Center" />
       <Setter Property="Margin" Value="10,0,4,0" />
     </Style>
-    <Style Selector="Border.searchBox Button.clearSearch">
-      <Setter Property="Width" Value="24" />
+    <Style Selector="Border.searchBox Button.nav">
       <Setter Property="Height" Value="24" />
       <Setter Property="MinHeight" Value="24" />
-      <Setter Property="Padding" Value="0" />
       <Setter Property="Margin" Value="0,0,4,0" />
-      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.searchBox Button.clearSearch">
+      <Setter Property="Width" Value="24" />
+      <Setter Property="Padding" Value="0" />
     </Style>
     <Style Selector="Border.searchBox Button.clearSearch Path.icon">
       <Setter Property="Width" Value="10" />
@@ -154,12 +152,14 @@
       </ScrollViewer>
       <Border Grid.Column="1" Classes="searchBox" BorderThickness="1" CornerRadius="4"
               Background="{DynamicResource ExplorerSurfaceBrush}">
-        <Grid ColumnDefinitions="Auto,*,Auto">
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto">
           <Path Classes="icon searchIcon" Data="{StaticResource IconSearch}" Fill="{DynamicResource ExplorerMutedBrush}" />
           <TextBox x:Name="SearchTextBox" Grid.Column="1" Classes="search" Text="{Binding ActiveBrowser.SearchQuery, Mode=TwoWay}"
                    PlaceholderText="Search this folder" KeyDown="OnSearchKeyDown"
                    ToolTip.Tip="{x:Static controls:ExplorerUiHints.Search}" AutomationProperties.Name="Search this folder" />
-          <Button Grid.Column="2" Classes="nav clearSearch" Command="{Binding ActiveBrowser.CancelSearchCommand}"
+          <Button x:Name="SaveSearchButton" Grid.Column="2" Classes="nav" Command="{Binding SaveSearchCommand}" Content="Save" FontSize="12" Width="NaN" Padding="8,0"
+                  IsVisible="{Binding ActiveBrowser.CanCancelSearch}" ToolTip.Tip="Save this search in Quick Access" AutomationProperties.Name="Save search" />
+          <Button Grid.Column="3" Classes="nav clearSearch" Command="{Binding ActiveBrowser.CancelSearchCommand}"
                   IsVisible="{Binding ActiveBrowser.CanCancelSearch}" ToolTip.Tip="Cancel search" AutomationProperties.Name="Cancel search">
             <Path Classes="icon" Data="{StaticResource IconCancel}" />
           </Button>
@@ -207,6 +207,7 @@
         <ColumnDefinition Width="184" MinWidth="140" MaxWidth="340" />
         <ColumnDefinition Width="5" />
         <ColumnDefinition Width="*" MinWidth="480" />
+        <ColumnDefinition Width="Auto" />
       </Grid.ColumnDefinitions>
       <Border Background="{DynamicResource ExplorerSidebarBrush}" Padding="0,12,0,6">
         <DockPanel>
@@ -239,7 +240,7 @@
                               AutomationProperties.Name="Left folder pane"
                               ViewModeIndex="{Binding $parent[Window].DataContext.ViewModeIndex}"
                               IsActive="{Binding $parent[Window].DataContext.IsLeftActive}"
-                              Activated="OnPaneActivated" OpenRequested="OnPaneOpenRequested"
+                              Activated="OnPaneActivated" ActionRequested="OnPaneActionRequested" OpenRequested="OnPaneOpenRequested"
                               RenameRequested="OnPaneRenameRequested" DeleteRequested="OnPaneDeleteRequested"
                               TrashRequested="OnPaneTrashRequested" PropertiesRequested="OnPanePropertiesRequested"
                               NewFolderRequested="OnPaneNewFolderRequested"
@@ -253,7 +254,7 @@
                               ViewModeIndex="{Binding $parent[Window].DataContext.ViewModeIndex}"
                               IsActive="{Binding $parent[Window].DataContext.IsRightActive}"
                               IsVisible="{Binding $parent[Window].DataContext.IsDualPaneVisible}"
-                              Activated="OnPaneActivated" OpenRequested="OnPaneOpenRequested"
+                              Activated="OnPaneActivated" ActionRequested="OnPaneActionRequested" OpenRequested="OnPaneOpenRequested"
                               RenameRequested="OnPaneRenameRequested" DeleteRequested="OnPaneDeleteRequested"
                               TrashRequested="OnPaneTrashRequested" PropertiesRequested="OnPanePropertiesRequested"
                               NewFolderRequested="OnPaneNewFolderRequested"
@@ -261,6 +262,27 @@
                               ArchiveExtractRequested="OnPaneArchiveExtractRequested"
                               ArchiveCreateRequested="OnPaneArchiveCreateRequested" />
       </Grid>
+      <Border Grid.Column="3" x:Name="PreviewPane" Width="280" IsVisible="{Binding IsPreviewVisible}" Padding="14"
+              Background="{DynamicResource ExplorerSurfaceBrush}" BorderBrush="{DynamicResource ExplorerBorderBrush}"
+              BorderThickness="1,0,0,0" AutomationProperties.Name="File preview">
+        <DockPanel DataContext="{Binding Preview}">
+          <TextBlock DockPanel.Dock="Top" Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"
+                     IsVisible="{Binding Title, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          <TextBlock DockPanel.Dock="Top" Text="{Binding Details}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,8"
+                     Foreground="{DynamicResource ExplorerMutedBrush}" />
+          <TextBlock DockPanel.Dock="Top" Text="{Binding Note}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"
+                     IsVisible="{Binding Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                     Foreground="{DynamicResource ExplorerMutedBrush}" />
+          <Panel>
+            <Image Source="{Binding Image}" StretchDirection="DownOnly" VerticalAlignment="Top"
+                   IsVisible="{Binding Image, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <TextBox Text="{Binding Text, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+                     FontFamily="Menlo,Consolas,monospace" FontSize="11" BorderThickness="0" Background="Transparent"
+                     Foreground="{DynamicResource ExplorerTextBrush}" AutomationProperties.Name="File contents"
+                     IsVisible="{Binding Text, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          </Panel>
+        </DockPanel>
+      </Border>
     </Grid>
     <Border Grid.Row="3" x:Name="OperationsBorder" IsVisible="{Binding ActiveBrowser.HasOperationHistory}"
             BorderBrush="{DynamicResource ExplorerBorderBrush}" BorderThickness="0,1,0,1" Padding="12,6"
