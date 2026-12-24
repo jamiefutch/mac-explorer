@@ -406,7 +406,6 @@ public class FileSystemService : IFileSystemService
         return (File.GetAttributes(path) & FileAttributes.Directory) != 0 ? (object)new DirectoryItem(path) : new FileItem(path);
     });
     public string? GetParentPath(string path) => string.IsNullOrWhiteSpace(path) ? null : Directory.GetParent(PathSafety.FullPath(path))?.FullName;
-    public Task<IEnumerable<string>> GetDrivesAsync() => Task.Run<IEnumerable<string>>(() => Directory.GetLogicalDrives());
 }
 
 /// <summary>Comparison follows the host, resolving links and existing spelling before ancestry checks.</summary>

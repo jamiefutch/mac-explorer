@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using MacExplorer.Services;
 
 namespace MacExplorer.Tests;
@@ -13,10 +14,17 @@ internal sealed class FakeVolumeMonitor : IVolumeMonitor
     public bool HasSubscribers => Changed is not null;
 
     public FakeVolumeMonitor(params string[] paths) => Volumes = Create(paths);
-    public void Set(params string[] paths)
+    public Action? Refreshing { get; set; }
+    public void Set(params string[] paths) => SetVolumes(Create(paths));
+    public void SetVolumes(params VolumeInfo[] volumes)
     {
-        Volumes = Create(paths);
+        Volumes = volumes;
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+    public Task RefreshAsync()
+    {
+        Refreshing?.Invoke();
+        return Task.CompletedTask;
     }
     private static VolumeInfo[] Create(string[] paths) => paths
         .Select(path => new VolumeInfo(System.IO.Path.GetFileName(path), path))

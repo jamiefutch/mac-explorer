@@ -798,7 +798,7 @@ public class MainWindowTests
             Assert.Equal(count + 1, sidebar.ItemCount);
             var drive = vm.SidebarViewModel.Items.Single(item => item.ItemType == SidebarItemType.Drive);
             var row = sidebar.ContainerFromItem(drive)!;
-            Assert.Equal("Music", row.GetVisualDescendants().OfType<TextBlock>().Single().Text);
+            Assert.Equal("Music", row.GetVisualDescendants().OfType<TextBlock>().Single(text => text.IsVisible).Text);
             var icon = row.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single();
             Assert.Equal(new MacExplorer.Converters.ExplorerIconConverter().Convert(drive, typeof(Geometry), null,
                 System.Globalization.CultureInfo.InvariantCulture), icon.Data);
@@ -811,6 +811,75 @@ public class MainWindowTests
             Assert.Equal(count, sidebar.ItemCount);
             Assert.Null(sidebar.SelectedItem);
             Assert.Equal(Path.GetDirectoryName(usb), browser.CurrentPath);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task DriveRowsShowFreeSpaceAndOfferEjectByPointerAndKeyboard()
+    {
+        var f = new ExplorerFixture();
+        f.Listings[f.Root] = new FileSystemObject[] { f.File("notes.txt") };
+        var usb = new VolumeInfo("USB", Path.Combine(Path.GetPathRoot(Path.GetTempPath())!, "Volumes", "USB"), 3L << 30, DriveEjection.Umount);
+        var monitor = new FakeVolumeMonitor();
+        monitor.SetVolumes(usb, usb with { Name = "Windows", Path = usb.Path + "2", FreeBytes = null, Ejection = DriveEjection.None });
+        var ejector = new Mock<IDriveEjector>();
+        ejector.Setup(x => x.EjectAsync(usb)).ReturnsAsync(new EjectResult(EjectOutcome.Succeeded));
+        var browser = f.Browser();
+        await browser.NavigateToAsync(f.Root);
+        var vm = new MainWindowViewModel(browser, new SidebarViewModel(new ExplorerLocations(), monitor),
+            Mock.Of<IDualPaneService>(), browser, f.Browser(), driveEjector: ejector.Object);
+        var window = new MainWindow(vm);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var sidebar = window.FindControl<ListBox>("SidebarList")!;
+            var menu = sidebar.ContextMenu!;
+            var eject = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Eject"));
+            var drives = vm.SidebarViewModel.Items.Where(item => item.ItemType == SidebarItemType.Drive).ToArray();
+            string[] Lines(SidebarItem item) => sidebar.ContainerFromItem(item)!.GetVisualDescendants().OfType<TextBlock>()
+                .Where(text => text.IsVisible).Select(text => text.Text!).ToArray();
+            Assert.Equal(new[] { "USB", 3.ToString("N1", System.Globalization.CultureInfo.CurrentCulture) + " GB free" }, Lines(drives[0]));
+            Assert.Equal(new[] { "Windows" }, Lines(drives[1]));
+
+            foreach (var (item, expected) in new[] { (drives[0], true), (drives[1], false), (vm.SidebarViewModel.Items[0], false) })
+            {
+                var row = sidebar.ContainerFromItem(item)!;
+                var point = row.TranslatePoint(new Point(row.Bounds.Width / 2, row.Bounds.Height / 2), window)!.Value;
+                window.MouseDown(point, MouseButton.Right);
+                window.MouseUp(point, MouseButton.Right);
+                Dispatcher.UIThread.RunJobs();
+                Assert.True(menu.IsOpen);
+                Assert.Equal(expected, eject.IsVisible);
+                menu.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            void PressContextKeys()
+            {
+                window.KeyPressQwerty(PhysicalKey.F10, RawInputModifiers.Shift);
+                window.KeyReleaseQwerty(PhysicalKey.F10, RawInputModifiers.Shift);
+                Dispatcher.UIThread.RunJobs();
+            }
+            var paneMenu = window.FindControl<FolderPaneView>("LeftPane")!.FindControl<DataGrid>("Details")!.ContextMenu!;
+            sidebar.SelectedItem = drives[0];
+            Assert.True(sidebar.ContainerFromItem(drives[0])!.Focus());
+            PressContextKeys();
+            Assert.True(menu.IsOpen);
+            Assert.True(eject.IsVisible);
+            Assert.False(paneMenu.IsOpen);
+            eject.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            ejector.Verify(x => x.EjectAsync(usb), Times.Once);
+            Assert.Equal("\"USB\" was unmounted.", browser.StatusMessage);
+            menu.Close();
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.True(window.FindControl<FolderPaneView>("LeftPane")!.FindControl<DataGrid>("Details")!.Focus());
+            PressContextKeys();
+            Assert.True(paneMenu.IsOpen);
+            Assert.False(menu.IsOpen);
         }
         finally { window.Close(); }
     }

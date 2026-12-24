@@ -40,6 +40,57 @@ public class VolumeMonitorTests
     }
 
     [Fact]
+    public void FreeSpaceChangeRaisesTheEvent()
+    {
+        IReadOnlyList<VolumeInfo> mounted = new[] { Usb with { FreeBytes = 1 } };
+        using var monitor = Monitor(() => mounted);
+        monitor.Poll();
+        var events = 0;
+        monitor.Changed += (_, _) => events++;
+
+        monitor.Poll();
+        Assert.Equal(0, events);
+        mounted = new[] { Usb with { FreeBytes = 2 } };
+        monitor.Poll();
+
+        Assert.Equal(1, events);
+        Assert.Equal(2, monitor.Volumes[0].FreeBytes);
+    }
+
+    [Fact]
+    public async Task RefreshReadsAgainWithoutOverlappingARunningPoll()
+    {
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        var active = 0;
+        var overlapped = false;
+        using var monitor = Monitor(() =>
+        {
+            overlapped |= Interlocked.Increment(ref active) > 1;
+            var read = ++reads;
+            if (read == 1)
+            {
+                entered.TrySetResult();
+                release.Wait(Timeout);
+            }
+            Interlocked.Decrement(ref active);
+            return read == 1 ? new[] { Usb } : new[] { Backup };
+        });
+
+        var first = monitor.RefreshAsync();
+        await entered.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
+        var second = monitor.RefreshAsync();
+        Assert.False(second.IsCompleted);
+        release.Set();
+        await Task.WhenAll(first, second).WaitAsync(Timeout, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, reads);
+        Assert.False(overlapped);
+        Assert.Equal(new[] { Backup }, monitor.Volumes);
+    }
+
+    [Fact]
     public void ReadFailureKeepsSnapshotAndRecovers()
     {
         Func<IReadOnlyList<VolumeInfo>> read = () => new[] { Usb };

@@ -114,6 +114,7 @@ public partial class App : Application
             monitor.Start();
             return monitor;
         });
+        services.AddSingleton<IDriveEjector, DriveEjector>();
         services.AddTransient<SidebarViewModel>();
         services.AddTransient<FileBrowserViewModel>();
         services.AddTransient<Func<FileBrowserViewModel>>(provider =>

@@ -11,6 +11,7 @@ public sealed class VolumeMonitor : IVolumeMonitor, IDisposable
 {
     private readonly Func<IReadOnlyList<VolumeInfo>> _reader;
     private readonly PeriodicTimer _timer;
+    private readonly object _pollGate = new();
     private volatile IReadOnlyList<VolumeInfo> _volumes = Array.Empty<VolumeInfo>();
     private volatile bool _disposed;
     private bool _readFailed;
@@ -19,7 +20,7 @@ public sealed class VolumeMonitor : IVolumeMonitor, IDisposable
     public IReadOnlyList<VolumeInfo> Volumes => _volumes;
     public event EventHandler? Changed;
 
-    public VolumeMonitor() : this(VolumeReader.Read, TimeSpan.FromSeconds(2)) { }
+    public VolumeMonitor() : this(VolumeReader.CreateReader(), TimeSpan.FromSeconds(2)) { }
 
     internal VolumeMonitor(Func<IReadOnlyList<VolumeInfo>> reader, TimeSpan interval)
     {
@@ -31,6 +32,8 @@ public sealed class VolumeMonitor : IVolumeMonitor, IDisposable
     {
         if (Interlocked.Exchange(ref _started, 1) == 0) _ = Task.Run(RunAsync);
     }
+
+    public Task RefreshAsync() => Task.Run(Poll);
 
     public void Dispose()
     {
@@ -45,6 +48,11 @@ public sealed class VolumeMonitor : IVolumeMonitor, IDisposable
     }
 
     internal void Poll()
+    {
+        lock (_pollGate) PollCore();
+    }
+
+    private void PollCore()
     {
         if (_disposed) return;
         IReadOnlyList<VolumeInfo> volumes;

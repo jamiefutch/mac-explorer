@@ -32,7 +32,10 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private FileSystemWatcher? _watcher;
     private System.Threading.Timer? _watchDebounce;
     private readonly object _watchGate = new();
-    private readonly Queue<string> _removedVolumes = new();
+    private readonly Queue<(string Mount, string? Message)> _removedVolumes = new();
+    private readonly HashSet<string> _releasedVolumes = new(PathSafety.Comparer);
+    // Paths of the running file operation; empty while they are unknown, null when only loading or idle.
+    private string[]? _operationPaths;
     private string? _watchedPath;
     private bool _liveRefreshEnabled;
     private bool _disposed;
@@ -148,6 +151,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     partial void OnIsSearchingChanged(bool value) => NotifyAvailability();
     partial void OnIsWorkingChanged(bool value)
     {
+        if (!value) _operationPaths = null;
         NotifyAvailability();
         if (value || _disposed || _removedVolumes.Count == 0) return;
         // Yield so the operation that just finished can complete its own follow-up first.
@@ -471,18 +475,18 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>Leaves an ejected volume, now or as soon as the pane finishes its current work.</summary>
-    internal Task LeaveRemovedVolumeAsync(string mountPath)
+    internal Task LeaveRemovedVolumeAsync(string mountPath, string? message = null)
     {
-        _removedVolumes.Enqueue(PathSafety.FullPath(mountPath));
+        _removedVolumes.Enqueue((PathSafety.FullPath(mountPath), message));
         return LeaveRemovedVolumesAsync();
     }
 
     private async Task LeaveRemovedVolumesAsync()
     {
-        while (!_disposed && !IsWorking && _removedVolumes.TryDequeue(out var mount))
+        while (!_disposed && !IsWorking && _removedVolumes.TryDequeue(out var removed))
         {
-            if (string.IsNullOrWhiteSpace(CurrentPath)
-                || !(PathSafety.Comparer.Equals(CurrentPath, mount) || IsLexicalDescendant(CurrentPath, mount))) continue;
+            var (mount, message) = removed;
+            if (!IsOnVolume(mount)) continue;
             _refreshPending = false;
             StopSearch();
             _searchService.ClearCache(CurrentPath);
@@ -493,10 +497,33 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             finally { IsWorking = false; }
             if (_refreshPending) await RefreshCoreAsync(CancellationToken.None);
             var name = Path.GetFileName(mount) is { Length: > 0 } segment ? segment : mount;
-            StatusMessage = $"The drive \"{name}\" is no longer available."
+            StatusMessage = message ?? $"The drive \"{name}\" is no longer available."
                 + (string.IsNullOrWhiteSpace(CurrentPath) ? " No accessible parent folder." : " Opened the nearest accessible parent.");
             await ResumeDeferredSearchAsync();
         }
+    }
+
+    private bool IsOnVolume(string root) => !string.IsNullOrWhiteSpace(CurrentPath)
+        && (PathSafety.Comparer.Equals(CurrentPath, root) || IsLexicalDescendant(CurrentPath, root));
+
+    /// <summary>Whether a file operation reads or writes below <paramref name="root"/>, or replaces one of its parents.</summary>
+    internal bool IsOperatingOn(string root) => _operationPaths is { } paths && (paths.Length == 0 || Overlaps(paths, root));
+
+    internal static bool Overlaps(IEnumerable<string> paths, string root) => paths.Any(path =>
+        PathSafety.Comparer.Equals(PathSafety.FullPath(path), root) || IsLexicalDescendant(path, root) || IsLexicalDescendant(root, path));
+
+    /// <summary>Stops this pane's own reads of a volume that is about to be ejected, until <see cref="ResumeWatching"/>.</summary>
+    internal void ReleaseVolume(string root)
+    {
+        _releasedVolumes.Add(root);
+        if (IsSearching && Overlaps([CurrentPath], root)) CancelSearch();
+        UpdateWatcher();
+    }
+
+    internal bool IsWatching => _watcher is not null;
+    internal void ResumeWatching(string root)
+    {
+        if (_releasedVolumes.Remove(root)) UpdateWatcher();
     }
 
     private Task ResumeDeferredSearchAsync()
@@ -611,9 +638,10 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private async Task UndoAsync()
     {
         var succeeded = false;
+        _operationPaths = [];
         IsWorking = true;
         try { await _undoRedoService.UndoAsync(); succeeded = true; StatusMessage = "Operation undone"; }
-        catch (Exception ex) { StatusMessage = $"Undo failed: {ex.Message}"; await NotifyOperationFailureAsync("Undo failed", StatusMessage); }
+        catch (Exception ex) { _operationPaths = null; StatusMessage = $"Undo failed: {ex.Message}"; await NotifyOperationFailureAsync("Undo failed", StatusMessage); }
         finally { IsWorking = false; }
         if (succeeded) await RefreshAsync();
     }
@@ -622,9 +650,10 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private async Task RedoAsync()
     {
         var succeeded = false;
+        _operationPaths = [];
         IsWorking = true;
         try { await _undoRedoService.RedoAsync(); succeeded = true; StatusMessage = "Operation redone"; }
-        catch (Exception ex) { StatusMessage = $"Redo failed: {ex.Message}"; await NotifyOperationFailureAsync("Redo failed", StatusMessage); }
+        catch (Exception ex) { _operationPaths = null; StatusMessage = $"Redo failed: {ex.Message}"; await NotifyOperationFailureAsync("Redo failed", StatusMessage); }
         finally { IsWorking = false; }
         if (succeeded) await RefreshAsync();
     }
@@ -676,6 +705,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private async Task MutateAsync(string[] affected, Func<Task> operation, string[]? select = null)
     {
         if (IsBusy) throw new InvalidOperationException("This pane is busy. Try again when it finishes.");
+        _operationPaths = affected;
         IsWorking = true;
         try
         {
@@ -735,9 +765,12 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         var destination = CurrentPath;
         var affected = new HashSet<string>(PathSafety.Comparer);
         var (activity, token) = BeginOperation("Paste");
+        _operationPaths = [];
         IsWorking = true;
         try
         {
+            var clipboardPaths = (await _clipboardService.GetClipboardPathsAsync()).ToArray();
+            _operationPaths = [.. clipboardPaths, destination];
             var lastProgressTime = DateTime.MinValue;
             var progress = new Progress<PasteProgressEventArgs>(args =>
             {
@@ -760,7 +793,6 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             if (_dialogs is not null)
             {
                 var op = _clipboardService.GetClipboardOperation();
-                var clipboardPaths = (await _clipboardService.GetClipboardPathsAsync()).ToArray();
                 var opVerb = op == ClipboardOperation.Cut ? "Moving" : "Copying";
                 var title = clipboardPaths.Length switch
                 {
@@ -828,6 +860,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         }
         catch (Exception ex)
         {
+            _operationPaths = null;
             FinishOperation(activity, "Failed", ex.Message);
             StatusMessage = $"Paste failed: {ex.Message}";
             await NotifyOperationFailureAsync("Paste failed", StatusMessage);
@@ -1105,7 +1138,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     {
         if (_disposed) return;
         var path = _liveRefreshEnabled ? CurrentPath : null;
-        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+        if (string.IsNullOrWhiteSpace(path) || _releasedVolumes.Any(IsOnVolume) || !Directory.Exists(path))
         {
             StopWatcher();
             return;
@@ -1175,7 +1208,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         if (_disposed || !_liveRefreshEnabled) return;
         void Trigger()
         {
-            if (_disposed || !_liveRefreshEnabled || string.IsNullOrWhiteSpace(CurrentPath)) return;
+            if (_disposed || !_liveRefreshEnabled || string.IsNullOrWhiteSpace(CurrentPath) || _releasedVolumes.Any(IsOnVolume)) return;
             RunInBackground(() => RefreshIfAffectedAsync(new[] { CurrentPath }), "Live refresh");
         }
         if (Avalonia.Application.Current == null) Trigger();

@@ -15,6 +15,10 @@
   <Style Selector="TextBlock.fileMetadata">
     <Setter Property="Foreground" Value="{DynamicResource ExplorerMutedBrush}" />
   </Style>
+  <!-- Muted text is hard to read on the selection color. -->
+  <Style Selector="ListBox.sidebar ListBoxItem:selected TextBlock.fileMetadata">
+    <Setter Property="Foreground" Value="{DynamicResource ExplorerTextBrush}" />
+  </Style>
   <Style Selector="Path.icon">
     <Setter Property="Fill" Value="{DynamicResource ExplorerTextBrush}" />
     <Setter Property="StrokeThickness" Value="0" />

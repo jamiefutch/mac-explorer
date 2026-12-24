@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using MacExplorer.Converters;
 using MacExplorer.Services;
 
 namespace MacExplorer.ViewModels;
@@ -51,7 +53,7 @@ public partial class SidebarViewModel : ViewModelBase
         else Dispatcher.UIThread.Post(RefreshDrives);
     }
 
-    private void RefreshDrives()
+    internal void RefreshDrives()
     {
         if (_disposed || Volumes is null) return;
         var volumes = Volumes.Volumes;
@@ -68,6 +70,8 @@ public partial class SidebarViewModel : ViewModelBase
                 Items.Insert(index, new SidebarItem { Name = volume.Name, Path = volume.Path, ItemType = SidebarItemType.Drive });
                 changed = true;
             }
+            Items[index].FreeSpace = volume.FreeBytes is { } bytes
+                ? $"{ExplorerSizeConverter.FormatSize(bytes, CultureInfo.CurrentCulture)} free" : null;
             index++;
         }
         if (changed)
@@ -169,7 +173,7 @@ public partial class SidebarViewModel : ViewModelBase
 
 }
 
-public class SidebarItem
+public partial class SidebarItem : ObservableObject
 {
     public string Name { get; set; } = string.Empty;
     public string Path { get; set; } = string.Empty;
@@ -178,6 +182,14 @@ public class SidebarItem
     public bool IsUserAdded { get; set; }
     public bool IsExpanded { get; set; }
     public bool IsSelected { get; set; }
+
+    /// <summary>For example "12.3 GB free"; null when unknown or not a drive.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Description), nameof(ToolTip))]
+    private string? _freeSpace;
+
+    public string Description => FreeSpace is null ? Name : $"{Name}, {FreeSpace}";
+    public string? ToolTip => ItemType == SidebarItemType.Drive ? Description : null;
 }
 
 public enum SidebarItemType

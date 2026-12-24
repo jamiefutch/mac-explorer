@@ -117,4 +117,29 @@ public class SidebarViewModelTests
         Assert.False(monitor.HasSubscribers);
         Assert.Empty(Drives(sidebar));
     }
+
+    [AvaloniaFact]
+    public void FreeSpaceUpdatesInPlaceAndIsHiddenWhenUnknown()
+    {
+        var usb = new VolumeInfo("USB", "/Volumes/USB", 3L << 30);
+        var size = 3.ToString("N1", System.Globalization.CultureInfo.CurrentCulture) + " GB free";
+        var monitor = new FakeVolumeMonitor();
+        monitor.SetVolumes(usb);
+        var sidebar = new SidebarViewModel(new ExplorerLocations(), monitor);
+        var drive = sidebar.Items.Single(item => item.ItemType == SidebarItemType.Drive);
+        Assert.Equal((size, "USB, " + size, "USB, " + size), (drive.FreeSpace, drive.Description, drive.ToolTip));
+        var drivesChanged = 0;
+        var notified = new List<string?>();
+        sidebar.DrivesChanged += _ => drivesChanged++;
+        drive.PropertyChanged += (_, args) => notified.Add(args.PropertyName);
+
+        monitor.SetVolumes(usb with { FreeBytes = null });
+
+        Assert.Same(drive, sidebar.Items.Single(item => item.ItemType == SidebarItemType.Drive));
+        Assert.Equal((null, "USB", "USB"), (drive.FreeSpace, drive.Description, drive.ToolTip));
+        Assert.Equal(new[] { "Description", "FreeSpace", "ToolTip" }, notified.Order());
+        Assert.Equal(0, drivesChanged);
+        Assert.All(sidebar.Items.Where(item => item != drive), item => Assert.Null(item.ToolTip));
+        sidebar.Dispose();
+    }
 }

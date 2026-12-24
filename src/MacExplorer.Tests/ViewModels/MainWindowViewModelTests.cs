@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Avalonia.Headless.XUnit;
@@ -414,12 +415,13 @@ public class MainWindowViewModelTests
     private static readonly string Mounts = Path.Combine(Path.GetPathRoot(Path.GetTempPath())!, "Volumes");
     private static readonly string Usb = Path.Combine(Mounts, "USB");
 
-    private static MainWindowViewModel DriveWindow(ExplorerFixture f, FakeVolumeMonitor monitor)
+    private static MainWindowViewModel DriveWindow(ExplorerFixture f, FakeVolumeMonitor monitor,
+        IDriveEjector? ejector = null, IExplorerDialogService? dialogs = null)
     {
         var left = f.Browser();
         var locations = new ExplorerLocations();
         return new MainWindowViewModel(left, new SidebarViewModel(locations, monitor), Mock.Of<IDualPaneService>(),
-            left, f.Browser(), locations: locations, browserFactory: f.Browser);
+            left, f.Browser(), dialogs: dialogs, locations: locations, browserFactory: f.Browser, driveEjector: ejector);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)
@@ -575,5 +577,268 @@ public class MainWindowViewModelTests
             window.Dispose();
         }
         Assert.False(monitor.HasSubscribers);
+    }
+
+    private static SidebarItem Drive(MainWindowViewModel vm) =>
+        vm.SidebarViewModel.Items.Single(item => item.ItemType == SidebarItemType.Drive);
+
+    /// <summary>A real ejector whose tool finishes when the returned source is completed.</summary>
+    private static (DriveEjector Ejector, TaskCompletionSource<ArchiveProcessResult> Tool, Mock<IArchiveProcessRunner> Runner)
+        Ejector(FakeVolumeMonitor monitor)
+    {
+        var tool = new TaskCompletionSource<ArchiveProcessResult>();
+        var runner = new Mock<IArchiveProcessRunner>();
+        runner.Setup(x => x.RunAsync(It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<IProgress<string>?>(),
+            It.IsAny<System.Threading.CancellationToken>())).Returns(tool.Task);
+        return (new DriveEjector(monitor, runner.Object), tool, runner);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EjectingFromTheSidebarMovesPanesInEveryWindowAndTab(bool pollSeesRemovalFirst)
+    {
+        var f = new ExplorerFixture();
+        var monitor = new FakeVolumeMonitor();
+        monitor.SetVolumes(new VolumeInfo("USB", Usb, null, DriveEjection.Umount));
+        var (ejector, tool, _) = Ejector(monitor);
+        var dialogs = new Mock<IExplorerDialogService>();
+        var vm = DriveWindow(f, monitor, ejector, dialogs.Object);
+        var other = DriveWindow(f, monitor, ejector);
+        var inactive = new ExplorerTabViewModel(f.Browser(), f.Browser());
+        vm.AdoptTabs(new[] { inactive });
+        await vm.LeftBrowser.NavigateToAsync(f.Root);
+        await inactive.RightBrowser.NavigateToAsync(Path.Combine(Usb, "child"));
+        await other.LeftBrowser.NavigateToAsync(Usb);
+        Assert.True(vm.CanEject(Drive(vm)));
+        Assert.False(vm.CanEject(vm.SidebarViewModel.Items[0]));
+        Assert.False(vm.CanEject(null));
+
+        var eject = vm.EjectDriveAsync(Drive(vm));
+        Assert.Equal("Ejecting \"USB\"…", vm.LeftBrowser.StatusMessage);
+        Assert.False(other.CanEject(Drive(other)));
+        if (pollSeesRemovalFirst) monitor.Set();
+        else monitor.Refreshing = () => monitor.Set();
+        Assert.Equal(Usb, other.LeftBrowser.CurrentPath);
+        tool.SetResult(new ArchiveProcessResult(0, "", ""));
+        await eject;
+
+        const string message = "\"USB\" was unmounted.";
+        Assert.Equal((f.Root, message), (vm.LeftBrowser.CurrentPath, vm.LeftBrowser.StatusMessage));
+        Assert.Equal((Mounts, message), (inactive.RightBrowser.CurrentPath, inactive.RightBrowser.StatusMessage));
+        Assert.Equal((Mounts, message), (other.LeftBrowser.CurrentPath, other.LeftBrowser.StatusMessage));
+        Assert.DoesNotContain(vm.SidebarViewModel.Items, item => item.ItemType == SidebarItemType.Drive);
+        dialogs.Verify(x => x.ShowMessageAsync(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+
+        // A later removal of the same drive is reported as usual again.
+        monitor.Refreshing = null;
+        monitor.Set(Usb);
+        await other.LeftBrowser.NavigateToAsync(Usb);
+        monitor.Set();
+        Assert.Contains("no longer available", other.LeftBrowser.StatusMessage);
+        vm.Dispose();
+        other.Dispose();
+    }
+
+    [AvaloniaFact]
+    public async Task EjectedDisksAreReportedAsSafeToRemove()
+    {
+        var f = new ExplorerFixture();
+        var monitor = new FakeVolumeMonitor();
+        monitor.SetVolumes(new VolumeInfo("USB", Usb, null, DriveEjection.DiskutilEject, "disk4"));
+        var (ejector, tool, _) = Ejector(monitor);
+        var vm = DriveWindow(f, monitor, ejector);
+        await vm.LeftBrowser.NavigateToAsync(Usb);
+        monitor.Refreshing = () => monitor.Set();
+        tool.SetResult(new ArchiveProcessResult(0, "<plist><dict/></plist>", ""));
+
+        await vm.EjectDriveAsync(Drive(vm));
+
+        Assert.Equal((Mounts, "\"USB\" was ejected and is safe to remove."), (vm.LeftBrowser.CurrentPath, vm.LeftBrowser.StatusMessage));
+        vm.Dispose();
+    }
+
+    [AvaloniaFact]
+    public async Task FailedEjectKeepsPanesResumesWatchingAndShowsWhichAppIsUsingTheDrive()
+    {
+        using var dir = new TemporaryDirectory();
+        var f = new ExplorerFixture();
+        var monitor = new FakeVolumeMonitor();
+        monitor.SetVolumes(new VolumeInfo("USB", dir.Path, null, DriveEjection.Umount));
+        var (ejector, tool, _) = Ejector(monitor);
+        var dialogs = new Mock<IExplorerDialogService>();
+        var vm = DriveWindow(f, monitor, ejector, dialogs.Object);
+        await vm.LeftBrowser.NavigateToAsync(dir.Path);
+        await vm.RightBrowser.NavigateToAsync(System.IO.Path.GetTempPath());
+        Assert.True(vm.LeftBrowser.IsWatching);
+
+        var eject = vm.EjectDriveAsync(Drive(vm));
+        Assert.False(vm.LeftBrowser.IsWatching);
+        Assert.True(vm.RightBrowser.IsWatching);
+        // Moving around on the drive must not start watching it again.
+        await vm.LeftBrowser.NavigateToAsync(dir.Folder("child"));
+        Assert.False(vm.LeftBrowser.IsWatching);
+        tool.SetResult(new ArchiveProcessResult(1, "Unmount was dissented by PID 12 (/Applications/TextEdit)", ""));
+        await eject;
+
+        const string message = "\"USB\" is in use by TextEdit. Close anything open on it and try again.";
+        Assert.Equal((System.IO.Path.Combine(dir.Path, "child"), message), (vm.LeftBrowser.CurrentPath, vm.LeftBrowser.StatusMessage));
+        Assert.True(vm.LeftBrowser.IsWatching);
+        Assert.True(vm.CanEject(Drive(vm)));
+        dialogs.Verify(x => x.ShowMessageAsync("Could not eject \"USB\"", message), Times.Once);
+        vm.Dispose();
+    }
+
+    [AvaloniaTheory]
+    [InlineData("source", true)]
+    [InlineData("destination", true)]
+    [InlineData("elsewhere", false)]
+    public async Task EjectIsRefusedOnlyWhileAnotherWindowPastesFromOrToTheDrive(string involved, bool refused)
+    {
+        using var dir = new TemporaryDirectory();
+        var f = new ExplorerFixture();
+        var monitor = new FakeVolumeMonitor();
+        monitor.SetVolumes(new VolumeInfo("USB", dir.Path, null, DriveEjection.Umount));
+        var (ejector, tool, runner) = Ejector(monitor);
+        tool.SetResult(new ArchiveProcessResult(0, "", ""));
+        var dialogs = new Mock<IExplorerDialogService>();
+        var vm = DriveWindow(f, monitor, ejector, dialogs.Object);
+        var other = DriveWindow(f, monitor, ejector);
+        var paste = new TaskCompletionSource<PasteResult>();
+        f.Clipboard.Setup(x => x.PasteAsync(It.IsAny<string>(), It.IsAny<System.Threading.CancellationToken>(),
+            It.IsAny<IProgress<PasteProgressEventArgs>?>())).Returns(paste.Task);
+        await vm.LeftBrowser.NavigateToAsync(dir.Path);
+        await f.Clipboard.Object.CopyAsync(new[] { Path.Combine(involved == "source" ? dir.Path : f.Root, "report.txt") });
+        await other.LeftBrowser.NavigateToAsync(involved == "destination" ? dir.Path : f.Folder("target"));
+        var pasting = other.LeftBrowser.PasteCommand.ExecuteAsync(null);
+        Assert.True(other.LeftBrowser.IsWorking);
+
+        await vm.EjectDriveAsync(Drive(vm));
+
+        const string message = "Mac Explorer is still working with files on \"USB\". Wait for that to finish, or cancel it, and try again.";
+        Assert.Equal(refused, vm.LeftBrowser.StatusMessage == message);
+        Assert.Equal(refused ? 0 : 1, runner.Invocations.Count);
+        dialogs.Verify(x => x.ShowMessageAsync(It.IsAny<string>(), message), refused ? Times.Once : Times.Never);
+        // The first window had already let go of the drive when the other one objected.
+        Assert.True(vm.LeftBrowser.IsWatching);
+
+        paste.SetResult(new PasteResult(Array.Empty<PasteItemResult>()));
+        await pasting;
+        await vm.EjectDriveAsync(Drive(vm));
+        Assert.Equal(refused ? 1 : 2, runner.Invocations.Count);
+        vm.Dispose();
+        other.Dispose();
+    }
+
+    [AvaloniaFact]
+    public async Task EjectIsRefusedDuringUndoAndArchiveExtractionButNotWhileLoading()
+    {
+        var f = new ExplorerFixture();
+        var monitor = new FakeVolumeMonitor();
+        monitor.SetVolumes(new VolumeInfo("USB", Usb, null, DriveEjection.Umount));
+        var (ejector, tool, runner) = Ejector(monitor);
+        tool.SetResult(new ArchiveProcessResult(0, "", ""));
+        var undoing = new TaskCompletionSource();
+        var undo = new Mock<IUndoRedoService>();
+        undo.Setup(x => x.CanUndo).Returns(true);
+        undo.Setup(x => x.UndoAsync()).Returns(undoing.Task);
+        var left = new FileBrowserViewModel(f.FileSystem.Object, f.Clipboard.Object, f.Search.Object, undo.Object);
+        var dialogs = new Mock<IExplorerDialogService>();
+        var extracting = new TaskCompletionSource<bool>();
+        dialogs.Setup(x => x.PromptArchiveDestinationAsync(It.IsAny<string>())).ReturnsAsync(Path.Combine(Usb, "out"));
+        dialogs.Setup(x => x.ShowOperationProgressAsync(It.IsAny<string>(),
+            It.IsAny<Func<IProgress<PasteProgressEventArgs>, System.Threading.CancellationToken, Task<bool>>>())).Returns(extracting.Task);
+        var vm = new MainWindowViewModel(left, new SidebarViewModel(new ExplorerLocations(), monitor), Mock.Of<IDualPaneService>(),
+            left, f.Browser(), dialogs: dialogs.Object, driveEjector: ejector);
+        f.Listings[f.Root] = new FileSystemObject[] { f.File("a.zip") };
+        await left.NavigateToAsync(f.Root);
+
+        var running = left.UndoCommand.ExecuteAsync(null);
+        await vm.EjectDriveAsync(Drive(vm));
+        Assert.Empty(runner.Invocations);
+        undoing.SetResult();
+        await running;
+
+        left.SetSelectedItems(left.Files);
+        running = vm.ExtractArchiveAsync(left);
+        await vm.EjectDriveAsync(Drive(vm));
+        Assert.Empty(runner.Invocations);
+        extracting.SetResult(true);
+        await running;
+
+        var listing = new TaskCompletionSource<IEnumerable<object>>();
+        f.FileSystem.Setup(x => x.GetFileSystemObjectsAsync(f.Folder("slow"), It.IsAny<System.Threading.CancellationToken>()))
+            .Returns(listing.Task);
+        running = left.NavigateToAsync(f.Folder("slow"));
+        await vm.EjectDriveAsync(Drive(vm));
+        Assert.Single(runner.Invocations);
+        listing.SetResult(Array.Empty<object>());
+        await running;
+        vm.Dispose();
+    }
+
+    [AvaloniaFact]
+    public async Task EjectingCancelsASearchOnTheDrive()
+    {
+        var f = new ExplorerFixture();
+        var monitor = new FakeVolumeMonitor();
+        monitor.SetVolumes(new VolumeInfo("USB", Usb, null, DriveEjection.Umount));
+        var (ejector, tool, _) = Ejector(monitor);
+        var vm = DriveWindow(f, monitor, ejector);
+        await vm.LeftBrowser.NavigateToAsync(Usb);
+        await vm.RightBrowser.NavigateToAsync(f.Root);
+        vm.LeftBrowser.SearchQuery = vm.RightBrowser.SearchQuery = "report";
+        Assert.True(vm.LeftBrowser.IsSearching && vm.RightBrowser.IsSearching);
+
+        var eject = vm.EjectDriveAsync(Drive(vm));
+
+        Assert.False(vm.LeftBrowser.IsSearching);
+        Assert.Empty(vm.LeftBrowser.SearchQuery);
+        Assert.Equal("report", vm.RightBrowser.SearchQuery);
+        tool.SetResult(new ArchiveProcessResult(1, "", ""));
+        await eject;
+        vm.Dispose();
+    }
+
+    [AvaloniaTheory]
+    [InlineData(EjectOutcome.InUse, null, "\"USB\" is in use by another app. Close anything open on it and try again.")]
+    [InlineData(EjectOutcome.NotRemovable, null, "\"USB\" is an internal drive and cannot be ejected.")]
+    [InlineData(EjectOutcome.TimedOut, null, "\"USB\" has not finished ejecting. Do not unplug it until it disappears from the sidebar.")]
+    [InlineData(EjectOutcome.Failed, "no permission", "\"USB\" could not be ejected: no permission")]
+    [InlineData(EjectOutcome.AlreadyEjecting, null, "\"USB\" is already being ejected.")]
+    public async Task EveryEjectFailureHasAClearMessage(EjectOutcome outcome, string? detail, string message)
+    {
+        var f = new ExplorerFixture();
+        var ejector = new Mock<IDriveEjector>();
+        ejector.Setup(x => x.EjectAsync(It.IsAny<VolumeInfo>())).ReturnsAsync(new EjectResult(outcome, detail));
+        var dialogs = new Mock<IExplorerDialogService>();
+        var vm = DriveWindow(f, new FakeVolumeMonitor(Usb), ejector.Object, dialogs.Object);
+
+        await vm.EjectDriveAsync(Drive(vm));
+
+        Assert.Equal(message, vm.LeftBrowser.StatusMessage);
+        dialogs.Verify(x => x.ShowMessageAsync("Could not eject \"USB\"", message),
+            outcome == EjectOutcome.AlreadyEjecting ? Times.Never : Times.Once);
+        vm.Dispose();
+    }
+
+    [AvaloniaFact]
+    public void NewWindowsShareTheEjectorAndDrivesWithoutAMechanismCannotBeEjected()
+    {
+        var f = new ExplorerFixture();
+        var monitor = new FakeVolumeMonitor();
+        monitor.SetVolumes(new VolumeInfo("USB", Usb, null, DriveEjection.Umount));
+        var ejector = new Mock<IDriveEjector>();
+        var vm = DriveWindow(f, monitor, ejector.Object);
+        var windows = new[] { vm, vm.CreateNewWindowViewModel(), vm.CreateViewModelForActiveTab() };
+        Assert.All(windows, window => Assert.True(window.CanEject(Drive(window))));
+
+        monitor.Set(Usb);
+        Assert.All(windows, window => Assert.False(window.CanEject(Drive(window))));
+
+        foreach (var window in windows) window.Dispose();
+        ejector.VerifyAdd(x => x.Ejecting += It.IsAny<EventHandler<DriveEjectEventArgs>>(), Times.Exactly(3));
+        ejector.VerifyRemove(x => x.Ejecting -= It.IsAny<EventHandler<DriveEjectEventArgs>>(), Times.Exactly(3));
+        ejector.VerifyRemove(x => x.Finished -= It.IsAny<EventHandler<DriveEjectEventArgs>>(), Times.Exactly(3));
     }
 }

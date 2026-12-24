@@ -85,7 +85,12 @@ public sealed class ExplorerSizeConverter : IValueConverter
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
         if (value is not FileSystemObject item || item.IsFolder) return string.Empty;
-        double size = Math.Max(0, item.Size);
+        return FormatSize(item.Size, culture);
+    }
+
+    internal static string FormatSize(long bytes, CultureInfo culture)
+    {
+        double size = Math.Max(0, bytes);
         string[] units = { "B", "KB", "MB", "GB", "TB", "PB" };
         var unit = 0;
         while (size >= 1024 && unit < units.Length - 1) { size /= 1024; unit++; }
