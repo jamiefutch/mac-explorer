@@ -12,7 +12,7 @@ public enum ExplorerAction
     FocusAddress, FocusSearch, Back, Forward, Up, Refresh, Copy, Cut, Paste,
     SelectAll, Rename, NewFolder, Open, Delete, PermanentDelete, Undo, Redo,
     NewTab, CloseTab, NextTab, PreviousTab, NewWindow, Properties, ContextMenu,
-    ToggleHiddenFiles, ToggleStatusMessages, ClearMessages, ToggleQuickAccess,
+    ToggleHiddenFiles, ToggleStatusMessages, ClearMessages, FocusQuickAccess, ToggleQuickAccess,
     MinimizeWindow, ToggleFullScreen, CycleWindows,
     FillWindow, CenterWindow, ReturnWindowSize,
     TileLeft, TileRight, TileTop, TileBottom,
@@ -44,6 +44,7 @@ public static class ExplorerShortcuts
         ["NewWindow"] = $"{Primary}N", ["Properties"] = "Alt+Enter", ["ContextMenu"] = "Shift+F10",
         ["ToggleHiddenFiles"] = IsMacOS ? "⌘⇧." : "Ctrl+H",
         ["ToggleStatusMessages"] = IsMacOS ? "⌘⇧M" : "Ctrl+Shift+M",
+        ["FocusQuickAccess"] = $"{Primary}0",
         ["ToggleQuickAccess"] = IsMacOS ? "⌘⇧E" : "Ctrl+Shift+E",
         ["ClearMessages"] = "Esc",
         ["MinimizeWindow"] = IsMacOS ? "⌘M" : string.Empty,
@@ -104,6 +105,7 @@ public static class ExplorerShortcuts
                 ? new KeyGesture(Key.OemPeriod, KeyModifiers.Meta | KeyModifiers.Shift)
                 : new KeyGesture(Key.H, KeyModifiers.Control),
             ExplorerAction.ToggleStatusMessages => new KeyGesture(Key.M, PrimaryModifiers | KeyModifiers.Shift),
+            ExplorerAction.FocusQuickAccess => new KeyGesture(Key.D0, primary),
             ExplorerAction.ToggleQuickAccess => new KeyGesture(Key.E, PrimaryModifiers | KeyModifiers.Shift),
             ExplorerAction.ClearMessages => new KeyGesture(Key.Escape),
             ExplorerAction.MinimizeWindow => IsMacOS ? new KeyGesture(Key.M, KeyModifiers.Meta) : null,
@@ -143,6 +145,7 @@ public static class ExplorerShortcuts
             {
                 Key.L => ExplorerAction.FocusAddress,
                 Key.S or Key.E => ExplorerAction.FocusSearch,
+                Key.D0 or Key.NumPad0 => ExplorerAction.FocusQuickAccess,
                 Key.C => ExplorerAction.Copy, Key.X => ExplorerAction.Cut, Key.V => ExplorerAction.Paste,
                 Key.A => ExplorerAction.SelectAll, Key.Z => ExplorerAction.Undo,
                 Key.T => ExplorerAction.NewTab, Key.W => ExplorerAction.CloseTab,
@@ -234,7 +237,7 @@ public static class ExplorerShortcuts
     public static bool IsGlobal(ExplorerAction action) => action is ExplorerAction.FocusAddress or ExplorerAction.FocusSearch
         or ExplorerAction.Refresh or ExplorerAction.NewTab or ExplorerAction.CloseTab or ExplorerAction.NextTab
         or ExplorerAction.PreviousTab or ExplorerAction.NewWindow or ExplorerAction.ToggleHiddenFiles
-        or ExplorerAction.ToggleStatusMessages or ExplorerAction.ToggleQuickAccess
+        or ExplorerAction.ToggleStatusMessages or ExplorerAction.FocusQuickAccess or ExplorerAction.ToggleQuickAccess
         or ExplorerAction.MinimizeWindow or ExplorerAction.ToggleFullScreen or ExplorerAction.CycleWindows
         or ExplorerAction.FillWindow or ExplorerAction.CenterWindow or ExplorerAction.ReturnWindowSize
         or ExplorerAction.TileLeft or ExplorerAction.TileRight or ExplorerAction.TileTop or ExplorerAction.TileBottom

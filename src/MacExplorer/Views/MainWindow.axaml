@@ -182,6 +182,7 @@
       <Border Background="{DynamicResource ExplorerSidebarBrush}" Padding="0,12,0,6">
         <DockPanel>
           <TextBlock DockPanel.Dock="Top" Text="Quick access" FontSize="12" FontWeight="SemiBold" Margin="14,0,0,8"
+                     ToolTip.Tip="{x:Static controls:ExplorerUiHints.QuickAccess}"
                      Foreground="{DynamicResource ExplorerMutedBrush}" />
           <ListBox x:Name="SidebarList" Classes="sidebar" Focusable="True" ItemsSource="{Binding SidebarViewModel.Items}"
                    SelectedItem="{Binding SelectedSidebarItem, Mode=TwoWay}" Background="Transparent" BorderThickness="0"

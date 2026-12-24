@@ -40,11 +40,14 @@ File operations target the focused folder pane rather than text editors. Address
 | New window | `⌘N` | `Ctrl+N` |
 | Toggle hidden files | `⌘⇧.` | `Ctrl+H` |
 | Toggle status messages | `⌘⇧M` | `Ctrl+Shift+M` |
+| Focus Quick access | `⌘0` | `Ctrl+0` |
 | Toggle Quick access focus | `⌘⇧E` | `Ctrl+Shift+E` |
 | Properties | `Alt+Enter` | `Alt+Enter` |
 | Context menu | `Shift+F10` | `Shift+F10` |
 | Cancel address/search editing | `Escape` in editor | `Escape` in editor |
 | Clear status and operation messages | `Escape` (when not editing) | `Escape` (when not editing) |
+
+Focus Quick access lands on the highlighted item (normally the current folder), or else the first item; use `Up`/`Down` to choose and `Enter` to open it in the active pane.
 
 On macOS, Control aliases are also recognized for the primary-modifier shortcuts. Keyboard actions use the focused folder pane and do not intercept text-editing shortcuts. Shortcut declarations and headless assertions are not a substitute for target-platform interaction testing.
 

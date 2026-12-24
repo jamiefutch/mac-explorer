@@ -12,6 +12,7 @@ public static class ExplorerUiHints
     public static string Refresh => Hint("Refresh", ExplorerAction.Refresh);
     public static string Address => Hint("Edit location", ExplorerAction.FocusAddress);
     public static string Search => Hint("Search this folder", ExplorerAction.FocusSearch);
+    public static string QuickAccess => Hint("Quick access", ExplorerAction.FocusQuickAccess);
     public static string NewFolder => Hint("New folder", ExplorerAction.NewFolder);
     public static string Copy => Hint("Copy", ExplorerAction.Copy);
     public static string Cut => Hint("Cut", ExplorerAction.Cut);
