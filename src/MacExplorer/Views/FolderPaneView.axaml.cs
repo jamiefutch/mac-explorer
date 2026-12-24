@@ -154,6 +154,7 @@ public partial class FolderPaneView : UserControl
         _details.AddHandler(PointerPressedEvent, OnDetailsPointerPressed, RoutingStrategies.Bubble, true);
         _details.AddHandler(DoubleTappedEvent, OnDetailsDoubleTapped, RoutingStrategies.Bubble, true);
         DataContextChanged += (_, _) => AttachBrowser(DataContext as FileBrowserViewModel);
+        if (OperatingSystem.IsMacOS()) this.FindControl<TextBox>("FilterTextBox")!.PlaceholderText = "Filter this folder, or type tag:red";
         UpdatePresentation();
     }
 
@@ -256,7 +257,7 @@ public partial class FolderPaneView : UserControl
                 ExplorerColumnCatalog.Name => item.Name,
                 ExplorerColumnCatalog.DateModified => item.DateModified.ToString("g"),
                 ExplorerColumnCatalog.Type => item.Type,
-                ExplorerColumnCatalog.Size => item.DisplaySize,
+                ExplorerColumnCatalog.Size => item.SizeText,
                 ExplorerColumnCatalog.DateCreated => item.DateCreated.ToString("g"),
                 ExplorerColumnCatalog.DateAccessed => item.DateAccessed.ToString("g"),
                 ExplorerColumnCatalog.Path => item.Path,
@@ -921,6 +922,7 @@ public partial class FolderPaneView : UserControl
         var menu = new ContextMenu { DataContext = browser };
         // The menu outlives any one selection, so selection-specific items are decided each time it opens.
         var conditional = new List<(MenuItem Item, Func<bool> IsShown)>();
+        var tagMenu = MenuItem("Tags", null, "IconFile");
         void AddWhen(MenuItem item, Func<bool> isShown)
         {
             item.IsVisible = isShown();
@@ -937,8 +939,29 @@ public partial class FolderPaneView : UserControl
         void RefreshItems()
         {
             foreach (var (item, isShown) in conditional) item.IsVisible = isShown();
+            FillTags();
         }
         _menuRefreshers[menu] = RefreshItems;
+        void FillTags()
+        {
+            tagMenu.Items.Clear();
+            var selected = browser.SelectedItems;
+            foreach (var tag in FinderTag.Standard.Concat(selected.SelectMany(item => item.Tags)).DistinctBy(tag => tag.Name))
+            {
+                var item = new MenuItem
+                {
+                    Header = tag.Name, ToggleType = MenuItemToggleType.CheckBox,
+                    IsChecked = selected.Count > 0 && selected.All(file => file.Tags.Any(existing => existing.Name == tag.Name)),
+                    Icon = new Ellipse { Width = 10, Height = 10, Fill = tag.Brush }
+                };
+                item.Click += async (_, _) => await browser.ToggleTagAsync(tag);
+                tagMenu.Items.Add(item);
+            }
+            var add = new MenuItem { Header = "New Tag…" };
+            add.Click += async (_, _) => await browser.AddNewTagAsync();
+            tagMenu.Items.Add(add);
+        }
+        FillTags();
         bool IsArchive() => browser.SelectedFile is { } file && MainWindowViewModel.IsSupportedArchive(file.Path);
         menu.Items.Add(ActionItem(browser, "Open", ExplorerAction.Open, "IconFile", "CanRename", () =>
         {
@@ -959,6 +982,8 @@ public partial class FolderPaneView : UserControl
             HostPlatform.MacOS => "Reveal in Finder", HostPlatform.Windows => "Show in File Explorer", _ => "Open Containing Folder"
         }, ExplorerAction.Reveal, "IconFolder", "CanRename"));
         menu.Items.Add(Requested("Open in Terminal", ExplorerAction.OpenTerminal, "IconFile"));
+        menu.Items.Add(Requested("Disk Usage…", ExplorerAction.DiskUsage, "IconFolder"));
+        AddWhen(tagMenu, () => browser.SupportsTags && browser.SelectedItems.Count > 0);
         menu.Items.Add(new Separator());
         menu.Items.Add(CommandItem(browser, "Cut", ExplorerAction.Cut, "IconCut", "CutCommand"));
         menu.Items.Add(CommandItem(browser, "Copy", ExplorerAction.Copy, "IconCopy", "CopyCommand"));

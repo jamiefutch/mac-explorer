@@ -21,8 +21,10 @@ public sealed class ExplorerIconConverter : IValueConverter
     });
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
+        if (value is ViewModels.SidebarItem { ItemType: not ViewModels.SidebarItemType.Search } sidebar) value = sidebar.Name;
         var key = value switch
         {
+            ViewModels.SidebarItem => "IconSearch",
             FileSystemObject item => item.IsFolder ? "IconFolder" : "IconFile",
             "Home" => "IconHome",
             "Desktop" => "IconDesktop",
@@ -75,22 +77,6 @@ public sealed class BooleanNegationConverter : IValueConverter
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value is not true;
-}
-
-public sealed class ExplorerSizeConverter : IValueConverter
-{
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        if (value is not FileSystemObject item || item.IsFolder) return string.Empty;
-        double size = Math.Max(0, item.Size);
-        string[] units = { "B", "KB", "MB", "GB", "TB", "PB" };
-        var unit = 0;
-        while (size >= 1024 && unit < units.Length - 1) { size /= 1024; unit++; }
-        return $"{size.ToString(unit == 0 ? "N0" : "N1", culture)} {units[unit]}";
-    }
-
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        throw new NotSupportedException();
 }
 
 public sealed class CutOpacityConverter : IValueConverter

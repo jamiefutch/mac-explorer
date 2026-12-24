@@ -112,8 +112,9 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     public event EventHandler<FileOperationCompletedEventArgs>? FileOperationCompleted;
 
     public FileBrowserViewModel(IFileSystemService fileSystemService, IClipboardService clipboardService,
-        ISearchService searchService, IUndoRedoService undoRedoService)
+        ISearchService searchService, IUndoRedoService undoRedoService, ItemAnnotationService? annotations = null)
     {
+        _annotations = annotations;
         _fileSystemService = fileSystemService;
         _clipboardService = clipboardService;
         _searchService = searchService;
@@ -133,6 +134,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     public void Dispose()
     {
         _disposed = true;
+        _annotationCts?.Cancel();
         StopWatcher();
         StopSearch();
         _operationCancellation?.Cancel();
@@ -174,6 +176,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     partial void OnCurrentPathChanged(string value)
     {
         AddressText = value;
+        GitBranch = string.Empty;
         UpdateWatcher();
         NotifyAvailability();
     }
@@ -397,6 +400,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             else _history.NavigateTo(target);
             CurrentPath = target;
             _listing = loaded;
+            _ = AnnotateAsync();
             StatusMessage = string.Empty;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -433,6 +437,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             _listing = await FetchAsync(CurrentPath, cancellationToken);
             await ReplaceFilesBatchedAsync(_listing, _preferredSelection, cancellationToken);
             _preferredSelection = null;
+            _ = AnnotateAsync();
             StatusMessage = string.Empty;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -459,6 +464,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
                     _history.NavigateTo(parent);
                     _listing = loaded;
                     ReplaceFiles(loaded, Array.Empty<string>());
+                    _ = AnnotateAsync();
                     recovered = true;
                     break;
                 }
@@ -920,6 +926,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         _searchService.ClearCache(CurrentPath);
         SetQuerySilently(string.Empty);
         ReplaceFiles(_listing);
+        _ = AnnotateAsync();
         StatusMessage = string.Empty;
     }
     private void StopSearch()
@@ -951,6 +958,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         {
             _searchService.ClearCache(CurrentPath);
             ReplaceFiles(_listing);
+            _ = AnnotateAsync();
             StatusMessage = string.Empty;
             return;
         }
@@ -969,6 +977,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             token.ThrowIfCancellationRequested();
             if (generation != _searchGeneration || !PathSafety.Comparer.Equals(path, CurrentPath) || query != SearchQuery) return;
             await ReplaceFilesBatchedAsync(results.OfType<FileSystemObject>(), null, token);
+            _ = AnnotateAsync();
             var warnings = (results as SearchResults)?.Warnings.Count ?? 0;
             StatusMessage = $"Found {Files.Count} items" + (warnings > 0 ? $"; {warnings} folders could not be read. {(results as SearchResults)!.Warnings[0]}" : "");
         }
@@ -991,7 +1000,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     public void ToggleShowDotFiles() => ShowDotFiles = !ShowDotFiles;
 
     private bool IsShown(FileSystemObject item) => (ShowDotFiles || (!item.IsHidden && !item.Name.StartsWith('.')))
-        && (FilterText.Length == 0 || item.Name.Contains(FilterText, StringComparison.CurrentCultureIgnoreCase));
+        && MatchesFilter(item);
 
     private void ReplaceFiles(IEnumerable<FileSystemObject> items, IEnumerable<string>? selectedPaths = null)
     {

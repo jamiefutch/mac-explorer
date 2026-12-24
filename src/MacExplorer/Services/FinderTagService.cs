@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using Avalonia.Media;
 
 namespace MacExplorer.Services;
 
@@ -12,7 +13,7 @@ namespace MacExplorer.Services;
 public sealed record FinderTag(string Name, int Color)
 {
     private static readonly string[] s_colors = { "#808080", "#8E8E93", "#34C759", "#AF52DE", "#007AFF", "#FFCC00", "#FF3B30", "#FF9500" };
-    public string ColorCode => s_colors[Math.Clamp(Color, 0, 7)];
+    public IBrush Brush => Avalonia.Media.Brush.Parse(s_colors[Math.Clamp(Color, 0, 7)]);
     public static IReadOnlyList<FinderTag> Standard { get; } = new FinderTag[]
     {
         new("Red", 6), new("Orange", 7), new("Yellow", 5), new("Green", 2), new("Blue", 4), new("Purple", 3), new("Gray", 1)

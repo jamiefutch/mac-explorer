@@ -14,7 +14,7 @@ public enum ExplorerAction
     NewTab, CloseTab, NextTab, PreviousTab, NewWindow, Properties, ContextMenu,
     ToggleHiddenFiles, ToggleStatusMessages, ClearMessages, ToggleQuickAccess,
     CopyToOtherPane, MoveToOtherPane, FilterFolder, QuickJump, TogglePreview,
-    NewFile, Duplicate, OpenInNewTab, OpenWith, Reveal, OpenTerminal,
+    NewFile, Duplicate, OpenInNewTab, OpenWith, Reveal, OpenTerminal, DiskUsage,
     MinimizeWindow, ToggleFullScreen, CycleWindows,
     FillWindow, CenterWindow, ReturnWindowSize,
     TileLeft, TileRight, TileTop, TileBottom,

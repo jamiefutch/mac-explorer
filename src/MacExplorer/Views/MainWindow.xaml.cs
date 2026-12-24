@@ -48,6 +48,8 @@ public partial class MainWindow : Window
     private NativeMenuItem? _moveTabToWindowMenu;
     private NativeMenuItem? _bringAllToFrontMenu;
     private NativeMenuItem? _previewMenu;
+    private NativeMenuItem? _gitStatusMenu;
+    private NativeMenuItem? _folderSizesMenu;
     private NativeMenuItem? _restoreSessionMenu;
     private NativeMenu? _windowMenu;
     private int _windowListStartIndex;
@@ -505,6 +507,7 @@ public partial class MainWindow : Window
             ExplorerAction.NewFile => vm.NewFileCommand, ExplorerAction.Duplicate => vm.DuplicateCommand,
             ExplorerAction.OpenInNewTab => vm.OpenInNewTabCommand, ExplorerAction.OpenWith => vm.OpenWithCommand,
             ExplorerAction.Reveal => vm.RevealCommand, ExplorerAction.OpenTerminal => vm.OpenTerminalCommand,
+            ExplorerAction.DiskUsage => vm.DiskUsageCommand,
             ExplorerAction.ClearMessages => browser.ClearMessagesCommand, _ => null
         };
 
@@ -644,6 +647,18 @@ public partial class MainWindow : Window
         _restoreSessionMenu = MenuItem("Restore Tabs at Launch", () => { ViewModel?.ToggleRestoreSession(); return Task.CompletedTask; });
         _restoreSessionMenu.ToggleType = MenuItemToggleType.CheckBox;
         view.Items.Add(_restoreSessionMenu);
+        _gitStatusMenu = MenuItem("Git Status", () => { _ = ViewModel?.ToggleGitStatusAsync(); return Task.CompletedTask; });
+        _gitStatusMenu.ToggleType = MenuItemToggleType.CheckBox;
+        view.Items.Add(_gitStatusMenu);
+        _folderSizesMenu = MenuItem("Folder Sizes", () =>
+        {
+            // Measuring can take minutes; the menu must not wait for it.
+            _ = ViewModel?.ToggleFolderSizesAsync();
+            return Task.CompletedTask;
+        });
+        _folderSizesMenu.ToggleType = MenuItemToggleType.CheckBox;
+        view.Items.Add(_folderSizesMenu);
+        view.Items.Add(ActionMenu("Disk Usage…", ExplorerAction.DiskUsage));
         view.Items.Add(ActionMenu("Go to Folder…", ExplorerAction.QuickJump));
         view.Items.Add(ActionMenu("Filter Folder", ExplorerAction.FilterFolder));
         view.Items.Add(ActionMenu("Toggle Quick Access", ExplorerAction.ToggleQuickAccess));
@@ -1127,6 +1142,8 @@ public partial class MainWindow : Window
         if (_statusMessagesMenu is not null) _statusMessagesMenu.IsChecked = ViewModel?.ShowStatusMessages == true;
         if (_liveRefreshMenu is not null) _liveRefreshMenu.IsChecked = ViewModel?.LiveRefreshEnabled == true;
         if (_previewMenu is not null) _previewMenu.IsChecked = ViewModel?.IsPreviewVisible == true;
+        if (_gitStatusMenu is not null) _gitStatusMenu.IsChecked = ViewModel?.ShowGitStatus == true;
+        if (_folderSizesMenu is not null) _folderSizesMenu.IsChecked = ViewModel?.ShowFolderSizes == true;
         if (_restoreSessionMenu is not null) _restoreSessionMenu.IsChecked = ViewModel?.RestoreSession == true;
         if (_fullScreenMenu is not null) _fullScreenMenu.Header = FullScreenMenuLabel();
         for (var i = 0; i < _viewItems.Count; i++) _viewItems[i].IsChecked = ViewModel?.ViewModeIndex == i;

@@ -590,9 +590,14 @@ public partial class MainWindowViewModel : ViewModelBase
     [RelayCommand]
     private async Task ActivateSidebarItemAsync(SidebarItem? item)
     {
-        if (item is not { ItemType: SidebarItemType.Folder or SidebarItemType.Cloud, Path.Length: > 0 }) return;
+        if (item is not { ItemType: SidebarItemType.Folder or SidebarItemType.Cloud or SidebarItemType.Search, Path.Length: > 0 }) return;
         var browser = ActiveBrowser;
-        try { await browser.NavigateToAsync(item.Path); }
+        try
+        {
+            await browser.NavigateToAsync(item.Path);
+            if (item.ItemType == SidebarItemType.Search && PathSafety.Comparer.Equals(browser.CurrentPath, PathSafety.FullPath(item.Path)))
+                browser.SearchQuery = item.Query;
+        }
         catch (Exception ex) { browser.StatusMessage = ex.Message; }
         finally { SynchronizeSidebarSelection(); }
     }
@@ -606,9 +611,55 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public void RemoveQuickAccessItem(SidebarItem? item)
     {
-        if (item is not { IsUserAdded: true } || !_locations.RemoveQuickAccessPath(item.Path)) return;
+        if (item is not { IsUserAdded: true } || !(item.ItemType == SidebarItemType.Search
+            ? _locations.RemoveSavedSearch(item.Name) : _locations.RemoveQuickAccessPath(item.Path))) return;
         SynchronizeSidebarSelection();
         PersistUiSettings();
+    }
+
+    /// <summary>Keep the current search in the sidebar.</summary>
+    [RelayCommand]
+    private Task SaveSearchAsync()
+    {
+        var browser = ActiveBrowser;
+        var (folder, query) = (browser.CurrentPath, browser.SearchQuery.Trim());
+        if (query.Length == 0 || string.IsNullOrWhiteSpace(folder)) return Task.CompletedTask;
+        return WithDialogAsync(browser, () => _dialogs!.EditNameAsync("Save search", query.Replace(':', ' ').Replace('/', ' '), "Save", name =>
+        {
+            _locations.SaveSearch(new SavedSearch { Name = name, Folder = folder, Query = query });
+            PersistUiSettings();
+            return Task.CompletedTask;
+        }));
+    }
+
+    public bool ShowGitStatus => _locations.ShowGitStatus;
+    public bool ShowFolderSizes => _locations.ShowFolderSizes;
+    public Task ToggleGitStatusAsync()
+    {
+        _locations.ShowGitStatus = !_locations.ShowGitStatus;
+        return ReloadAnnotationsAsync();
+    }
+    public Task ToggleFolderSizesAsync()
+    {
+        _locations.ShowFolderSizes = !_locations.ShowFolderSizes;
+        return ReloadAnnotationsAsync();
+    }
+    private Task ReloadAnnotationsAsync()
+    {
+        PersistUiSettings();
+        return Task.WhenAll(Tabs.SelectMany(tab => new[] { tab.LeftBrowser, tab.RightBrowser }).Select(browser => browser.AnnotateAsync()));
+    }
+
+    /// <summary>Ranks what is inside the selected folder, or the current folder.</summary>
+    [RelayCommand(CanExecute = nameof(CanOpenTerminal))]
+    private Task DiskUsageAsync()
+    {
+        var browser = ActiveBrowser;
+        var folder = browser.SelectedFile is { IsFolder: true } selected ? selected.Path : browser.CurrentPath;
+        return WithDialogAsync(browser, async () =>
+        {
+            if (await _dialogs!.ShowDiskUsageAsync(folder) is { } target) await browser.NavigateToAsync(target);
+        });
     }
 
     partial void OnIsDualPaneVisibleChanged(bool value)
@@ -760,6 +811,7 @@ public partial class MainWindowViewModel : ViewModelBase
         OpenInNewTabCommand.NotifyCanExecuteChanged();
         RevealCommand.NotifyCanExecuteChanged();
         OpenTerminalCommand.NotifyCanExecuteChanged();
+        DiskUsageCommand.NotifyCanExecuteChanged();
         OpenWithCommand.NotifyCanExecuteChanged();
     }
 

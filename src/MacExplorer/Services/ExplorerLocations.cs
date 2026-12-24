@@ -11,6 +11,13 @@ public sealed class SessionTab
     public string RightPath { get; set; } = string.Empty;
 }
 
+public sealed class SavedSearch
+{
+    public string Name { get; set; } = string.Empty;
+    public string Folder { get; set; } = string.Empty;
+    public string Query { get; set; } = string.Empty;
+}
+
 /// <summary>Configurable paths for quick access and the initial folder panes.</summary>
 public sealed class ExplorerLocations
 {
@@ -34,6 +41,10 @@ public sealed class ExplorerLocations
     /// <summary>Visible Details columns. Null means this setting was not saved by an older version.</summary>
     public List<string>? VisibleColumns { get; set; }
     public List<string> QuickAccessPaths { get; set; } = new();
+    public List<SavedSearch> SavedSearches { get; set; } = new();
+    public bool ShowGitStatus { get; set; } = true;
+    /// <summary>Off by default: measuring reads every folder below the current one.</summary>
+    public bool ShowFolderSizes { get; set; }
     public bool IsPreviewVisible { get; set; }
     /// <summary>Reopen the tabs of the last closed window at launch.</summary>
     public bool RestoreSession { get; set; } = true;
@@ -73,6 +84,21 @@ public sealed class ExplorerLocations
         var index = QuickAccessPaths.FindIndex(existing => PathSafety.Comparer.Equals(existing, path));
         if (index < 0) return false;
         QuickAccessPaths.RemoveAt(index);
+        QuickAccessPathsChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    /// <summary>Adds a search, replacing one with the same name.</summary>
+    public void SaveSearch(SavedSearch search)
+    {
+        SavedSearches.RemoveAll(existing => existing.Name == search.Name);
+        SavedSearches.Add(search);
+        QuickAccessPathsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public bool RemoveSavedSearch(string name)
+    {
+        if (SavedSearches.RemoveAll(existing => existing.Name == name) == 0) return false;
         QuickAccessPathsChanged?.Invoke(this, EventArgs.Empty);
         return true;
     }
@@ -126,6 +152,9 @@ public sealed class ExplorerLocations
         ShowStatusMessages = ShowStatusMessages,
         LiveRefreshEnabled = LiveRefreshEnabled,
         IsPreviewVisible = IsPreviewVisible,
+        SavedSearches = (SavedSearches ?? new()).Where(search => search is { Name.Length: > 0, Query.Length: > 0 } && Path.IsPathFullyQualified(search.Folder ?? string.Empty)).ToList(),
+        ShowGitStatus = ShowGitStatus,
+        ShowFolderSizes = ShowFolderSizes,
         RestoreSession = RestoreSession,
         SessionTabs = (SessionTabs ?? new()).Where(tab => tab is not null).ToList(),
         SessionActiveTab = SessionActiveTab,

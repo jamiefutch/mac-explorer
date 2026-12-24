@@ -125,12 +125,14 @@
       </ScrollViewer>
       <Border Grid.Column="1" BorderBrush="{DynamicResource ExplorerBorderBrush}" BorderThickness="1" CornerRadius="4"
               Background="{DynamicResource ExplorerSurfaceBrush}">
-        <Grid ColumnDefinitions="Auto,*,Auto">
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto">
           <Path Classes="icon" Data="{StaticResource IconSearch}" Fill="{DynamicResource ExplorerMutedBrush}" Margin="10,0,2,0" />
           <TextBox x:Name="SearchTextBox" Grid.Column="1" Classes="search" Text="{Binding ActiveBrowser.SearchQuery, Mode=TwoWay}"
                    PlaceholderText="Search this folder" KeyDown="OnSearchKeyDown"
                    ToolTip.Tip="{x:Static controls:ExplorerUiHints.Search}" AutomationProperties.Name="Search this folder" />
-          <Button Grid.Column="2" Classes="nav" Command="{Binding ActiveBrowser.CancelSearchCommand}"
+          <Button x:Name="SaveSearchButton" Grid.Column="2" Classes="nav" Command="{Binding SaveSearchCommand}" Content="Save" FontSize="12"
+                  IsVisible="{Binding ActiveBrowser.CanCancelSearch}" ToolTip.Tip="Save this search in Quick Access" AutomationProperties.Name="Save search" />
+          <Button Grid.Column="3" Classes="nav" Command="{Binding ActiveBrowser.CancelSearchCommand}"
                   IsVisible="{Binding ActiveBrowser.CanCancelSearch}" ToolTip.Tip="Cancel search" AutomationProperties.Name="Cancel search">
             <Path Classes="icon" Data="{StaticResource IconCancel}" Width="14" Height="14" />
           </Button>
@@ -191,7 +193,7 @@
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:SidebarItem">
                 <Grid ColumnDefinitions="18,*" VerticalAlignment="Center" AutomationProperties.Name="{Binding Name}">
-                  <Path Classes="icon sidebarIcon" Data="{Binding Name, Converter={StaticResource SidebarIcon}}" />
+                  <Path Classes="icon sidebarIcon" Data="{Binding ., Converter={StaticResource SidebarIcon}}" />
                   <TextBlock Grid.Column="1" Text="{Binding Name}" Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </Grid>
               </DataTemplate>

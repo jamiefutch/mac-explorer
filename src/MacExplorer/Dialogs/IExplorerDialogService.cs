@@ -15,6 +15,8 @@ public interface IExplorerDialogService
     Task<string?> PickApplicationAsync();
     /// <summary>Choose from known folders by typing part of a path.</summary>
     Task<string?> PickFolderAsync(IReadOnlyList<string> folders, Action clearRecent);
+    /// <summary>Returns a folder the user chose to open, if any.</summary>
+    Task<string?> ShowDiskUsageAsync(string folder);
     Task<bool> ConfirmPermanentDeleteAsync(IReadOnlyList<string> paths);
     /// <summary>Ask what to do with an item that already exists. Null keeps both.</summary>
     Task<PasteConflictDecision?> ResolveConflictAsync(PasteConflict conflict, CancellationToken cancellationToken);
