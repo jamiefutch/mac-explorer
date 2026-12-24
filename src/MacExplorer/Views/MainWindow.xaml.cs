@@ -422,6 +422,7 @@ public partial class MainWindow : Window
         if (action == ExplorerAction.FocusSearch) { FocusSearchBox(); return; }
         if (action == ExplorerAction.ToggleHiddenFiles) { vm.ToggleShowDotFilesCommand.Execute(null); return; }
         if (action == ExplorerAction.ToggleStatusMessages) { vm.ToggleShowStatusMessagesCommand.Execute(null); return; }
+        if (action == ExplorerAction.FocusQuickAccess) { FocusQuickAccess(); return; }
         if (action == ExplorerAction.ToggleQuickAccess) { ToggleQuickAccessFocus(); return; }
         if (action == ExplorerAction.NewTab) { await ExplorerShortcuts.ExecuteAsync(vm.NewTabCommand); return; }
         if (action == ExplorerAction.CloseTab)
@@ -537,8 +538,21 @@ public partial class MainWindow : Window
             FocusActivePane();
             return;
         }
+        FocusQuickAccess();
+    }
+
+    private void FocusQuickAccess()
+    {
+        if (this.FindControl<ListBox>("SidebarList") is not { } sidebar) return;
+        // Selection is chrome state: choosing a landing item never navigates.
+        if (sidebar.SelectedIndex < 0 && sidebar.ItemCount > 0) sidebar.SelectedIndex = 0;
+        var index = sidebar.SelectedIndex;
+        if (index >= 0)
+        {
+            sidebar.ScrollIntoView(index);
+            if (sidebar.ContainerFromIndex(index)?.Focus() == true) return;
+        }
         sidebar.Focus();
-        if (sidebar.SelectedItem is { } selected) sidebar.ScrollIntoView(selected);
     }
     private void FocusActivePane()
     {
@@ -614,6 +628,7 @@ public partial class MainWindow : Window
         _liveRefreshMenu = MenuItem("Live Refresh", () => { ViewModel?.ToggleLiveRefresh(); return Task.CompletedTask; });
         _liveRefreshMenu.ToggleType = MenuItemToggleType.CheckBox;
         view.Items.Add(_liveRefreshMenu);
+        view.Items.Add(ActionMenu("Focus Quick Access", ExplorerAction.FocusQuickAccess));
         view.Items.Add(ActionMenu("Toggle Quick Access", ExplorerAction.ToggleQuickAccess));
         view.Items.Add(ActionMenu("Clear Messages", ExplorerAction.ClearMessages));
         view.Items.Add(ActionMenu("Refresh", ExplorerAction.Refresh));
