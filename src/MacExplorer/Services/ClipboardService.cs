@@ -101,7 +101,8 @@ public class ClipboardService : IClipboardService
     }
 
     public async Task<PasteResult> PasteAsync(string destinationPath, CancellationToken cancellationToken = default,
-        IProgress<PasteProgressEventArgs>? progress = null)
+        IProgress<PasteProgressEventArgs>? progress = null,
+        PasteConflictResolver? resolveConflict = null)
     {
         try { await _pasteGate.WaitAsync(cancellationToken); }
         catch (OperationCanceledException) { return new PasteResult(Array.Empty<PasteItemResult>(), true); }
@@ -117,14 +118,18 @@ public class ClipboardService : IClipboardService
                 if (!Directory.Exists(destination)) throw new DirectoryNotFoundException(destination);
                 var canonicalDestination = PathSafety.Canonical(destination);
                 var results = new List<PasteItemResult>();
+                var conflicts = new PasteConflictSession(resolveConflict);
+                var stopped = false;
                 for (var index = 0; index < paths.Length; index++)
                 {
                     var source = paths[index];
                     var actual = Path.Combine(destination, Path.GetFileName(source));
                     var status = PasteItemStatus.Failed;
                     string? error = null;
+                    string? replacedTrashPath = null;
                     try
                     {
+                        if (stopped) throw new OperationCanceledException();
                         cancellationToken.ThrowIfCancellationRequested();
                         if (!Path.Exists(source) && !File.Exists(source) && !Directory.Exists(source)) throw new FileNotFoundException("Clipboard item no longer exists.", source);
                         var canonicalSource = PathSafety.Canonical(source);
@@ -138,13 +143,12 @@ public class ClipboardService : IClipboardService
                         }
                         else
                         {
-                            PathSafety.EnsureNotRoot(source);
-                            PathSafety.EnsureOutside(source, destination);
-                            actual = UniquePath(destination, Path.GetFileName(source), Directory.Exists(source));
-                            if (operation == ClipboardOperation.Cut) await _fileSystemService.MoveAsync(source, actual);
-                            else await _fileSystemService.CopyAsync(source, actual);
-                            status = PasteItemStatus.Succeeded;
-                            if (operation == ClipboardOperation.Cut)
+                            var transfer = await FileTransfer.ExecuteAsync(_fileSystemService, source, destination,
+                                operation != ClipboardOperation.Cut, conflicts, paths.Length - index, cancellationToken);
+                            status = transfer.DestinationPath is null ? PasteItemStatus.Skipped : PasteItemStatus.Succeeded;
+                            actual = transfer.DestinationPath ?? actual;
+                            replacedTrashPath = transfer.ReplacedTrashPath;
+                            if (operation == ClipboardOperation.Cut && status == PasteItemStatus.Succeeded)
                             {
                                 lock (_gate)
                                 {
@@ -160,13 +164,13 @@ public class ClipboardService : IClipboardService
                             }
                         }
                     }
-                    catch (OperationCanceledException) { status = PasteItemStatus.Cancelled; }
+                    catch (OperationCanceledException) { stopped = true; status = PasteItemStatus.Cancelled; }
                     catch (Exception ex) { error = ex.Message; }
-                    results.Add(new PasteItemResult { SourcePath = source, DestinationPath = actual, Operation = operation, Status = status, Error = error });
+                    results.Add(new PasteItemResult { SourcePath = source, DestinationPath = actual, Operation = operation, Status = status, Error = error, ReplacedTrashPath = replacedTrashPath });
                     try { progress?.Report(new PasteProgressEventArgs(operation, source, index + 1, paths.Length)); }
                     catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Paste progress observer failed: {ex}"); }
                 }
-                return new PasteResult(results, cancellationToken.IsCancellationRequested);
+                return new PasteResult(results, stopped || cancellationToken.IsCancellationRequested);
             });
             string? clipboardSyncError = null;
             if (clipboardChanged)
@@ -243,16 +247,6 @@ public class ClipboardService : IClipboardService
             catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Clipboard observer failed: {ex}"); }
         }
 
-    }
-
-    private static string UniquePath(string parent, string name, bool directory)
-    {
-        var candidate = Path.Combine(parent, name);
-        var stem = directory ? name : Path.GetFileNameWithoutExtension(name);
-        var extension = directory ? string.Empty : Path.GetExtension(name);
-        for (var i = 1; Path.Exists(candidate) || File.Exists(candidate) || Directory.Exists(candidate); i++)
-            candidate = Path.Combine(parent, $"{stem} {i}{extension}");
-        return candidate;
     }
 
     private static bool PathsEqual(IReadOnlyCollection<string> left, IReadOnlyCollection<string> right) =>

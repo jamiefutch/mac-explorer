@@ -53,6 +53,11 @@ public interface IFileSystemService
     Task CreateFolderAsync(string parentPath, string folderName);
 
     /// <summary>
+    /// Create an empty file; fails if anything already exists at the path
+    /// </summary>
+    Task CreateFileAsync(string path);
+
+    /// <summary>
     /// Check if a path exists
     /// </summary>
     Task<bool> ExistsAsync(string path);

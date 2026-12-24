@@ -357,6 +357,12 @@ public class FileSystemService : IFileSystemService
         }
     });
 
+    public Task CreateFileAsync(string path) => Task.Run(() =>
+    {
+        path = PathSafety.FullPath(path);
+        using var _ = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+    });
+
     public Task RenameAsync(string path, string newName)
     {
         path = PathSafety.FullPath(path);

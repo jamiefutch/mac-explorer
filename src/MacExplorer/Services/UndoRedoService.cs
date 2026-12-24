@@ -11,8 +11,9 @@ namespace MacExplorer.Services;
 public class UndoRedoService : IUndoRedoService
 {
     private readonly IFileSystemService _fileSystemService;
-    private readonly Stack<UndoableOperation> _undoStack = new();
-    private readonly Stack<UndoableOperation> _redoStack = new();
+    // The newest group is last. A group is undone and redone as one step.
+    private readonly List<UndoableOperation[]> _undoGroups = new();
+    private readonly List<UndoableOperation[]> _redoGroups = new();
     private readonly SemaphoreSlim _operationGate = new(1, 1);
     private readonly object _stateGate = new();
     private const int MaxHistorySize = 100;
@@ -21,20 +22,27 @@ public class UndoRedoService : IUndoRedoService
         _fileSystemService = fileSystemService ?? throw new ArgumentNullException(nameof(fileSystemService));
 
     public event EventHandler<FileOperationCompletedEventArgs>? OperationApplied;
-    public bool CanUndo { get { lock (_stateGate) return _undoStack.Count > 0; } }
-    public bool CanRedo { get { lock (_stateGate) return _redoStack.Count > 0; } }
+    public bool CanUndo { get { lock (_stateGate) return _undoGroups.Count > 0; } }
+    public bool CanRedo { get { lock (_stateGate) return _redoGroups.Count > 0; } }
 
-    public async Task RecordOperationAsync(UndoableOperation operation)
+    public Task RecordOperationAsync(UndoableOperation operation)
     {
         ArgumentNullException.ThrowIfNull(operation);
+        return RecordOperationsAsync(new[] { operation });
+    }
+
+    public async Task RecordOperationsAsync(IReadOnlyCollection<UndoableOperation> operations)
+    {
+        ArgumentNullException.ThrowIfNull(operations);
+        if (operations.Count == 0) return;
         await _operationGate.WaitAsync();
         try
         {
             lock (_stateGate)
             {
-                _undoStack.Push(operation);
-                while (_undoStack.Count > MaxHistorySize) _undoStack.Pop();
-                _redoStack.Clear();
+                _undoGroups.Add(operations.ToArray());
+                if (_undoGroups.Count > MaxHistorySize) _undoGroups.RemoveRange(0, _undoGroups.Count - MaxHistorySize);
+                _redoGroups.Clear();
             }
         }
         finally { _operationGate.Release(); }
@@ -44,42 +52,51 @@ public class UndoRedoService : IUndoRedoService
     public Task<bool> CanUndoAsync() => Task.FromResult(CanUndo);
     public Task<bool> CanRedoAsync() => Task.FromResult(CanRedo);
 
-    public async Task UndoAsync()
-    {
-        await _operationGate.WaitAsync();
-        UndoableOperation? operation;
-        try
-        {
-            lock (_stateGate) operation = _undoStack.Count == 0 ? null : _undoStack.Peek();
-            if (operation is null) return;
-            await ExecuteUndoOperation(operation);
-            lock (_stateGate)
-            {
-                _undoStack.Pop();
-                _redoStack.Push(operation);
-            }
-        }
-        finally { _operationGate.Release(); }
-        if (operation is not null) NotifyApplied(operation);
-    }
+    public Task UndoAsync() => ApplyAsync(_undoGroups, _redoGroups, ExecuteUndoOperation, newestFirst: true);
 
-    public async Task RedoAsync()
+    public Task RedoAsync() => ApplyAsync(_redoGroups, _undoGroups, ExecuteRedoOperation, newestFirst: false);
+
+    /// <summary>
+    /// Applies the latest group. If a step fails, the steps already applied move to the other
+    /// history and the rest stay put, so both histories keep describing what is on disk.
+    /// </summary>
+    private async Task ApplyAsync(List<UndoableOperation[]> from, List<UndoableOperation[]> to,
+        Func<UndoableOperation, Task> execute, bool newestFirst)
     {
+        var applied = new List<UndoableOperation>();
         await _operationGate.WaitAsync();
-        UndoableOperation? operation;
         try
         {
-            lock (_stateGate) operation = _redoStack.Count == 0 ? null : _redoStack.Peek();
-            if (operation is null) return;
-            await ExecuteRedoOperation(operation);
-            lock (_stateGate)
+            UndoableOperation[]? group;
+            lock (_stateGate) group = from.Count == 0 ? null : from[^1];
+            if (group is null) return;
+            try
             {
-                _redoStack.Pop();
-                _undoStack.Push(operation);
+                foreach (var operation in newestFirst ? group.Reverse() : group)
+                {
+                    await execute(operation);
+                    applied.Add(operation);
+                }
+            }
+            finally
+            {
+                lock (_stateGate)
+                {
+                    var done = group.Where(applied.Contains).ToArray();
+                    var remaining = group.Except(done).ToArray();
+                    if (done.Length > 0)
+                    {
+                        if (remaining.Length > 0) from[^1] = remaining; else from.RemoveAt(from.Count - 1);
+                        to.Add(done);
+                    }
+                }
             }
         }
-        finally { _operationGate.Release(); }
-        if (operation is not null) NotifyApplied(operation);
+        finally
+        {
+            _operationGate.Release();
+            if (applied.Count > 0) NotifyApplied(applied);
+        }
     }
 
     public async Task ClearHistoryAsync()
@@ -89,8 +106,8 @@ public class UndoRedoService : IUndoRedoService
         {
             lock (_stateGate)
             {
-                _undoStack.Clear();
-                _redoStack.Clear();
+                _undoGroups.Clear();
+                _redoGroups.Clear();
             }
         }
         finally { _operationGate.Release(); }
@@ -102,8 +119,11 @@ public class UndoRedoService : IUndoRedoService
         switch (operation.OperationType.ToLowerInvariant())
         {
             case "copy":
+            case "createfolder":
+            case "createfile":
+                // The item may hold work added since it was created, so it is only ever moved to Trash.
                 if (Directory.Exists(operation.DestinationPath) || File.Exists(operation.DestinationPath))
-                    await _fileSystemService.DeleteAsync(operation.DestinationPath, permanently: true);
+                    operation.TrashedPath = await _fileSystemService.MoveToTrashAsync(operation.DestinationPath);
                 break;
             case "move":
                 await _fileSystemService.MoveAsync(operation.DestinationPath, operation.SourcePath);
@@ -114,10 +134,6 @@ public class UndoRedoService : IUndoRedoService
             case "rename":
                 await _fileSystemService.RenameAsync(operation.DestinationPath, Path.GetFileName(operation.SourcePath));
                 break;
-            case "createfolder":
-                if (Directory.Exists(operation.DestinationPath))
-                    await _fileSystemService.DeleteAsync(operation.DestinationPath, permanently: true);
-                break;
             default:
                 throw new NotSupportedException($"Undo is not supported for operation '{operation.OperationType}'.");
         }
@@ -125,6 +141,15 @@ public class UndoRedoService : IUndoRedoService
 
     private async Task ExecuteRedoOperation(UndoableOperation operation)
     {
+        if (operation.TrashedPath is { } trashed)
+        {
+            operation.TrashedPath = null;
+            if (Directory.Exists(trashed) || File.Exists(trashed))
+            {
+                await _fileSystemService.MoveAsync(trashed, operation.DestinationPath);
+                return;
+            }
+        }
         switch (operation.OperationType.ToLowerInvariant())
         {
             case "copy":
@@ -145,14 +170,17 @@ public class UndoRedoService : IUndoRedoService
                     Path.GetDirectoryName(operation.DestinationPath) ?? string.Empty,
                     Path.GetFileName(operation.DestinationPath));
                 break;
+            case "createfile":
+                await _fileSystemService.CreateFileAsync(operation.DestinationPath);
+                break;
             default:
                 throw new NotSupportedException($"Redo is not supported for operation '{operation.OperationType}'.");
         }
     }
 
-    private void NotifyApplied(UndoableOperation operation)
+    private void NotifyApplied(IEnumerable<UndoableOperation> operations)
     {
-        var directories = new[] { operation.SourcePath, operation.DestinationPath }
+        var directories = operations.SelectMany(operation => new[] { operation.SourcePath, operation.DestinationPath })
             .Where(path => !string.IsNullOrWhiteSpace(path))
             .Select(path => Path.GetDirectoryName(path)!)
             .Where(path => !string.IsNullOrWhiteSpace(path))

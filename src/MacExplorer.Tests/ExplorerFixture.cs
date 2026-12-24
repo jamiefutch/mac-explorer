@@ -38,7 +38,7 @@ internal sealed class ExplorerFixture
             .Returns((IEnumerable<string> paths) => SetClipboard(paths, ClipboardOperation.Cut));
         Clipboard.Setup(x => x.ClearAsync()).Returns(() => SetClipboard(Array.Empty<string>(), null));
         Clipboard.Setup(x => x.PasteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(),
-                It.IsAny<IProgress<PasteProgressEventArgs>?>()))
+                It.IsAny<IProgress<PasteProgressEventArgs>?>(), It.IsAny<PasteConflictResolver?>()))
             .ReturnsAsync(new PasteResult(Array.Empty<PasteItemResult>()));
         Search.Setup(x => x.SearchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Array.Empty<object>());

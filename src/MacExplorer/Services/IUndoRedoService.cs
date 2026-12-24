@@ -21,6 +21,11 @@ public interface IUndoRedoService
     Task RecordOperationAsync(UndoableOperation operation);
 
     /// <summary>
+    /// Record several operations, in the order they happened, that undo and redo as one step
+    /// </summary>
+    Task RecordOperationsAsync(IReadOnlyCollection<UndoableOperation> operations);
+
+    /// <summary>
     /// Check if undo is available
     /// </summary>
     Task<bool> CanUndoAsync();
@@ -51,6 +56,8 @@ public class UndoableOperation
     public string OperationType { get; set; } = string.Empty;
     public string SourcePath { get; set; } = string.Empty;
     public string DestinationPath { get; set; } = string.Empty;
+    /// <summary>Where undo put a created item, so redo can bring back the same one.</summary>
+    public string? TrashedPath { get; set; }
     public DateTime Timestamp { get; set; }
     public Dictionary<string, object> Metadata { get; set; } = new Dictionary<string, object>();
 }

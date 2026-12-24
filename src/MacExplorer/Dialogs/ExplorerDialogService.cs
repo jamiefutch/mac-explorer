@@ -123,6 +123,52 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         return await dialog.ShowDialog<bool>(_owner);
     }
 
+    public async Task<PasteConflictDecision?> ResolveConflictAsync(PasteConflict conflict, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var dialog = Create("Item already exists");
+        dialog.Width = 520;
+        var applyToAll = new CheckBox { Content = "Apply to all remaining conflicts", IsVisible = conflict.RemainingCount > 1 };
+        Button Choice(string label, PasteConflictAction action)
+        {
+            var button = new Button { Content = label, MinWidth = 88, IsDefault = action == PasteConflictAction.KeepBoth };
+            button.Click += (_, _) => dialog.Close(new PasteConflictDecision(action, applyToAll.IsChecked == true));
+            return button;
+        }
+        var cancel = Choice("Cancel", PasteConflictAction.Cancel);
+        var keep = Choice("Keep both", PasteConflictAction.KeepBoth);
+        keep.Classes.Add("primary");
+        dialog.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape) return;
+            e.Handled = true;
+            dialog.Close(new PasteConflictDecision(PasteConflictAction.Cancel));
+        };
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(20), Spacing = 16,
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = $"“{Path.GetFileName(conflict.DestinationPath)}” already exists in "
+                        + $"“{Path.GetFileName(Path.GetDirectoryName(conflict.DestinationPath))}”.\n\nReplace moves the existing item to Trash.",
+                    TextWrapping = Avalonia.Media.TextWrapping.Wrap
+                },
+                applyToAll,
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8,
+                    Children = { cancel, Choice("Skip", PasteConflictAction.Skip), Choice("Replace", PasteConflictAction.Replace), keep }
+                }
+            }
+        };
+        dialog.Opened += (_, _) => keep.Focus();
+        // Cancelling the operation elsewhere, or closing the window, cancels rather than guessing.
+        using var registration = cancellationToken.Register(() => Dispatcher.UIThread.Post(() => dialog.Close()));
+        return await dialog.ShowDialog<PasteConflictDecision?>(_owner) ?? new PasteConflictDecision(PasteConflictAction.Cancel);
+    }
+
     public async Task ShowPropertiesAsync(string path)
     {
         var fullPath = Path.GetFullPath(path);

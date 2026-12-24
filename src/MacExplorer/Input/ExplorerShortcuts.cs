@@ -13,6 +13,7 @@ public enum ExplorerAction
     SelectAll, Rename, NewFolder, Open, Delete, PermanentDelete, Undo, Redo,
     NewTab, CloseTab, NextTab, PreviousTab, NewWindow, Properties, ContextMenu,
     ToggleHiddenFiles, ToggleStatusMessages, ClearMessages, ToggleQuickAccess,
+    CopyToOtherPane, MoveToOtherPane,
     MinimizeWindow, ToggleFullScreen, CycleWindows,
     FillWindow, CenterWindow, ReturnWindowSize,
     TileLeft, TileRight, TileTop, TileBottom,
@@ -45,6 +46,8 @@ public static class ExplorerShortcuts
         ["ToggleHiddenFiles"] = IsMacOS ? "⌘⇧." : "Ctrl+H",
         ["ToggleStatusMessages"] = IsMacOS ? "⌘⇧M" : "Ctrl+Shift+M",
         ["ToggleQuickAccess"] = IsMacOS ? "⌘⇧E" : "Ctrl+Shift+E",
+        ["CopyToOtherPane"] = IsMacOS ? "⌘⇧C" : "Ctrl+Shift+C",
+        ["MoveToOtherPane"] = IsMacOS ? "⌘⇧X" : "Ctrl+Shift+X",
         ["ClearMessages"] = "Esc",
         ["MinimizeWindow"] = IsMacOS ? "⌘M" : string.Empty,
         ["ToggleFullScreen"] = IsMacOS ? "⌃⌘F" : "F11",
@@ -105,6 +108,8 @@ public static class ExplorerShortcuts
                 : new KeyGesture(Key.H, KeyModifiers.Control),
             ExplorerAction.ToggleStatusMessages => new KeyGesture(Key.M, PrimaryModifiers | KeyModifiers.Shift),
             ExplorerAction.ToggleQuickAccess => new KeyGesture(Key.E, PrimaryModifiers | KeyModifiers.Shift),
+            ExplorerAction.CopyToOtherPane => new KeyGesture(Key.C, primary | KeyModifiers.Shift),
+            ExplorerAction.MoveToOtherPane => new KeyGesture(Key.X, primary | KeyModifiers.Shift),
             ExplorerAction.ClearMessages => new KeyGesture(Key.Escape),
             ExplorerAction.MinimizeWindow => IsMacOS ? new KeyGesture(Key.M, KeyModifiers.Meta) : null,
             ExplorerAction.ToggleFullScreen => IsMacOS
@@ -172,6 +177,8 @@ public static class ExplorerShortcuts
                 Key.OemPeriod or Key.Decimal when IsMacOS => ExplorerAction.ToggleHiddenFiles,
                 Key.M => ExplorerAction.ToggleStatusMessages,
                 Key.E => ExplorerAction.ToggleQuickAccess,
+                Key.C => ExplorerAction.CopyToOtherPane,
+                Key.X => ExplorerAction.MoveToOtherPane,
                 _ => null
             };
             if (mapped is { } value) { action = value; return true; }

@@ -379,6 +379,8 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             if (args.PropertyName == nameof(FileBrowserViewModel.IsBusy))
                 OnPropertyChanged(nameof(HasBusyTab));
+            if (browser == OtherBrowser && args.PropertyName is nameof(FileBrowserViewModel.IsBusy) or nameof(FileBrowserViewModel.CurrentPath))
+                UpdateCommands();
             if (browser != ActiveBrowser) return;
             if (args.PropertyName == nameof(FileBrowserViewModel.CurrentPath)) SynchronizeChrome();
             if (args.PropertyName == nameof(FileBrowserViewModel.SelectedItems)) OnPropertyChanged(nameof(SelectedFiles));
@@ -502,6 +504,7 @@ public partial class MainWindowViewModel : ViewModelBase
         OnPropertyChanged(nameof(FolderColumns));
         OnPropertyChanged(nameof(IsRightActive));
         OnPropertyChanged(nameof(IsLeftActive));
+        UpdateCommands();
         PersistUiSettings();
     }
 
@@ -635,7 +638,24 @@ public partial class MainWindowViewModel : ViewModelBase
         DeleteCommand.NotifyCanExecuteChanged();
         PermanentlyDeleteCommand.NotifyCanExecuteChanged();
         PropertiesCommand.NotifyCanExecuteChanged();
+        CopyToOtherPaneCommand.NotifyCanExecuteChanged();
+        MoveToOtherPaneCommand.NotifyCanExecuteChanged();
     }
+
+    private FileBrowserViewModel OtherBrowser => IsLeftActive ? RightBrowser : LeftBrowser;
+    public bool CanTransferToOtherPane => IsDualPaneVisible && !_dialogBusy && ActiveBrowser.CanOperateOnSelection
+        && !OtherBrowser.IsBusy && !string.IsNullOrWhiteSpace(OtherBrowser.CurrentPath)
+        && !PathSafety.Comparer.Equals(OtherBrowser.CurrentPath, ActiveBrowser.CurrentPath);
+
+    [RelayCommand(CanExecute = nameof(CanTransferToOtherPane))]
+    private Task CopyToOtherPaneAsync() => TransferToOtherPaneAsync(copy: true);
+
+    [RelayCommand(CanExecute = nameof(CanTransferToOtherPane))]
+    private Task MoveToOtherPaneAsync() => TransferToOtherPaneAsync(copy: false);
+
+    // The other pane refreshes through FileOperationCompleted, like after any transfer.
+    private Task TransferToOtherPaneAsync(bool copy) => ActiveBrowser.TransferPathsAsync(
+        ActiveBrowser.SelectedItems.Select(item => item.Path).ToArray(), OtherBrowser.CurrentPath, copy);
 
     [RelayCommand(CanExecute = nameof(CanOpen))]
     private async Task OpenAsync()
