@@ -1068,14 +1068,4 @@ public partial class FolderPaneView : UserControl
         item.Bind(Avalonia.Controls.MenuItem.CommandProperty, new Binding(command) { Source = browser });
         return item;
     }
-
-    private sealed class FolderNameComparer : IComparer
-    {
-        public int Compare(object? x, object? y)
-        {
-            if (x is not FileSystemObject left || y is not FileSystemObject right) return 0;
-            var foldersFirst = right.IsFolder.CompareTo(left.IsFolder);
-            return foldersFirst != 0 ? foldersFirst : StringComparer.CurrentCultureIgnoreCase.Compare(left.Name, right.Name);
-        }
-    }
 }

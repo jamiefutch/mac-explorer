@@ -32,16 +32,50 @@ public sealed class GitStatusService : IGitStatusService
     public async Task<GitFolderStatus?> GetStatusAsync(string folder, CancellationToken cancellationToken)
     {
         if (s_git is null || await Task.Run(() => FindRoot(folder), cancellationToken) is not { } root) return null;
-        var info = new ProcessStartInfo(s_git)
+        // Merely opening a folder must never run a command that a downloaded repository names in its own configuration.
+        var filters = await RunAsync(root, Array.Empty<string>(), cancellationToken,
+            "config", "--show-scope", "--includes", "--name-only", "-z", "--get-regexp", @"^filter\.");
+        var output = filters is null ? null : await RunAsync(root, RepositoryFilters(filters), cancellationToken,
+            "status", "--porcelain=v1", "-z", "--branch",
+            "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=all", "--", folder);
+        return output is null ? null : Parse(output, root, folder);
+    }
+
+    /// <summary>Filters the repository defines itself; those from the user's or system's configuration are trusted.</summary>
+    internal static string[] RepositoryFilters(string output)
+    {
+        var fields = output.Split('\0');
+        var filters = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i + 1 < fields.Length; i += 2)
+            if (fields[i] is not ("system" or "global")) filters.Add(fields[i + 1][..fields[i + 1].LastIndexOf('.')]);
+        return filters.ToArray();
+    }
+
+    /// <summary>Returns the output, or null when Git is missing or reports a failure.</summary>
+    private static async Task<string?> RunAsync(string root, IReadOnlyList<string> disabledFilters,
+        CancellationToken cancellationToken, params string[] arguments)
+    {
+        var info = new ProcessStartInfo(s_git!, arguments)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = System.Text.Encoding.UTF8, WorkingDirectory = root
         };
-        // Reading status must not take locks, and must not start a monitor named by the repository's own configuration.
+        // Settings meant for the shell that started this app describe some other repository.
+        foreach (var name in info.Environment.Keys.Where(name => name.StartsWith("GIT_", StringComparison.Ordinal)).ToArray())
+            info.Environment.Remove(name);
         info.Environment["GIT_OPTIONAL_LOCKS"] = "0";
-        foreach (var argument in new[] { "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--branch",
-            "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=all", "--", folder })
-            info.ArgumentList.Add(argument);
+        // Folders can be called "[id]" or "*".
+        info.Environment["GIT_LITERAL_PATHSPECS"] = "1";
+        // Status never needs the network; a partial clone would otherwise fetch with the repository's own commands.
+        info.Environment["GIT_NO_LAZY_FETCH"] = "1";
+        info.Environment["GIT_ALLOW_PROTOCOL"] = "none";
+        // Set through the environment because "-c name=value" cannot express a name containing "=".
+        var overrides = disabledFilters.SelectMany(filter => new[]
+            { (filter + ".clean", ""), (filter + ".process", ""), (filter + ".required", "false") })
+            .Append(("core.fsmonitor", "false")).ToArray();
+        info.Environment["GIT_CONFIG_COUNT"] = overrides.Length.ToString();
+        for (var i = 0; i < overrides.Length; i++)
+            (info.Environment[$"GIT_CONFIG_KEY_{i}"], info.Environment[$"GIT_CONFIG_VALUE_{i}"]) = overrides[i];
         Process process;
         try { process = Process.Start(info)!; }
         catch (System.ComponentModel.Win32Exception) { return null; }
@@ -53,7 +87,8 @@ public sealed class GitStatusService : IGitStatusService
                 var output = await process.StandardOutput.ReadToEndAsync(cancellationToken);
                 await errors;
                 await process.WaitForExitAsync(cancellationToken);
-                return process.ExitCode == 0 ? Parse(output, root, folder) : null;
+                // "git config" exits with 1 when nothing matches.
+                return process.ExitCode == 0 ? output : arguments[0] == "config" && process.ExitCode == 1 ? string.Empty : null;
             }
             catch (OperationCanceledException)
             {

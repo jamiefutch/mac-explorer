@@ -18,6 +18,10 @@ public sealed record DiskUsage(IReadOnlyList<DiskUsageEntry> Entries, long Total
 /// <summary>Adds up file lengths. Symbolic links are counted as nothing and never followed.</summary>
 public static class FolderSizeService
 {
+    // Other disks, devices, or a second view of the same files. Counted only when measured directly.
+    private static readonly HashSet<string> s_separate = new(StringComparer.Ordinal)
+        { "/System/Volumes", "/Volumes", "/dev", "/proc", "/sys" };
+
     public static Task<FolderSize> MeasureAsync(string folder, CancellationToken cancellationToken) =>
         Task.Run(() => Measure(folder, cancellationToken), cancellationToken);
 
@@ -64,5 +68,6 @@ public static class FolderSizeService
             new EnumerationOptions { IgnoreInaccessible = false, AttributesToSkip = 0 })
         {
             ShouldIncludePredicate = (ref System.IO.Enumeration.FileSystemEntry entry) => (entry.Attributes & FileAttributes.ReparsePoint) == 0
+                && !(entry.IsDirectory && entry.Directory.Length <= 7 && s_separate.Contains(entry.ToFullPath()))
         };
 }

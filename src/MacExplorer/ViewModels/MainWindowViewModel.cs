@@ -35,6 +35,8 @@ public partial class MainWindowViewModel : ViewModelBase
     private string? _initialRightPathOverride;
     private bool _suppressUiPersist;
     private bool _canRestoreSession = true;
+    private bool _restoringSession;
+    private static readonly TimeSpan FolderCheckTimeout = TimeSpan.FromSeconds(3);
 
     [ObservableProperty] private string _title = "Mac Explorer";
     [ObservableProperty] private int _viewModeIndex;
@@ -156,7 +158,12 @@ public partial class MainWindowViewModel : ViewModelBase
         _initialized = true;
         try
         {
-            if (string.IsNullOrWhiteSpace(LeftBrowser.CurrentPath)) await RestoreTabsAsync();
+            if (string.IsNullOrWhiteSpace(LeftBrowser.CurrentPath))
+            {
+                _restoringSession = true;
+                try { await RestoreTabsAsync(); }
+                finally { _restoringSession = false; }
+            }
             if (string.IsNullOrWhiteSpace(LeftBrowser.CurrentPath))
                 await LeftBrowser.NavigateToAsync(_initialPathOverride ?? _locations.InitialLeftPath);
             if (IsDualPaneVisible) await InitializeRightAsync();
@@ -168,18 +175,26 @@ public partial class MainWindowViewModel : ViewModelBase
     private async Task RestoreTabsAsync()
     {
         if (!_canRestoreSession || !_locations.RestoreSession || _initialPathOverride is not null) return;
-        // Checking a disconnected network folder can take a while.
-        static Task<bool> ExistsAsync(string path) => Task.Run(() => !string.IsNullOrWhiteSpace(path) && Directory.Exists(path));
+        // A disconnected network folder can take minutes to answer; launching must not wait for it.
+        static async Task<bool> ExistsAsync(string path)
+        {
+            try { return await Task.Run(() => !string.IsNullOrWhiteSpace(path) && Directory.Exists(path)).WaitAsync(FolderCheckTimeout); }
+            catch (TimeoutException) { return false; }
+        }
         var saved = _locations.SessionTabs.ToArray();
         ExplorerTabViewModel? active = null;
         var first = true;
+        // Checked together, so several unreachable folders cost one timeout rather than one each.
+        var exists = await Task.WhenAll(saved.SelectMany(tab => new[] { tab.LeftPath, tab.RightPath }).Select(ExistsAsync));
         for (var index = 0; index < saved.Length; index++)
         {
-            if (!await ExistsAsync(saved[index].LeftPath)) continue;
+            var (hasLeft, hasRight) = (exists[index * 2], exists[index * 2 + 1]);
+            // Losing one side of a dual-pane tab should not lose the other.
+            if (!hasLeft && !(hasRight && IsDualPaneVisible)) continue;
             var tab = first ? ActiveTab : AddTab();
             if (tab is null) break;
-            await tab.LeftBrowser.NavigateToAsync(saved[index].LeftPath);
-            if (await ExistsAsync(saved[index].RightPath)) await tab.RightBrowser.NavigateToAsync(saved[index].RightPath);
+            await tab.LeftBrowser.NavigateToAsync(hasLeft ? saved[index].LeftPath : _locations.InitialLeftPath);
+            if (hasRight) await tab.RightBrowser.NavigateToAsync(saved[index].RightPath);
             if (string.IsNullOrWhiteSpace(tab.LeftBrowser.CurrentPath))
             {
                 if (!first) RemoveTab(tab);
@@ -194,6 +209,8 @@ public partial class MainWindowViewModel : ViewModelBase
     /// <summary>Remember this window's tabs. When several windows close, the last one is restored.</summary>
     public void SaveSession()
     {
+        // Closing during a restore would replace the saved tabs with the few opened so far.
+        if (_restoringSession) return;
         var tabs = Tabs.Where(tab => !string.IsNullOrWhiteSpace(tab.LeftBrowser.CurrentPath)).ToList();
         if (tabs.Count == 0) return;
         _locations.SessionTabs = tabs.Select(tab => new SessionTab
@@ -650,6 +667,10 @@ public partial class MainWindowViewModel : ViewModelBase
         return Task.WhenAll(Tabs.SelectMany(tab => new[] { tab.LeftBrowser, tab.RightBrowser }).Select(browser => browser.AnnotateAsync()));
     }
 
+    /// <summary>Called when the window regains focus: commits, checkouts and Finder tags change nothing the folder watcher sees.</summary>
+    public Task RefreshMarksAsync() => Task.WhenAll(LeftBrowser.RefreshMarksAsync(),
+        IsDualPaneVisible ? RightBrowser.RefreshMarksAsync() : Task.CompletedTask);
+
     /// <summary>Ranks what is inside the selected folder, or the current folder.</summary>
     [RelayCommand(CanExecute = nameof(CanOpenTerminal))]
     private Task DiskUsageAsync()
@@ -971,7 +992,7 @@ public partial class MainWindowViewModel : ViewModelBase
         var browser = ActiveBrowser;
         if (browser.SelectedItems.Count > 1)
         {
-            var paths = browser.SelectedItems.Select(item => item.Path).ToArray();
+            var paths = browser.SelectionInDisplayOrder().Select(item => item.Path).ToArray();
             await WithDialogAsync(browser, () => _dialogs!.BatchRenameAsync(paths, browser.RenameItemsAsync));
             return;
         }

@@ -114,7 +114,9 @@ public sealed class SearchQuery
     {
         if (value.Equals("folder", StringComparison.OrdinalIgnoreCase)) return (_, isDirectory) => isDirectory;
         if (value.Equals("file", StringComparison.OrdinalIgnoreCase)) return (_, isDirectory) => !isDirectory;
-        var extensions = s_types.TryGetValue(value, out var known) ? known : new[] { "." + value.TrimStart('.') };
+        // A named extension also finds bundles: on macOS an .app is a folder.
+        if (!s_types.TryGetValue(value, out var extensions))
+            return (name, _) => string.Equals(Path.GetExtension(name), "." + value.TrimStart('.'), StringComparison.OrdinalIgnoreCase);
         return (name, isDirectory) => !isDirectory && extensions.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase);
     }
 

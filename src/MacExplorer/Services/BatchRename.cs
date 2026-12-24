@@ -69,22 +69,25 @@ public static class BatchRename
         }
         try
         {
-            // When a new name is another item's current name (a → b, b → a), step aside first.
-            var pending = new List<(string Path, string Name)>();
-            foreach (var item in changes)
+            // Deepest folders first: search results can include a folder and something inside it.
+            foreach (var group in changes.GroupBy(item => Path.GetDirectoryName(item.Path)!, StringComparer.Ordinal)
+                         .OrderByDescending(group => group.Key.Count(c => c == Path.DirectorySeparatorChar)))
             {
-                var folder = Path.GetDirectoryName(item.Path)!;
-                var target = Path.Combine(folder, item.NewName);
-                var taken = sources.Contains(target) && !string.Equals(target, item.Path, StringComparison.OrdinalIgnoreCase);
-                if (!taken) { pending.Add((item.Path, item.NewName)); continue; }
-                var temporary = ".macexplorer-" + Guid.NewGuid().ToString("N");
-                await RenameAsync(item.Path, temporary);
-                pending.Add((Path.Combine(folder, temporary), item.NewName));
+                // When a new name is another item's current name (a → b, b → a), step aside first.
+                var plain = new List<(string Path, string Name)>();
+                var setAside = new List<(string Path, string Name)>();
+                foreach (var item in group)
+                {
+                    var target = Path.Combine(group.Key, item.NewName);
+                    var taken = sources.Contains(target) && !string.Equals(target, item.Path, StringComparison.OrdinalIgnoreCase);
+                    if (!taken) { plain.Add((item.Path, item.NewName)); continue; }
+                    var temporary = ".macexplorer-" + Guid.NewGuid().ToString("N");
+                    await RenameAsync(item.Path, temporary);
+                    setAside.Add((Path.Combine(group.Key, temporary), item.NewName));
+                }
+                // Plain renames vacate the names that the set-aside items are waiting for.
+                foreach (var (path, name) in plain.Concat(setAside)) await RenameAsync(path, name);
             }
-            // Plain renames first: they vacate the names that the set-aside items are waiting for.
-            foreach (var (path, name) in pending.OrderBy(entry => Path.GetFileName(entry.Path).StartsWith(".macexplorer-", StringComparison.Ordinal)))
-                await RenameAsync(path, name);
-
         }
         catch
         {

@@ -143,12 +143,14 @@ public class UndoRedoService : IUndoRedoService
     {
         if (operation.TrashedPath is { } trashed)
         {
-            operation.TrashedPath = null;
             if (Directory.Exists(trashed) || File.Exists(trashed))
             {
+                // Forget the Trash path only once this worked, so a failed redo can be tried again.
                 await _fileSystemService.MoveAsync(trashed, operation.DestinationPath);
+                operation.TrashedPath = null;
                 return;
             }
+            operation.TrashedPath = null;
         }
         switch (operation.OperationType.ToLowerInvariant())
         {

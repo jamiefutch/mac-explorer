@@ -203,6 +203,7 @@ public partial class MainWindow : Window
 
     private async void OnOpened(object? sender, EventArgs e)
     {
+        Activated += (_, _) => _ = ViewModel?.RefreshMarksAsync();
         MacApplicationIconHelper.TrySetApplicationIcon();
         ConfigureViewModel();
         Avalonia.Threading.Dispatcher.UIThread.Post(() => MacWindowMenuShortcutHelper.TryApplyFinderWindowShortcuts());
