@@ -108,6 +108,12 @@ public partial class App : Application
         services.AddSingleton<IViewModeService, ViewModeService>();
         services.AddSingleton<IArchiveProcessRunner, ArchiveProcessRunner>();
         services.AddSingleton<IArchiveService, ArchiveService>();
+        services.AddSingleton<IVolumeMonitor>(_ =>
+        {
+            var monitor = new VolumeMonitor();
+            monitor.Start();
+            return monitor;
+        });
         services.AddTransient<SidebarViewModel>();
         services.AddTransient<FileBrowserViewModel>();
         services.AddTransient<Func<FileBrowserViewModel>>(provider =>

@@ -774,4 +774,44 @@ public class MainWindowTests
             directory.Delete(recursive: true);
         }
     }
+
+    [AvaloniaFact]
+    public async Task DriveRowsAppearAndDisappearWhileTheWindowIsOpen()
+    {
+        var f = new ExplorerFixture();
+        var usb = Path.Combine(Path.GetPathRoot(Path.GetTempPath())!, "Volumes", "Music");
+        var monitor = new FakeVolumeMonitor();
+        var browser = f.Browser();
+        await browser.NavigateToAsync(f.Root);
+        var vm = new MainWindowViewModel(browser, new SidebarViewModel(new ExplorerLocations(), monitor),
+            Mock.Of<IDualPaneService>(), browser, f.Browser());
+        var window = new MainWindow(vm);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var sidebar = window.FindControl<ListBox>("SidebarList")!;
+            var count = sidebar.ItemCount;
+
+            await Task.Run(() => monitor.Set(usb));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(count + 1, sidebar.ItemCount);
+            var drive = vm.SidebarViewModel.Items.Single(item => item.ItemType == SidebarItemType.Drive);
+            var row = sidebar.ContainerFromItem(drive)!;
+            Assert.Equal("Music", row.GetVisualDescendants().OfType<TextBlock>().Single().Text);
+            var icon = row.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single();
+            Assert.Equal(new MacExplorer.Converters.ExplorerIconConverter().Convert(drive, typeof(Geometry), null,
+                System.Globalization.CultureInfo.InvariantCulture), icon.Data);
+            await vm.ActivateSidebarItemCommand.ExecuteAsync(drive);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Same(drive, sidebar.SelectedItem);
+
+            await Task.Run(() => monitor.Set());
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(count, sidebar.ItemCount);
+            Assert.Null(sidebar.SelectedItem);
+            Assert.Equal(Path.GetDirectoryName(usb), browser.CurrentPath);
+        }
+        finally { window.Close(); }
+    }
 }

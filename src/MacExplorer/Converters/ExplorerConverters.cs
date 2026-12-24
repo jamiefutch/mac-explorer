@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using MacExplorer.Models;
+using MacExplorer.ViewModels;
 using Serilog;
 
 namespace MacExplorer.Converters;
@@ -21,8 +22,10 @@ public sealed class ExplorerIconConverter : IValueConverter
     });
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
+        if (value is SidebarItem { ItemType: not SidebarItemType.Drive } sidebarItem) value = sidebarItem.Name;
         var key = value switch
         {
+            SidebarItem => "IconDrive",
             FileSystemObject item => item.IsFolder ? "IconFolder" : "IconFile",
             "Home" => "IconHome",
             "Desktop" => "IconDesktop",

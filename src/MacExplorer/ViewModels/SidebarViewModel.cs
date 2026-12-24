@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using MacExplorer.Services;
 
@@ -13,18 +15,68 @@ namespace MacExplorer.ViewModels;
 public partial class SidebarViewModel : ViewModelBase
 {
     private readonly ExplorerLocations _locations;
+    private bool _disposed;
 
     [ObservableProperty]
     private ObservableCollection<SidebarItem> _items = new ObservableCollection<SidebarItem>();
 
-    public SidebarViewModel(ExplorerLocations? locations = null)
+    internal IVolumeMonitor? Volumes { get; }
+
+    /// <summary>Raised on the UI thread after drive items change, with the paths that disappeared.</summary>
+    internal event Action<IReadOnlyList<string>>? DrivesChanged;
+
+    public SidebarViewModel(ExplorerLocations? locations = null, IVolumeMonitor? volumes = null)
     {
         _locations = locations ?? ExplorerLocations.CreateDefault();
         LoadItems();
         _locations.QuickAccessPathsChanged += OnQuickAccessPathsChanged;
+        Volumes = volumes;
+        if (volumes is null) return;
+        // Subscribe before reading the snapshot so that no change falls in between.
+        volumes.Changed += OnVolumesChanged;
+        RefreshDrives();
     }
 
-    public void Dispose() => _locations.QuickAccessPathsChanged -= OnQuickAccessPathsChanged;
+    // Deliberately not IDisposable: the root service provider would retain every transient instance.
+    public void Dispose()
+    {
+        _disposed = true;
+        _locations.QuickAccessPathsChanged -= OnQuickAccessPathsChanged;
+        if (Volumes is not null) Volumes.Changed -= OnVolumesChanged;
+    }
+
+    private void OnVolumesChanged(object? sender, EventArgs e)
+    {
+        if (Avalonia.Application.Current == null || Dispatcher.UIThread.CheckAccess()) RefreshDrives();
+        else Dispatcher.UIThread.Post(RefreshDrives);
+    }
+
+    private void RefreshDrives()
+    {
+        if (_disposed || Volumes is null) return;
+        var volumes = Volumes.Volumes;
+        var outdated = Items.Where(item => item.ItemType == SidebarItemType.Drive
+            && !volumes.Any(volume => IsSame(item, volume))).ToArray();
+        foreach (var item in outdated) Items.Remove(item);
+        var changed = outdated.Length > 0;
+        // The remaining drives are a subsequence of the sorted snapshot, so only gaps need filling.
+        var index = Items.TakeWhile(item => item.ItemType != SidebarItemType.Drive && !item.IsUserAdded).Count();
+        foreach (var volume in volumes)
+        {
+            if (index == Items.Count || !IsSame(Items[index], volume))
+            {
+                Items.Insert(index, new SidebarItem { Name = volume.Name, Path = volume.Path, ItemType = SidebarItemType.Drive });
+                changed = true;
+            }
+            index++;
+        }
+        if (changed)
+            DrivesChanged?.Invoke(outdated.Select(item => item.Path)
+                .Except(volumes.Select(volume => volume.Path), PathSafety.Comparer).ToArray());
+
+        static bool IsSame(SidebarItem item, VolumeInfo volume) => item.ItemType == SidebarItemType.Drive
+            && item.Name == volume.Name && item.Path == volume.Path;
+    }
 
     private void OnQuickAccessPathsChanged(object? sender, EventArgs e) => RefreshUserItems();
 

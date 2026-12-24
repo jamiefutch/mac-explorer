@@ -190,7 +190,7 @@
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:SidebarItem">
                 <Grid ColumnDefinitions="18,*" VerticalAlignment="Center" AutomationProperties.Name="{Binding Name}">
-                  <Path Classes="icon sidebarIcon" Data="{Binding Name, Converter={StaticResource SidebarIcon}}" />
+                  <Path Classes="icon sidebarIcon" Data="{Binding Converter={StaticResource SidebarIcon}}" />
                   <TextBlock Grid.Column="1" Text="{Binding Name}" Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </Grid>
               </DataTemplate>

@@ -32,6 +32,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private FileSystemWatcher? _watcher;
     private System.Threading.Timer? _watchDebounce;
     private readonly object _watchGate = new();
+    private readonly Queue<string> _removedVolumes = new();
     private string? _watchedPath;
     private bool _liveRefreshEnabled;
     private bool _disposed;
@@ -114,8 +115,6 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         _clipboardService.ClipboardChanged += OnClipboardChanged;
         _undoRedoService.OperationApplied += OnUndoRedoOperationApplied;
         RunInBackground(UpdateClipboardAsync, "Clipboard refresh");
-        // Root placeholders do not eagerly enumerate their children.
-        foreach (var drive in Directory.GetLogicalDrives()) Directories.Add(new DirectoryItem(drive));
     }
 
     public void ConfigureDialogs(IExplorerDialogService dialogs) =>
@@ -147,7 +146,13 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(EmptyStateMessage));
     }
     partial void OnIsSearchingChanged(bool value) => NotifyAvailability();
-    partial void OnIsWorkingChanged(bool value) => NotifyAvailability();
+    partial void OnIsWorkingChanged(bool value)
+    {
+        NotifyAvailability();
+        if (value || _disposed || _removedVolumes.Count == 0) return;
+        // Yield so the operation that just finished can complete its own follow-up first.
+        RunInBackground(async () => { await Task.Yield(); await LeaveRemovedVolumesAsync(); }, "Leaving removed drive");
+    }
     partial void OnShowDotFilesChanged(bool value) => ReplaceFiles(_listing);
     partial void OnShowStatusMessagesChanged(bool value)
     {
@@ -429,35 +434,69 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             // A deleted/renamed/unreadable current directory must not leave stale
             // rows actionable. Probe parents by enumerating, not Directory.Exists:
             // existence does not imply the user can actually browse the folder.
-            _listing.Clear();
-            _preferredSelection = null;
-            ReplaceFiles(_listing, Array.Empty<string>());
-            var parent = _fileSystemService.GetParentPath(CurrentPath);
-            var recovered = false;
-            while (!string.IsNullOrWhiteSpace(parent))
-            {
-                try
-                {
-                    var loaded = await FetchAsync(parent, cancellationToken);
-                    CurrentPath = parent;
-                    _history.NavigateTo(parent);
-                    _listing = loaded;
-                    ReplaceFiles(loaded, Array.Empty<string>());
-                    recovered = true;
-                    break;
-                }
-                catch (Exception parentError) when (parentError is IOException or UnauthorizedAccessException)
-                {
-                    parent = _fileSystemService.GetParentPath(parent);
-                }
-            }
-            if (!recovered) CurrentPath = string.Empty;
+            var recovered = await OpenNearestParentAsync(CurrentPath, cancellationToken);
             StatusMessage = $"Unable to refresh folder: {ex.Message}"
                 + (recovered ? ". Opened the nearest accessible parent." : ". No accessible parent folder.");
         }
         finally { IsWorking = false; }
         if (_refreshPending) { await RefreshCoreAsync(cancellationToken); return; }
         await ResumeDeferredSearchAsync();
+    }
+
+    /// <summary>Clears the pane, then opens the closest listable ancestor of <paramref name="path"/>.</summary>
+    private async Task<bool> OpenNearestParentAsync(string path, CancellationToken cancellationToken)
+    {
+        _listing.Clear();
+        _preferredSelection = null;
+        ReplaceFiles(_listing, Array.Empty<string>());
+        var parent = _fileSystemService.GetParentPath(path);
+        while (!string.IsNullOrWhiteSpace(parent))
+        {
+            try
+            {
+                var loaded = await FetchAsync(parent, cancellationToken);
+                CurrentPath = parent;
+                _history.NavigateTo(parent);
+                _listing = loaded;
+                ReplaceFiles(loaded, Array.Empty<string>());
+                return true;
+            }
+            catch (Exception parentError) when (parentError is IOException or UnauthorizedAccessException)
+            {
+                parent = _fileSystemService.GetParentPath(parent);
+            }
+        }
+        CurrentPath = string.Empty;
+        return false;
+    }
+
+    /// <summary>Leaves an ejected volume, now or as soon as the pane finishes its current work.</summary>
+    internal Task LeaveRemovedVolumeAsync(string mountPath)
+    {
+        _removedVolumes.Enqueue(PathSafety.FullPath(mountPath));
+        return LeaveRemovedVolumesAsync();
+    }
+
+    private async Task LeaveRemovedVolumesAsync()
+    {
+        while (!_disposed && !IsWorking && _removedVolumes.TryDequeue(out var mount))
+        {
+            if (string.IsNullOrWhiteSpace(CurrentPath)
+                || !(PathSafety.Comparer.Equals(CurrentPath, mount) || IsLexicalDescendant(CurrentPath, mount))) continue;
+            _refreshPending = false;
+            StopSearch();
+            _searchService.ClearCache(CurrentPath);
+            SetQuerySilently(string.Empty);
+            IsWorking = true;
+            // Start above the mount: an empty mount directory can linger and would list successfully.
+            try { await OpenNearestParentAsync(mount, CancellationToken.None); }
+            finally { IsWorking = false; }
+            if (_refreshPending) await RefreshCoreAsync(CancellationToken.None);
+            var name = Path.GetFileName(mount) is { Length: > 0 } segment ? segment : mount;
+            StatusMessage = $"The drive \"{name}\" is no longer available."
+                + (string.IsNullOrWhiteSpace(CurrentPath) ? " No accessible parent folder." : " Opened the nearest accessible parent.");
+            await ResumeDeferredSearchAsync();
+        }
     }
 
     private Task ResumeDeferredSearchAsync()

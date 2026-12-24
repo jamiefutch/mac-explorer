@@ -84,6 +84,7 @@ public partial class MainWindowViewModel : ViewModelBase
         _locations = locations ?? ExplorerLocations.CreateDefault();
         _locations.VisibleColumns ??= new List<string>(ExplorerColumnCatalog.Defaults);
         _locations.VisibleColumnsChanged += OnVisibleColumnsChanged;
+        _sidebarViewModel.DrivesChanged += OnDrivesChanged;
         _browserFactory = browserFactory;
         _settingsService = settingsService;
         _activeTab = new ExplorerTabViewModel(leftBrowser, rightBrowser) { IsActive = true };
@@ -114,6 +115,7 @@ public partial class MainWindowViewModel : ViewModelBase
     public void Dispose()
     {
         _locations.VisibleColumnsChanged -= OnVisibleColumnsChanged;
+        _sidebarViewModel.DrivesChanged -= OnDrivesChanged;
         _sidebarViewModel.Dispose();
         Tabs.CollectionChanged -= OnTabsChanged;
         foreach (var tab in Tabs)
@@ -344,8 +346,8 @@ public partial class MainWindowViewModel : ViewModelBase
         right.ShowStatusMessages = _locations.ShowStatusMessages;
         left.LiveRefreshEnabled = _locations.LiveRefreshEnabled;
         right.LiveRefreshEnabled = _locations.LiveRefreshEnabled;
-        var viewModel = new MainWindowViewModel(left, new SidebarViewModel(_locations), new DualPaneService(_locations),
-            left, right, _shellOpen, locations: _locations, browserFactory: _browserFactory,
+        var viewModel = new MainWindowViewModel(left, new SidebarViewModel(_locations, _sidebarViewModel.Volumes),
+            new DualPaneService(_locations), left, right, _shellOpen, locations: _locations, browserFactory: _browserFactory,
             settingsService: _settingsService);
         if (!string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath))
             viewModel.SetInitialPath(ActiveBrowser.CurrentPath);
@@ -365,8 +367,8 @@ public partial class MainWindowViewModel : ViewModelBase
         right.ShowStatusMessages = ActiveTab.RightBrowser.ShowStatusMessages;
         left.LiveRefreshEnabled = ActiveTab.LeftBrowser.LiveRefreshEnabled;
         right.LiveRefreshEnabled = ActiveTab.RightBrowser.LiveRefreshEnabled;
-        var viewModel = new MainWindowViewModel(left, new SidebarViewModel(_locations), new DualPaneService(_locations),
-            left, right, _shellOpen, locations: _locations, browserFactory: _browserFactory,
+        var viewModel = new MainWindowViewModel(left, new SidebarViewModel(_locations, _sidebarViewModel.Volumes),
+            new DualPaneService(_locations), left, right, _shellOpen, locations: _locations, browserFactory: _browserFactory,
             settingsService: _settingsService);
         viewModel.SetInitialPaths(ActiveTab.LeftBrowser.CurrentPath, ActiveTab.RightBrowser.CurrentPath, IsDualPaneVisible);
         return viewModel;
@@ -463,10 +465,29 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private void SynchronizeSidebarSelection()
     {
+        // A drive precedes a shortcut the user added for the same path, so the drive is selected.
         SelectedSidebarItem = _sidebarViewModel.Items.FirstOrDefault(item =>
-            item.ItemType is SidebarItemType.Folder or SidebarItemType.Cloud && !string.IsNullOrWhiteSpace(item.Path)
+            item.ItemType is (SidebarItemType.Folder or SidebarItemType.Cloud or SidebarItemType.Drive) && !string.IsNullOrWhiteSpace(item.Path)
             && !string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath)
             && PathSafety.Comparer.Equals(PathSafety.FullPath(item.Path), ActiveBrowser.CurrentPath));
+    }
+
+    private void OnDrivesChanged(IReadOnlyList<string> removedPaths)
+    {
+        if (SelectedSidebarItem is null || !_sidebarViewModel.Items.Contains(SelectedSidebarItem)) SynchronizeSidebarSelection();
+        var browsers = Tabs.SelectMany(tab => new[] { tab.LeftBrowser, tab.RightBrowser }).ToArray();
+        foreach (var path in removedPaths)
+            foreach (var browser in browsers) _ = LeaveAsync(browser, path);
+
+        static async Task LeaveAsync(FileBrowserViewModel browser, string path)
+        {
+            try { await browser.LeaveRemovedVolumeAsync(path); }
+            catch (Exception ex)
+            {
+                Serilog.Log.Error(ex, "Unable to leave removed drive {Path}", path);
+                browser.StatusMessage = $"Unable to leave removed drive: {ex.Message}";
+            }
+        }
     }
 
     // Selection is chrome state, not an activation event: the same item can be
@@ -474,7 +495,7 @@ public partial class MainWindowViewModel : ViewModelBase
     [RelayCommand]
     private async Task ActivateSidebarItemAsync(SidebarItem? item)
     {
-        if (item is not { ItemType: SidebarItemType.Folder or SidebarItemType.Cloud, Path.Length: > 0 }) return;
+        if (item is not { ItemType: SidebarItemType.Folder or SidebarItemType.Cloud or SidebarItemType.Drive, Path.Length: > 0 }) return;
         var browser = ActiveBrowser;
         try { await browser.NavigateToAsync(item.Path); }
         catch (Exception ex) { browser.StatusMessage = ex.Message; }

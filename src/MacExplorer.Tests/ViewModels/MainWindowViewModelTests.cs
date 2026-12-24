@@ -410,4 +410,170 @@ public class MainWindowViewModelTests
 
         vm.Dispose();
     }
+
+    private static readonly string Mounts = Path.Combine(Path.GetPathRoot(Path.GetTempPath())!, "Volumes");
+    private static readonly string Usb = Path.Combine(Mounts, "USB");
+
+    private static MainWindowViewModel DriveWindow(ExplorerFixture f, FakeVolumeMonitor monitor)
+    {
+        var left = f.Browser();
+        var locations = new ExplorerLocations();
+        return new MainWindowViewModel(left, new SidebarViewModel(locations, monitor), Mock.Of<IDualPaneService>(),
+            left, f.Browser(), locations: locations, browserFactory: f.Browser);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 500 && !condition(); i++) await Task.Delay(10, TestContext.Current.CancellationToken);
+        Assert.True(condition());
+    }
+
+    [AvaloniaFact]
+    public async Task ActivatingADriveNavigatesAndSelectsIt()
+    {
+        var f = new ExplorerFixture();
+        var vm = DriveWindow(f, new FakeVolumeMonitor(Usb));
+        var drive = Assert.Single(vm.SidebarViewModel.Items, item => item.ItemType == SidebarItemType.Drive);
+
+        await vm.ActivateSidebarItemCommand.ExecuteAsync(drive);
+
+        Assert.Equal(Usb, vm.LeftBrowser.CurrentPath);
+        Assert.Same(drive, vm.SelectedSidebarItem);
+        vm.Dispose();
+    }
+
+    [AvaloniaFact]
+    public async Task EjectMovesEveryPaneOnTheDriveAndSparesOthers()
+    {
+        var f = new ExplorerFixture();
+        // An empty mount directory can linger, so listing the old path would still succeed here.
+        var monitor = new FakeVolumeMonitor(Usb, Usb + "2");
+        var vm = DriveWindow(f, monitor);
+        await vm.LeftBrowser.NavigateToAsync(Usb);
+        await vm.RightBrowser.NavigateToAsync(Path.Combine(Usb, "deep", "folder"));
+        ExplorerTabViewModel Tab() => new(f.Browser(), f.Browser());
+        var affected = Tab();
+        var unrelated = Tab();
+        vm.AdoptTabs(new[] { affected, unrelated });
+        await affected.LeftBrowser.NavigateToAsync(Path.Combine(Usb, "child"));
+        await affected.RightBrowser.NavigateToAsync(Usb);
+        await unrelated.LeftBrowser.NavigateToAsync(f.Root);
+        await unrelated.RightBrowser.NavigateToAsync(Path.Combine(Usb + "2", "child"));
+        f.FileSystem.Invocations.Clear();
+
+        monitor.Set(Usb + "2");
+
+        foreach (var browser in new[] { vm.LeftBrowser, vm.RightBrowser, affected.LeftBrowser, affected.RightBrowser })
+        {
+            Assert.Equal(Mounts, browser.CurrentPath);
+            Assert.Equal("The drive \"USB\" is no longer available. Opened the nearest accessible parent.", browser.StatusMessage);
+            Assert.False(browser.IsBusy);
+        }
+        Assert.Equal(f.Root, unrelated.LeftBrowser.CurrentPath);
+        Assert.Equal(Path.Combine(Usb + "2", "child"), unrelated.RightBrowser.CurrentPath);
+        Assert.Empty(unrelated.RightBrowser.StatusMessage);
+        Assert.Null(vm.SelectedSidebarItem);
+        f.FileSystem.Verify(x => x.GetFileSystemObjectsAsync(It.Is<string>(path => path != Mounts),
+            It.IsAny<System.Threading.CancellationToken>()), Times.Never);
+        vm.Dispose();
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EjectWhileBusyIsHandledWhenThePaneFinishes(bool endsOnDrive)
+    {
+        var f = new ExplorerFixture();
+        var monitor = new FakeVolumeMonitor(Usb);
+        var vm = DriveWindow(f, monitor);
+        await vm.LeftBrowser.NavigateToAsync(endsOnDrive ? f.Root : Usb);
+        var target = endsOnDrive ? Path.Combine(Usb, "slow") : f.Folder("slow");
+        var listing = new TaskCompletionSource<IEnumerable<object>>();
+        f.FileSystem.Setup(x => x.GetFileSystemObjectsAsync(target, It.IsAny<System.Threading.CancellationToken>()))
+            .Returns(listing.Task);
+        var navigation = vm.LeftBrowser.NavigateToAsync(target);
+
+        monitor.Set();
+        Assert.True(vm.LeftBrowser.IsWorking);
+        listing.SetResult(Array.Empty<object>());
+        await navigation;
+
+        if (endsOnDrive) await WaitUntilAsync(() => vm.LeftBrowser.StatusMessage.Contains("no longer available"));
+        else Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.Equal(endsOnDrive ? Mounts : target, vm.LeftBrowser.CurrentPath);
+        Assert.Equal(endsOnDrive, vm.LeftBrowser.StatusMessage.Contains("no longer available"));
+        Assert.False(vm.LeftBrowser.IsBusy);
+        vm.Dispose();
+    }
+
+    [AvaloniaFact]
+    public async Task EjectStopsARunningSearchAndClearsItsQuery()
+    {
+        var f = new ExplorerFixture();
+        var monitor = new FakeVolumeMonitor(Usb);
+        var vm = DriveWindow(f, monitor);
+        await vm.LeftBrowser.NavigateToAsync(Usb);
+        vm.LeftBrowser.SearchQuery = "report";
+        Assert.True(vm.LeftBrowser.IsSearching);
+
+        monitor.Set();
+
+        Assert.Equal(Mounts, vm.LeftBrowser.CurrentPath);
+        Assert.False(vm.LeftBrowser.IsBusy);
+        Assert.Empty(vm.LeftBrowser.SearchQuery);
+        vm.Dispose();
+    }
+
+    [AvaloniaFact]
+    public async Task EjectClimbsPastUnreadableParents()
+    {
+        var f = new ExplorerFixture();
+        var monitor = new FakeVolumeMonitor(Usb);
+        var vm = DriveWindow(f, monitor);
+        await vm.LeftBrowser.NavigateToAsync(Usb);
+        f.FileSystem.Setup(x => x.GetFileSystemObjectsAsync(Mounts, It.IsAny<System.Threading.CancellationToken>()))
+            .ThrowsAsync(new UnauthorizedAccessException("denied"));
+
+        monitor.Set();
+
+        Assert.Equal(Path.GetPathRoot(Mounts), vm.LeftBrowser.CurrentPath);
+        Assert.Contains("Opened the nearest accessible parent", vm.LeftBrowser.StatusMessage);
+        vm.Dispose();
+    }
+
+    [AvaloniaFact]
+    public async Task AttachingAnotherDrivePreservesTheSelection()
+    {
+        var f = new ExplorerFixture();
+        var monitor = new FakeVolumeMonitor(Usb);
+        var vm = DriveWindow(f, monitor);
+        await vm.LeftBrowser.NavigateToAsync(f.Root);
+        // The user may have moved the selection without activating it.
+        var selected = vm.SidebarViewModel.Items[2];
+        vm.SelectedSidebarItem = selected;
+
+        monitor.Set(Usb, Path.Combine(Mounts, "Backup"));
+
+        Assert.Same(selected, vm.SelectedSidebarItem);
+        vm.Dispose();
+    }
+
+    [AvaloniaFact]
+    public void NewWindowsShareTheVolumeMonitorAndDisposeReleasesIt()
+    {
+        var f = new ExplorerFixture();
+        var monitor = new FakeVolumeMonitor();
+        var vm = DriveWindow(f, monitor);
+        var newWindow = vm.CreateNewWindowViewModel();
+        var movedTab = vm.CreateViewModelForActiveTab();
+
+        monitor.Set(Usb);
+
+        foreach (var window in new[] { vm, newWindow, movedTab })
+        {
+            Assert.Contains(window.SidebarViewModel.Items, item => item.ItemType == SidebarItemType.Drive && item.Path == Usb);
+            window.Dispose();
+        }
+        Assert.False(monitor.HasSubscribers);
+    }
 }
