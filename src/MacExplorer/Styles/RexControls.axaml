@@ -29,8 +29,11 @@
     <Setter Property="SelectionForegroundBrush" Value="{DynamicResource ExplorerOnTextSelectionBrush}" />
     <Setter Property="CaretBrush" Value="{DynamicResource ExplorerTextBrush}" />
   </Style>
-  <Style Selector="TextBox.address:focus /template/ Border#PART_BorderElement, TextBox.search:focus /template/ Border#PART_BorderElement">
+  <Style Selector="TextBox.address:focus /template/ Border#PART_BorderElement">
     <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ExplorerFocusBrush}" />
+  </Style>
+  <Style Selector="Border.searchBox:focus-within">
     <Setter Property="BorderBrush" Value="{DynamicResource ExplorerFocusBrush}" />
   </Style>
 

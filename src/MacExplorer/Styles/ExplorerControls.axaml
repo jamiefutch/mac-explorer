@@ -3,6 +3,12 @@
     <Setter Property="Background" Value="{DynamicResource ExplorerSurfaceBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource ExplorerBorderBrush}" />
   </Style>
+  <Style Selector="Border.searchBox">
+    <Setter Property="BorderBrush" Value="{DynamicResource ExplorerBorderBrush}" />
+  </Style>
+  <Style Selector="Border.searchBox:focus-within">
+    <Setter Property="BorderBrush" Value="{DynamicResource ExplorerAccentBrush}" />
+  </Style>
   <Style Selector="DataGrid.fileView, ListBox.fileView">
     <Setter Property="Background" Value="{DynamicResource ExplorerSurfaceBrush}" />
   </Style>
