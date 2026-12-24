@@ -103,6 +103,10 @@ public partial class App : Application
         services.AddSingleton<IFileClipboardProvider, AvaloniaFileClipboardProvider>();
         services.AddSingleton<ISearchService, SearchService>();
         services.AddSingleton<IShellOpenService, ShellOpenService>();
+        services.AddSingleton<IExternalAppService, ExternalAppService>();
+        services.AddSingleton<IGitStatusService, GitStatusService>();
+        services.AddSingleton<IFinderTagService, FinderTagService>();
+        services.AddSingleton<ItemAnnotationService>();
         services.AddSingleton<IUndoRedoService, UndoRedoService>();
         services.AddSingleton<IDualPaneService, DualPaneService>();
         services.AddSingleton<IViewModeService, ViewModeService>();

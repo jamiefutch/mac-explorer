@@ -2,6 +2,9 @@ using System;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Collections.Generic;
+using Avalonia.Media;
+using MacExplorer.Services;
 
 namespace MacExplorer.Models;
 
@@ -38,6 +41,87 @@ public abstract class FileSystemObject : INotifyPropertyChanged
                 OnPropertyChanged();
             }
         }
+    }
+
+    private GitFileStatus _gitStatus;
+    private IReadOnlyList<FinderTag> _tags = Array.Empty<FinderTag>();
+    private FolderSize? _measuredSize;
+    private bool _isMeasuring;
+
+    public GitFileStatus GitStatus
+    {
+        get => _gitStatus;
+        set
+        {
+            if (_gitStatus == value) return;
+            _gitStatus = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(GitBadge));
+            OnPropertyChanged(nameof(GitBrush));
+            OnPropertyChanged(nameof(HasMarks));
+        }
+    }
+    public string? GitBadge => GitStatus switch
+    {
+        GitFileStatus.Modified => "M", GitFileStatus.Added => "A", GitFileStatus.Untracked => "U",
+        GitFileStatus.Ignored => "I", GitFileStatus.Conflicted => "C", _ => null
+    };
+    public IBrush? GitBrush => GitStatus == GitFileStatus.None ? null : Brush.Parse(GitStatus switch
+    {
+        GitFileStatus.Modified => "#C98A1B", GitFileStatus.Added or GitFileStatus.Untracked => "#2E9E4F",
+        GitFileStatus.Conflicted => "#D9434E", _ => "#8A8F98"
+    });
+
+    public IReadOnlyList<FinderTag> Tags
+    {
+        get => _tags;
+        set
+        {
+            if (System.Linq.Enumerable.SequenceEqual(_tags, value)) return;
+            _tags = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasMarks));
+        }
+    }
+    public bool HasMarks => GitStatus != GitFileStatus.None || Tags.Count > 0;
+
+    /// <summary>Total size of a folder's contents, once measured. Also sets <see cref="Size"/> so it sorts.</summary>
+    public FolderSize? MeasuredSize
+    {
+        get => _measuredSize;
+        set
+        {
+            if (_measuredSize == value) return;
+            _measuredSize = value;
+            Size = value?.Bytes ?? 0;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SizeText));
+            OnPropertyChanged(nameof(SizeNote));
+        }
+    }
+    public bool IsMeasuring
+    {
+        get => _isMeasuring;
+        set
+        {
+            if (_isMeasuring == value) return;
+            _isMeasuring = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SizeText));
+        }
+    }
+    /// <summary>The Size column. A leading ≥ means part of the folder could not be read.</summary>
+    public string SizeText => !IsFolder ? FormatBytes(Size) : MeasuredSize is { } size
+        ? (size.UnreadableFolders > 0 ? "≥ " : string.Empty) + FormatBytes(size.Bytes) : IsMeasuring ? "…" : string.Empty;
+    public string? SizeNote => MeasuredSize is { UnreadableFolders: > 0 and var count } ? $"{count} folder(s) could not be read" : null;
+
+    public static string FormatBytes(long bytes)
+    {
+        double size = Math.Max(0, bytes);
+        string[] units = { "B", "KB", "MB", "GB", "TB", "PB" };
+        var unit = 0;
+        while (size >= 1024 && unit < units.Length - 1) { size /= 1024; unit++; }
+        return $"{size.ToString(unit == 0 ? "N0" : "N1")} {units[unit]}";
     }
 
     public string Name
@@ -77,6 +161,7 @@ public abstract class FileSystemObject : INotifyPropertyChanged
                 _size = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(DisplaySize));
+                OnPropertyChanged(nameof(SizeText));
             }
         }
     }

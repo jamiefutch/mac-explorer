@@ -146,8 +146,8 @@ public class FileBrowserViewModelTests
         var pasteStarted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         var pasteFinished = new TaskCompletionSource<PasteResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         f.Clipboard.Setup(x => x.PasteAsync(f.Root, It.IsAny<CancellationToken>(),
-                It.IsAny<IProgress<PasteProgressEventArgs>?>()))
-            .Returns((string _, CancellationToken token, IProgress<PasteProgressEventArgs>? _) =>
+                It.IsAny<IProgress<PasteProgressEventArgs>?>(), It.IsAny<PasteConflictResolver?>()))
+            .Returns((string _, CancellationToken token, IProgress<PasteProgressEventArgs>? _, PasteConflictResolver? _) =>
             {
                 pasteStarted.TrySetResult(token);
                 return pasteFinished.Task;
@@ -315,8 +315,8 @@ public class FileBrowserViewModelTests
         var pasteStarted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         var pasteFinished = new TaskCompletionSource<PasteResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         f.Clipboard.Setup(x => x.PasteAsync(f.Root, It.IsAny<CancellationToken>(),
-                It.IsAny<IProgress<PasteProgressEventArgs>?>()))
-            .Returns((string _, CancellationToken token, IProgress<PasteProgressEventArgs>? _) =>
+                It.IsAny<IProgress<PasteProgressEventArgs>?>(), It.IsAny<PasteConflictResolver?>()))
+            .Returns((string _, CancellationToken token, IProgress<PasteProgressEventArgs>? _, PasteConflictResolver? _) =>
             {
                 pasteStarted.TrySetResult(token);
                 return pasteFinished.Task;

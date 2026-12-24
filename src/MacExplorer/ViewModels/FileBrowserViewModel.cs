@@ -48,6 +48,13 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private string[]? _preferredSelection;
 
     [ObservableProperty] private string _currentPath = string.Empty;
+    /// <summary>Narrows the items already shown; unlike search it never looks in subfolders.</summary>
+    [ObservableProperty] private string _filterText = string.Empty;
+    [ObservableProperty] private bool _isFilterVisible;
+    /// <summary>An <see cref="ExplorerColumnCatalog"/> column. The view does the sorting.</summary>
+    [ObservableProperty] private string _sortColumn = ExplorerColumnCatalog.Name;
+    [ObservableProperty] private bool _sortDescending;
+    private IReadOnlyCollection<FileSystemObject> _unfiltered = Array.Empty<FileSystemObject>();
     [ObservableProperty] private string _addressText = string.Empty;
     [ObservableProperty] private ObservableCollection<FileSystemObject> _files = new();
     [ObservableProperty] private ObservableCollection<DirectoryItem> _directories = new();
@@ -87,6 +94,8 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     public bool ShowEmptyState => !IsBusy && IsEmpty;
     public string EmptyStateMessage => string.IsNullOrWhiteSpace(CurrentPath)
         ? "Choose a folder to get started."
+        : FilterText.Length > 0 && _unfiltered.Count > 0
+            ? "No items match the filter."
         : !string.IsNullOrWhiteSpace(SearchQuery)
             ? "No matching items. Try another search."
             : "This folder is empty.";
@@ -107,8 +116,9 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     public event EventHandler<FileOperationCompletedEventArgs>? FileOperationCompleted;
 
     public FileBrowserViewModel(IFileSystemService fileSystemService, IClipboardService clipboardService,
-        ISearchService searchService, IUndoRedoService undoRedoService)
+        ISearchService searchService, IUndoRedoService undoRedoService, ItemAnnotationService? annotations = null)
     {
+        _annotations = annotations;
         _fileSystemService = fileSystemService;
         _clipboardService = clipboardService;
         _searchService = searchService;
@@ -126,6 +136,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     public void Dispose()
     {
         _disposed = true;
+        _annotationCts?.Cancel();
         StopWatcher();
         StopSearch();
         _operationCancellation?.Cancel();
@@ -158,6 +169,8 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         RunInBackground(async () => { await Task.Yield(); await LeaveRemovedVolumesAsync(); }, "Leaving removed drive");
     }
     partial void OnShowDotFilesChanged(bool value) => ReplaceFiles(_listing);
+    partial void OnFilterTextChanged(string value) => ReplaceFiles(_unfiltered);
+    partial void OnIsFilterVisibleChanged(bool value) { if (!value) FilterText = string.Empty; }
     partial void OnShowStatusMessagesChanged(bool value)
     {
         OnPropertyChanged(nameof(VisibleOperations));
@@ -172,6 +185,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     partial void OnCurrentPathChanged(string value)
     {
         AddressText = value;
+        GitBranch = string.Empty;
         UpdateWatcher();
         NotifyAvailability();
     }
@@ -383,6 +397,11 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             var target = PathSafety.FullPath(path);
             var loaded = await FetchAsync(target, cancellationToken);
             var same = PathSafety.Comparer.Equals(target, CurrentPath);
+            if (!same)
+            {
+                _unfiltered = Array.Empty<FileSystemObject>();
+                IsFilterVisible = false;
+            }
             await ReplaceFilesBatchedAsync(loaded, same ? null : Array.Empty<string>(), cancellationToken);
             // Commit history only after a successful load. Failed Back/Forward does not lose its entry.
             if (historyDirection < 0) _history.GoBack();
@@ -390,6 +409,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             else _history.NavigateTo(target);
             CurrentPath = target;
             _listing = loaded;
+            _ = AnnotateAsync();
             StatusMessage = string.Empty;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -426,6 +446,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             _listing = await FetchAsync(CurrentPath, cancellationToken);
             await ReplaceFilesBatchedAsync(_listing, _preferredSelection, cancellationToken);
             _preferredSelection = null;
+            _ = AnnotateAsync();
             StatusMessage = string.Empty;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -463,6 +484,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
                 _history.NavigateTo(parent);
                 _listing = loaded;
                 ReplaceFiles(loaded, Array.Empty<string>());
+                _ = AnnotateAsync();
                 return true;
             }
             catch (Exception parentError) when (parentError is IOException or UnauthorizedAccessException)
@@ -517,13 +539,17 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     {
         _releasedVolumes.Add(root);
         if (IsSearching && Overlaps([CurrentPath], root)) CancelSearch();
+        if (IsShowingReleasedVolume) _annotationCts?.Cancel();
         UpdateWatcher();
     }
 
     internal bool IsWatching => _watcher is not null;
     internal void ResumeWatching(string root)
     {
-        if (_releasedVolumes.Remove(root)) UpdateWatcher();
+        var wasPaused = IsShowingReleasedVolume;
+        if (!_releasedVolumes.Remove(root)) return;
+        UpdateWatcher();
+        if (wasPaused && Directory.Exists(CurrentPath)) _ = AnnotateAsync();
     }
 
     private Task ResumeDeferredSearchAsync()
@@ -562,16 +588,17 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         foreach (var target in targets) PathSafety.EnsureNotRoot(target);
         var (activity, token) = BeginOperation("Move to Trash");
         var processed = 0;
+        var undo = new List<UndoableOperation>();
         try
         {
-            await MutateAsync(targets.Select(x => Path.GetDirectoryName(x)!).ToArray(), async () =>
+            await MutateAsync(targets.Select(x => Path.GetDirectoryName(x)!).ToArray(), () => RecordAfterAsync(undo, async () =>
             {
                 foreach (var target in targets)
                 {
                     token.ThrowIfCancellationRequested();
                     var trashedPath = await _fileSystemService.MoveToTrashAsync(target);
                     if (!string.IsNullOrWhiteSpace(trashedPath))
-                        await _undoRedoService.RecordOperationAsync(new UndoableOperation
+                        undo.Add(new UndoableOperation
                         {
                             OperationType = "trash",
                             SourcePath = target,
@@ -584,7 +611,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
                             ? "Moved to system Trash; undo is unavailable on this platform."
                             : $"Moved {Path.GetFileName(target)} to Trash.");
                 }
-            });
+            }));
             FinishOperation(activity, "Completed", $"{processed} item(s) moved to Trash.");
             StatusMessage = $"Moved {processed} item(s) to Trash";
         }
@@ -643,7 +670,15 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         try { await _undoRedoService.UndoAsync(); succeeded = true; StatusMessage = "Operation undone"; }
         catch (Exception ex) { _operationPaths = null; StatusMessage = $"Undo failed: {ex.Message}"; await NotifyOperationFailureAsync("Undo failed", StatusMessage); }
         finally { IsWorking = false; }
-        if (succeeded) await RefreshAsync();
+        await RefreshAfterHistoryAsync(succeeded);
+    }
+
+    /// <summary>A failed undo or redo may still have changed some items; show them, but keep the error message.</summary>
+    private async Task RefreshAfterHistoryAsync(bool succeeded)
+    {
+        var message = StatusMessage;
+        if (succeeded || _refreshPending) await RefreshAsync();
+        if (StatusMessage.Length == 0) StatusMessage = message;
     }
 
     [RelayCommand(CanExecute = nameof(CanRedo))]
@@ -655,7 +690,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         try { await _undoRedoService.RedoAsync(); succeeded = true; StatusMessage = "Operation redone"; }
         catch (Exception ex) { _operationPaths = null; StatusMessage = $"Redo failed: {ex.Message}"; await NotifyOperationFailureAsync("Redo failed", StatusMessage); }
         finally { IsWorking = false; }
-        if (succeeded) await RefreshAsync();
+        await RefreshAfterHistoryAsync(succeeded);
     }
 
     private void OnUndoRedoOperationApplied(object? sender, FileOperationCompletedEventArgs args)
@@ -702,6 +737,60 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             });
         }, new[] { target });
     }
+    public Task CreateFileInAsync(string parentPath, string name)
+    {
+        var parent = PathSafety.FullPath(parentPath);
+        PathSafety.ValidateName(name);
+        var target = Path.Combine(parent, name);
+        return MutateAsync(new[] { parent }, async () =>
+        {
+            await _fileSystemService.CreateFileAsync(target);
+            await _undoRedoService.RecordOperationAsync(new UndoableOperation
+            {
+                OperationType = "createfile", DestinationPath = target, Timestamp = DateTime.UtcNow
+            });
+        }, new[] { target });
+    }
+
+    public Task RenameItemsAsync(IReadOnlyList<BatchRenameItem> plan)
+    {
+        var steps = new List<UndoableOperation>();
+        return MutateAsync(plan.Select(item => Path.GetDirectoryName(item.Path)!).Distinct(PathSafety.Comparer).ToArray(),
+            () => RecordAfterAsync(steps, () => BatchRename.ApplyAsync(_fileSystemService, plan, steps)),
+            plan.Select(item => Path.Combine(Path.GetDirectoryName(item.Path)!, item.NewName)).ToArray());
+    }
+
+    /// <summary>Copy each item next to itself, as one step even when search results come from several folders.</summary>
+    public Task DuplicateAsync(IReadOnlyList<string> paths) => TransferAsync(paths, source => Path.GetDirectoryName(source)!, copy: true);
+
+    /// <summary>The selection as the view orders it. The order it was selected in is arbitrary.</summary>
+    public IReadOnlyList<FileSystemObject> SelectionInDisplayOrder()
+    {
+        var selected = SelectedItems.ToHashSet();
+        var items = Files.Where(selected.Contains);
+        if (typeof(FileSystemObject).GetProperty(SortColumn) is not { } column || SortColumn == ExplorerColumnCatalog.Name)
+        {
+            var names = new FolderNameComparer();
+            return (SortDescending ? items.OrderByDescending(item => item, names) : items.OrderBy(item => item, names)).ToArray();
+        }
+        return (SortDescending ? items.OrderByDescending(column.GetValue) : items.OrderBy(column.GetValue)).ToArray();
+    }
+
+    /// <summary>Record whatever completed as one undo step, even when the work fails or is cancelled part-way.</summary>
+    private async Task RecordAfterAsync(List<UndoableOperation> completed, Func<Task> work)
+    {
+        try { await work(); }
+        finally { await _undoRedoService.RecordOperationsAsync(completed); }
+    }
+
+    private Task<PasteConflictDecision?> ResolveConflictAsync(PasteConflict conflict, CancellationToken cancellationToken)
+    {
+        if (_dialogs is not { } dialogs) return Task.FromResult<PasteConflictDecision?>(null);
+        return Avalonia.Application.Current is null || Dispatcher.UIThread.CheckAccess()
+            ? dialogs.ResolveConflictAsync(conflict, cancellationToken)
+            : Dispatcher.UIThread.InvokeAsync(() => dialogs.ResolveConflictAsync(conflict, cancellationToken));
+    }
+
     private async Task MutateAsync(string[] affected, Func<Task> operation, string[]? select = null)
     {
         if (IsBusy) throw new InvalidOperationException("This pane is busy. Try again when it finishes.");
@@ -800,7 +889,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
                     > 1 => $"{opVerb} {clipboardPaths.Length} items…",
                     _ => $"{opVerb} items…"
                 };
-                result = await _dialogs.ShowOperationProgressAsync(title, (dlgProgress, dlgToken) =>
+                result = await _dialogs.ShowOperationProgressAsync(title, async (dlgProgress, dlgToken) =>
                 {
                     using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(token, dlgToken);
                     var combinedProgress = new Progress<PasteProgressEventArgs>(args =>
@@ -808,7 +897,8 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
                         ((IProgress<PasteProgressEventArgs>)progress).Report(args);
                         dlgProgress.Report(args);
                     });
-                    return _clipboardService.PasteAsync(destination, linkedCts.Token, combinedProgress);
+                    // Await here: disposing the linked source early would disconnect the dialog's Cancel button.
+                    return await _clipboardService.PasteAsync(destination, linkedCts.Token, combinedProgress, ResolveConflictAsync);
                 });
             }
             else
@@ -820,14 +910,10 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             {
                 affected.Add(Path.GetDirectoryName(item.DestinationPath)!);
                 if (item.Operation == ClipboardOperation.Cut) affected.Add(Path.GetDirectoryName(item.SourcePath)!);
-                await _undoRedoService.RecordOperationAsync(new UndoableOperation
-                {
-                    OperationType = item.Operation == ClipboardOperation.Cut ? "move" : "copy",
-                    SourcePath = item.SourcePath,
-                    DestinationPath = item.DestinationPath,
-                    Timestamp = DateTime.UtcNow
-                });
             }
+            await _undoRedoService.RecordOperationsAsync(successes.SelectMany(item => FileTransfer.UndoSteps(item.SourcePath,
+                new FileTransferResult(item.DestinationPath, ReplacedTrashPath: item.ReplacedTrashPath),
+                item.Operation != ClipboardOperation.Cut)).ToArray());
             // A failed directory copy may leave a partial target. A failed source
             // removal after a cross-volume copy may also have changed the source.
             foreach (var item in result.Items.Where(x => x.Status == PasteItemStatus.Failed))
@@ -933,6 +1019,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         _searchService.ClearCache(CurrentPath);
         SetQuerySilently(string.Empty);
         ReplaceFiles(_listing);
+        _ = AnnotateAsync();
         StatusMessage = string.Empty;
     }
     private void StopSearch()
@@ -964,6 +1051,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         {
             _searchService.ClearCache(CurrentPath);
             ReplaceFiles(_listing);
+            _ = AnnotateAsync();
             StatusMessage = string.Empty;
             return;
         }
@@ -982,6 +1070,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             token.ThrowIfCancellationRequested();
             if (generation != _searchGeneration || !PathSafety.Comparer.Equals(path, CurrentPath) || query != SearchQuery) return;
             await ReplaceFilesBatchedAsync(results.OfType<FileSystemObject>(), null, token);
+            _ = AnnotateAsync();
             var warnings = (results as SearchResults)?.Warnings.Count ?? 0;
             StatusMessage = $"Found {Files.Count} items" + (warnings > 0 ? $"; {warnings} folders could not be read. {(results as SearchResults)!.Warnings[0]}" : "");
         }
@@ -1003,10 +1092,14 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     public void ToggleShowDotFiles() => ShowDotFiles = !ShowDotFiles;
 
+    private bool IsShown(FileSystemObject item) => (ShowDotFiles || (!item.IsHidden && !item.Name.StartsWith('.')))
+        && MatchesFilter(item);
+
     private void ReplaceFiles(IEnumerable<FileSystemObject> items, IEnumerable<string>? selectedPaths = null)
     {
         var keep = new HashSet<string>(selectedPaths ?? SelectedItems.Select(x => x.Path), PathSafety.Comparer);
-        var visible = items.Where(x => ShowDotFiles || (!x.IsHidden && !x.Name.StartsWith('.')));
+        SetUnfiltered(items as IReadOnlyCollection<FileSystemObject> ?? items.ToList());
+        var visible = _unfiltered.Where(IsShown);
         Files = new ObservableCollection<FileSystemObject>(visible);
         SetSelectedItems(Files.Where(x => keep.Contains(x.Path)));
         RunInBackground(UpdateClipboardAsync, "Clipboard refresh");
@@ -1024,7 +1117,8 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         }
 
         var keep = new HashSet<string>(selectedPaths ?? SelectedItems.Select(x => x.Path), PathSafety.Comparer);
-        var visible = source.Where(x => ShowDotFiles || (!x.IsHidden && !x.Name.StartsWith('.'))).ToList();
+        SetUnfiltered(source.ToList());
+        var visible = _unfiltered.Where(IsShown).ToList();
         var collection = new ObservableCollection<FileSystemObject>();
         Files = collection;
         for (var i = 0; i < visible.Count; i += FileBatchSize)
@@ -1033,72 +1127,85 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             var end = Math.Min(i + FileBatchSize, visible.Count);
             for (var j = i; j < end; j++) collection.Add(visible[j]);
             await Task.Yield();
+            // Typing in the filter while the rest loads has already replaced this list with a complete one.
+            if (!ReferenceEquals(Files, collection)) return;
         }
         SetSelectedItems(collection.Where(x => keep.Contains(x.Path)));
         RunInBackground(UpdateClipboardAsync, "Clipboard refresh");
     }
 
     /// <summary>Move or copy external/internal drop paths into a destination folder.</summary>
-    public async Task TransferPathsAsync(IReadOnlyList<string> sources, string destination, bool copy)
+    public Task TransferPathsAsync(IReadOnlyList<string> sources, string destination, bool copy)
+    {
+        var folder = PathSafety.FullPath(destination);
+        return TransferAsync(sources, _ => folder, copy);
+    }
+
+    private async Task TransferAsync(IReadOnlyList<string> sources, Func<string, string> destinationFor, bool copy)
     {
         if (IsBusy)
         {
             StatusMessage = "This pane is busy. Try again when it finishes.";
             return;
         }
-        var dest = PathSafety.FullPath(destination);
         var snapshot = sources.Select(PathSafety.FullPath).Distinct(PathSafety.Comparer).ToArray();
         if (snapshot.Length == 0) return;
+        foreach (var source in snapshot) PathSafety.EnsureNotRoot(source);
+        var destinations = snapshot.Select(destinationFor).Distinct(PathSafety.Comparer).ToArray();
+        var place = destinations.Length == 1 ? Path.GetFileName(destinations[0]) : $"{destinations.Length} folders";
         var (activity, token) = BeginOperation(copy ? "Copy" : "Move");
         var processed = 0;
         var created = new List<string>();
         var failures = new List<string>();
+        var skipped = 0;
+        var undo = new List<UndoableOperation>();
+        var conflicts = new PasteConflictSession(ResolveConflictAsync);
         try
         {
             var affected = snapshot.Select(Path.GetDirectoryName).OfType<string>()
-                .Append(dest).Distinct(PathSafety.Comparer).ToArray();
-            await MutateAsync(affected, async () =>
+                .Concat(destinations).Distinct(PathSafety.Comparer).ToArray();
+            await MutateAsync(affected, () => RecordAfterAsync(undo, async () =>
             {
                 foreach (var source in snapshot)
                 {
                     token.ThrowIfCancellationRequested();
+                    var dest = destinationFor(source);
                     try
                     {
-                        PathSafety.EnsureNotRoot(source);
                         var sourceParent = Path.GetDirectoryName(source)!;
                         if (!copy && PathSafety.Comparer.Equals(PathSafety.FullPath(sourceParent), dest))
                         {
                             processed++;
                             continue;
                         }
-                        PathSafety.EnsureOutside(source, dest);
-                        var target = UniqueTransferPath(dest, Path.GetFileName(source), Directory.Exists(source));
-                        if (copy) await _fileSystemService.CopyAsync(source, target);
-                        else await _fileSystemService.MoveAsync(source, target);
-                        created.Add(target);
-                        await _undoRedoService.RecordOperationAsync(new UndoableOperation
-                        {
-                            OperationType = copy ? "copy" : "move",
-                            SourcePath = source,
-                            DestinationPath = target,
-                            Timestamp = DateTime.UtcNow
-                        });
+                        var result = await FileTransfer.ExecuteAsync(_fileSystemService, source, dest, copy, conflicts,
+                            snapshot.Length - processed, token);
                         processed++;
+                        if (result.DestinationPath is null)
+                        {
+                            skipped++;
+                            UpdateOperation(activity, processed, snapshot.Length, $"Skipped {Path.GetFileName(source)}.");
+                            continue;
+                        }
+                        created.Add(result.DestinationPath);
+                        undo.AddRange(FileTransfer.UndoSteps(source, result, copy));
                         UpdateOperation(activity, processed, snapshot.Length,
                             $"{(copy ? "Copied" : "Moved")} {Path.GetFileName(source)}.");
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
                         Serilog.Log.Warning(ex, "Unable to transfer {SourcePath} to {Destination}", source, dest);
+                        processed++;
                         failures.Add($"{Path.GetFileName(source)}: {ex.Message}");
                     }
                 }
-            });
+            }));
             var status = failures.Count == 0 ? "Completed" : "Completed with errors";
-            var details = $"{created.Count} succeeded; {failures.Count} failed."
+            var details = $"{created.Count} succeeded; {skipped} skipped; {failures.Count} failed."
                 + (failures.Count > 0 ? $" {failures[0]}" : string.Empty);
             FinishOperation(activity, status, details);
-            StatusMessage = $"{(copy ? "Copied" : "Moved")} {created.Count} item(s) to {Path.GetFileName(dest)}"
+            StatusMessage = $"{(copy ? "Copied" : "Moved")} {created.Count} item(s) to {place}"
+                + (skipped > 0 ? $"; skipped {skipped}" : string.Empty)
                 + (failures.Count > 0 ? $"; {failures.Count} failed. {failures[0]}" : string.Empty);
         }
         catch (OperationCanceledException)
@@ -1108,20 +1215,10 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         }
         catch (Exception ex)
         {
-            Serilog.Log.Error(ex, "Transfer to {Destination} failed", dest);
+            Serilog.Log.Error(ex, "Transfer to {Destination} failed", place);
             FinishOperation(activity, "Failed", ex.Message);
             StatusMessage = $"Transfer failed: {ex.Message}";
         }
-    }
-
-    private static string UniqueTransferPath(string parent, string name, bool directory)
-    {
-        var candidate = Path.Combine(parent, name);
-        var stem = directory ? name : Path.GetFileNameWithoutExtension(name);
-        var extension = directory ? string.Empty : Path.GetExtension(name);
-        for (var i = 1; Path.Exists(candidate) || File.Exists(candidate) || Directory.Exists(candidate); i++)
-            candidate = Path.Combine(parent, $"{stem} {i}{extension}");
-        return candidate;
     }
 
     private void RunInBackground(Func<Task> action, string context)

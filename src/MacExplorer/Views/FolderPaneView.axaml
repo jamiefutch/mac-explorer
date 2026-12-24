@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:models="using:MacExplorer.Models"
              xmlns:vm="using:MacExplorer.ViewModels"
+             xmlns:services="using:MacExplorer.Services"
              xmlns:converters="using:MacExplorer.Converters"
              x:Class="MacExplorer.Views.FolderPaneView"
              x:DataType="vm:FileBrowserViewModel"
@@ -11,8 +12,21 @@
       <converters:ExplorerIconConverter x:Key="ItemIcon" />
       <converters:FileThumbnailConverter x:Key="FileThumbnail" />
       <converters:BooleanNegationConverter x:Key="BooleanNegation" />
-      <converters:ExplorerSizeConverter x:Key="ItemSize" />
       <converters:CutOpacityConverter x:Key="CutOpacity" />
+      <DataTemplate x:Key="ItemMarks" x:DataType="models:FileSystemObject">
+        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" IsVisible="{Binding HasMarks}">
+          <ItemsControl ItemsSource="{Binding Tags}" VerticalAlignment="Center">
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="2" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="services:FinderTag">
+                <Ellipse Width="9" Height="9" Fill="{Binding Brush}" ToolTip.Tip="{Binding Name}" AutomationProperties.Name="{Binding Name}" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock Text="{Binding GitBadge}" Foreground="{Binding GitBrush}" FontSize="11" FontWeight="Bold"
+                     VerticalAlignment="Center" ToolTip.Tip="{Binding GitStatus}" />
+        </StackPanel>
+      </DataTemplate>
     </ResourceDictionary>
   </UserControl.Resources>
   <UserControl.Styles>
@@ -55,19 +69,31 @@
     </Style>
   </UserControl.Styles>
   <Border x:Name="PaneBorder" Classes="paneFrame" BorderThickness="1">
-    <Grid RowDefinitions="32,2,*">
+    <Grid RowDefinitions="32,2,Auto,*">
       <Border Grid.Row="0" Background="{DynamicResource ExplorerChromeBrush}" Padding="8,0">
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
           <TextBox x:Name="PaneAddressTextBox" Classes="address" Text="{Binding AddressText, Mode=TwoWay}"
                    PlaceholderText="Enter a folder path" KeyDown="OnAddressKeyDown" GotFocus="OnAddressGotFocus"
                    PointerPressed="OnAddressPointerPressed"
                    ToolTip.Tip="{Binding CurrentPath}" AutomationProperties.Name="Folder location" />
-          <TextBlock Grid.Column="1" Text="{Binding Files.Count, StringFormat='{}{0} items'}" Margin="12,0,0,0"
+          <TextBlock x:Name="GitBranchText" Grid.Column="1" Text="{Binding GitBranch}" MaxWidth="180" TextTrimming="CharacterEllipsis"
+                     IsVisible="{Binding GitBranch, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                     FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource ExplorerAccentBrush}"
+                     ToolTip.Tip="Current Git branch" AutomationProperties.Name="Current Git branch" />
+          <TextBlock Grid.Column="2" Text="{Binding Files.Count, StringFormat='{}{0} items'}" Margin="12,0,0,0"
                      FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource ExplorerMutedBrush}" />
         </Grid>
       </Border>
       <Border x:Name="ActiveIndicator" Grid.Row="1" Background="{DynamicResource ExplorerAccentBrush}" />
-      <Grid Grid.Row="2">
+      <Border Grid.Row="2" IsVisible="{Binding IsFilterVisible}" Background="{DynamicResource ExplorerChromeBrush}" Padding="8,2">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+          <TextBox x:Name="FilterTextBox" Classes="address" Text="{Binding FilterText, Mode=TwoWay}"
+                   PlaceholderText="Filter this folder" KeyDown="OnFilterKeyDown" AutomationProperties.Name="Filter this folder" />
+          <Button Grid.Column="1" Content="✕" Click="OnFilterClose" Padding="6,2" MinHeight="24"
+                  ToolTip.Tip="Clear filter (Esc)" AutomationProperties.Name="Clear filter" />
+        </Grid>
+      </Border>
+      <Grid Grid.Row="3">
         <DataGrid x:Name="Details" Classes="fileView" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Extended"
                   x:DataType="models:FileSystemObject"
                   RowHeight="30" HeadersVisibility="Column" GridLinesVisibility="None" BorderThickness="0"
@@ -78,11 +104,12 @@
             <DataGridTemplateColumn Header="Name" SortMemberPath="Name" Width="2*" MinWidth="180">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate x:DataType="models:FileSystemObject">
-                  <Grid ColumnDefinitions="18,*" Margin="0,0,6,0" VerticalAlignment="Center"
+                  <Grid ColumnDefinitions="18,*,Auto" Margin="0,0,6,0" VerticalAlignment="Center"
                         Opacity="{Binding IsCut, Converter={StaticResource CutOpacity}}">
                     <Path Classes="fileIcon" Classes.folder="{Binding IsFolder}" Data="{Binding ., Converter={StaticResource ItemIcon}}" />
                     <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" Margin="8,0,0,0"
                                VerticalAlignment="Center" ToolTip.Tip="{Binding Name}" />
+                    <ContentControl Grid.Column="2" Content="{Binding .}" ContentTemplate="{StaticResource ItemMarks}" Margin="6,0,0,0" Focusable="False" />
                   </Grid>
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
@@ -93,7 +120,7 @@
             <DataGridTemplateColumn Header="Size" SortMemberPath="Size" Width="96" MinWidth="75">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate x:DataType="models:FileSystemObject">
-                  <TextBlock Text="{Binding ., Converter={StaticResource ItemSize}}" HorizontalAlignment="Right"
+                  <TextBlock Text="{Binding SizeText}" ToolTip.Tip="{Binding SizeNote}" HorizontalAlignment="Right"
                              VerticalAlignment="Center" Classes="fileMetadata" />
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
@@ -116,10 +143,11 @@
                  Foreground="{DynamicResource ExplorerTextBrush}">
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="models:FileSystemObject">
-              <Grid ColumnDefinitions="18,*" Opacity="{Binding IsCut, Converter={StaticResource CutOpacity}}">
+              <Grid ColumnDefinitions="18,*,Auto" Opacity="{Binding IsCut, Converter={StaticResource CutOpacity}}">
                 <Path Classes="fileIcon" Classes.folder="{Binding IsFolder}" Data="{Binding ., Converter={StaticResource ItemIcon}}" />
                 <TextBlock Grid.Column="1" Text="{Binding Name}" Margin="8,0,0,0" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+                <ContentControl Grid.Column="2" Content="{Binding .}" ContentTemplate="{StaticResource ItemMarks}" Margin="6,0,0,0" Focusable="False" />
               </Grid>
             </DataTemplate>
           </ListBox.ItemTemplate>
@@ -139,6 +167,8 @@
                   <Image Source="{Binding Path, Converter={StaticResource FileThumbnail}}" Stretch="Uniform"
                          MaxWidth="92" MaxHeight="88" HorizontalAlignment="Center" VerticalAlignment="Center"
                          IsVisible="{Binding HasImagePreview}" />
+                  <ContentControl Content="{Binding .}" ContentTemplate="{StaticResource ItemMarks}" HorizontalAlignment="Right"
+                                  VerticalAlignment="Top" Focusable="False" />
                 </Grid>
                 <TextBlock Text="{Binding Name}" TextAlignment="Center" TextTrimming="CharacterEllipsis"
                            MaxLines="2" TextWrapping="Wrap" ToolTip.Tip="{Binding Name}" />
