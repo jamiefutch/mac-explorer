@@ -47,6 +47,9 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     /// <summary>Narrows the items already shown; unlike search it never looks in subfolders.</summary>
     [ObservableProperty] private string _filterText = string.Empty;
     [ObservableProperty] private bool _isFilterVisible;
+    /// <summary>An <see cref="ExplorerColumnCatalog"/> column. The view does the sorting.</summary>
+    [ObservableProperty] private string _sortColumn = ExplorerColumnCatalog.Name;
+    [ObservableProperty] private bool _sortDescending;
     private IReadOnlyCollection<FileSystemObject> _unfiltered = Array.Empty<FileSystemObject>();
     [ObservableProperty] private string _addressText = string.Empty;
     [ObservableProperty] private ObservableCollection<FileSystemObject> _files = new();

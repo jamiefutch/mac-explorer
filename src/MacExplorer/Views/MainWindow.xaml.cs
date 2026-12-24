@@ -47,6 +47,8 @@ public partial class MainWindow : Window
     private NativeMenuItem? _nextTabMenu;
     private NativeMenuItem? _moveTabToWindowMenu;
     private NativeMenuItem? _bringAllToFrontMenu;
+    private NativeMenuItem? _previewMenu;
+    private NativeMenuItem? _restoreSessionMenu;
     private NativeMenu? _windowMenu;
     private int _windowListStartIndex;
     private readonly List<NativeMenuItem> _viewItems = new();
@@ -71,6 +73,7 @@ public partial class MainWindow : Window
                 vm.CloseWindowRequested -= OnCloseWindowRequested;
                 vm.PropertyChanged -= OnViewModelChanged;
                 UnsubscribeBrowsers();
+                vm.SaveSession();
                 vm.Dispose();
             }
         };
@@ -426,6 +429,8 @@ public partial class MainWindow : Window
         if (ViewModel is not { } vm) return;
         if (action == ExplorerAction.FocusAddress) { FocusAddressBox(); return; }
         if (action == ExplorerAction.FocusSearch) { FocusSearchBox(); return; }
+        if (action == ExplorerAction.TogglePreview) { vm.TogglePreviewCommand.Execute(null); return; }
+        if (action == ExplorerAction.QuickJump) { await vm.QuickJumpCommand.ExecuteAsync(null); return; }
         if (action == ExplorerAction.FilterFolder) { (FocusedPane ?? ActivePane)?.ShowFilter(); return; }
         if (action == ExplorerAction.ToggleHiddenFiles) { vm.ToggleShowDotFilesCommand.Execute(null); return; }
         if (action == ExplorerAction.ToggleStatusMessages) { vm.ToggleShowStatusMessagesCommand.Execute(null); return; }
@@ -633,6 +638,13 @@ public partial class MainWindow : Window
         _liveRefreshMenu = MenuItem("Live Refresh", () => { ViewModel?.ToggleLiveRefresh(); return Task.CompletedTask; });
         _liveRefreshMenu.ToggleType = MenuItemToggleType.CheckBox;
         view.Items.Add(_liveRefreshMenu);
+        _previewMenu = ActionMenu("Preview", ExplorerAction.TogglePreview);
+        _previewMenu.ToggleType = MenuItemToggleType.CheckBox;
+        view.Items.Add(_previewMenu);
+        _restoreSessionMenu = MenuItem("Restore Tabs at Launch", () => { ViewModel?.ToggleRestoreSession(); return Task.CompletedTask; });
+        _restoreSessionMenu.ToggleType = MenuItemToggleType.CheckBox;
+        view.Items.Add(_restoreSessionMenu);
+        view.Items.Add(ActionMenu("Go to Folder…", ExplorerAction.QuickJump));
         view.Items.Add(ActionMenu("Filter Folder", ExplorerAction.FilterFolder));
         view.Items.Add(ActionMenu("Toggle Quick Access", ExplorerAction.ToggleQuickAccess));
         view.Items.Add(ActionMenu("Clear Messages", ExplorerAction.ClearMessages));
@@ -1114,6 +1126,8 @@ public partial class MainWindow : Window
         if (_dualPaneMenu is not null) _dualPaneMenu.IsChecked = ViewModel?.IsDualPaneVisible == true;
         if (_statusMessagesMenu is not null) _statusMessagesMenu.IsChecked = ViewModel?.ShowStatusMessages == true;
         if (_liveRefreshMenu is not null) _liveRefreshMenu.IsChecked = ViewModel?.LiveRefreshEnabled == true;
+        if (_previewMenu is not null) _previewMenu.IsChecked = ViewModel?.IsPreviewVisible == true;
+        if (_restoreSessionMenu is not null) _restoreSessionMenu.IsChecked = ViewModel?.RestoreSession == true;
         if (_fullScreenMenu is not null) _fullScreenMenu.Header = FullScreenMenuLabel();
         for (var i = 0; i < _viewItems.Count; i++) _viewItems[i].IsChecked = ViewModel?.ViewModeIndex == i;
         var visibleColumns = ViewModel?.VisibleColumns;

@@ -178,6 +178,7 @@
         <ColumnDefinition Width="184" MinWidth="140" MaxWidth="340" />
         <ColumnDefinition Width="5" />
         <ColumnDefinition Width="*" MinWidth="480" />
+        <ColumnDefinition Width="Auto" />
       </Grid.ColumnDefinitions>
       <Border Background="{DynamicResource ExplorerSidebarBrush}" Padding="0,12,0,6">
         <DockPanel>
@@ -227,6 +228,27 @@
                               ArchiveExtractRequested="OnPaneArchiveExtractRequested"
                               ArchiveCreateRequested="OnPaneArchiveCreateRequested" />
       </Grid>
+      <Border Grid.Column="3" x:Name="PreviewPane" Width="280" IsVisible="{Binding IsPreviewVisible}" Padding="14"
+              Background="{DynamicResource ExplorerSurfaceBrush}" BorderBrush="{DynamicResource ExplorerBorderBrush}"
+              BorderThickness="1,0,0,0" AutomationProperties.Name="File preview">
+        <DockPanel DataContext="{Binding Preview}">
+          <TextBlock DockPanel.Dock="Top" Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"
+                     IsVisible="{Binding Title, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          <TextBlock DockPanel.Dock="Top" Text="{Binding Details}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,8"
+                     Foreground="{DynamicResource ExplorerMutedBrush}" />
+          <TextBlock DockPanel.Dock="Top" Text="{Binding Note}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"
+                     IsVisible="{Binding Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                     Foreground="{DynamicResource ExplorerMutedBrush}" />
+          <Panel>
+            <Image Source="{Binding Image}" StretchDirection="DownOnly" VerticalAlignment="Top"
+                   IsVisible="{Binding Image, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <TextBox Text="{Binding Text, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+                     FontFamily="Menlo,Consolas,monospace" FontSize="11" BorderThickness="0" Background="Transparent"
+                     Foreground="{DynamicResource ExplorerTextBrush}" AutomationProperties.Name="File contents"
+                     IsVisible="{Binding Text, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          </Panel>
+        </DockPanel>
+      </Border>
     </Grid>
     <Border Grid.Row="3" x:Name="OperationsBorder" IsVisible="{Binding ActiveBrowser.HasOperationHistory}"
             BorderBrush="{DynamicResource ExplorerBorderBrush}" BorderThickness="0,1,0,1" Padding="12,6"

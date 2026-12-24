@@ -34,6 +34,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private string? _initialPathOverride;
     private string? _initialRightPathOverride;
     private bool _suppressUiPersist;
+    private bool _canRestoreSession = true;
 
     [ObservableProperty] private string _title = "Mac Explorer";
     [ObservableProperty] private int _viewModeIndex;
@@ -42,6 +43,9 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty] private bool _isDualPaneVisible;
     [ObservableProperty] private SidebarItem? _selectedSidebarItem;
     [ObservableProperty] private bool _showStatusMessages = true;
+    [ObservableProperty] private bool _isPreviewVisible;
+    public PreviewViewModel Preview { get; } = new();
+    public bool RestoreSession => _locations.RestoreSession;
 
     public SidebarViewModel SidebarViewModel => _sidebarViewModel;
     public ObservableCollection<ExplorerTabViewModel> Tabs { get; } = new();
@@ -100,6 +104,9 @@ public partial class MainWindowViewModel : ViewModelBase
         LeftBrowser.LiveRefreshEnabled = _locations.LiveRefreshEnabled;
         RightBrowser.LiveRefreshEnabled = _locations.LiveRefreshEnabled;
         ViewModeIndex = Math.Clamp(_locations.ViewModeIndex, 0, 2);
+        ApplySort(leftBrowser);
+        ApplySort(rightBrowser);
+        _isPreviewVisible = _locations.IsPreviewVisible;
         IsDualPaneVisible = _locations.IsDualPaneVisible;
         _showStatusMessages = _locations.ShowStatusMessages;
         SynchronizeChrome();
@@ -117,6 +124,7 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         _locations.VisibleColumnsChanged -= OnVisibleColumnsChanged;
         _sidebarViewModel.Dispose();
+        Preview.Dispose();
         Tabs.CollectionChanged -= OnTabsChanged;
         foreach (var tab in Tabs)
         {
@@ -148,12 +156,89 @@ public partial class MainWindowViewModel : ViewModelBase
         _initialized = true;
         try
         {
+            if (string.IsNullOrWhiteSpace(LeftBrowser.CurrentPath)) await RestoreTabsAsync();
             if (string.IsNullOrWhiteSpace(LeftBrowser.CurrentPath))
                 await LeftBrowser.NavigateToAsync(_initialPathOverride ?? _locations.InitialLeftPath);
             if (IsDualPaneVisible) await InitializeRightAsync();
         }
         catch (Exception ex) { LeftBrowser.StatusMessage = ex.Message; _initialized = false; }
         SynchronizeChrome();
+    }
+
+    private async Task RestoreTabsAsync()
+    {
+        if (!_canRestoreSession || !_locations.RestoreSession || _initialPathOverride is not null) return;
+        // Checking a disconnected network folder can take a while.
+        static Task<bool> ExistsAsync(string path) => Task.Run(() => !string.IsNullOrWhiteSpace(path) && Directory.Exists(path));
+        var saved = _locations.SessionTabs.ToArray();
+        ExplorerTabViewModel? active = null;
+        var first = true;
+        for (var index = 0; index < saved.Length; index++)
+        {
+            if (!await ExistsAsync(saved[index].LeftPath)) continue;
+            var tab = first ? ActiveTab : AddTab();
+            if (tab is null) break;
+            await tab.LeftBrowser.NavigateToAsync(saved[index].LeftPath);
+            if (await ExistsAsync(saved[index].RightPath)) await tab.RightBrowser.NavigateToAsync(saved[index].RightPath);
+            if (string.IsNullOrWhiteSpace(tab.LeftBrowser.CurrentPath))
+            {
+                if (!first) RemoveTab(tab);
+                continue;
+            }
+            first = false;
+            if (index == _locations.SessionActiveTab) active = tab;
+        }
+        ActivateTab(active);
+    }
+
+    /// <summary>Remember this window's tabs. When several windows close, the last one is restored.</summary>
+    public void SaveSession()
+    {
+        var tabs = Tabs.Where(tab => !string.IsNullOrWhiteSpace(tab.LeftBrowser.CurrentPath)).ToList();
+        if (tabs.Count == 0) return;
+        _locations.SessionTabs = tabs.Select(tab => new SessionTab
+        {
+            LeftPath = tab.LeftBrowser.CurrentPath, RightPath = tab.RightBrowser.CurrentPath
+        }).ToList();
+        _locations.SessionActiveTab = Math.Max(0, tabs.IndexOf(ActiveTab));
+        PersistUiSettings();
+    }
+
+    public void ToggleRestoreSession()
+    {
+        _locations.RestoreSession = !_locations.RestoreSession;
+        PersistUiSettings();
+        OnPropertyChanged(nameof(RestoreSession));
+    }
+
+    private void ApplySort(FileBrowserViewModel browser) =>
+        (browser.SortColumn, browser.SortDescending) = (_locations.SortColumn, _locations.SortDescending);
+
+    [RelayCommand]
+    private void TogglePreview() => IsPreviewVisible = !IsPreviewVisible;
+    partial void OnIsPreviewVisibleChanged(bool value)
+    {
+        UpdatePreview();
+        PersistUiSettings();
+    }
+    private void UpdatePreview() => _ = Preview.Show(IsPreviewVisible ? ActiveBrowser.SelectedFile : null);
+
+    [RelayCommand]
+    private async Task QuickJumpAsync()
+    {
+        var browser = ActiveBrowser;
+        var folders = _locations.RecentFolders.Concat(_sidebarViewModel.Items.Select(item => item.Path))
+            .Where(path => !string.IsNullOrWhiteSpace(path) && !PathSafety.Comparer.Equals(path, browser.CurrentPath))
+            .Distinct(PathSafety.Comparer).ToArray();
+        await WithDialogAsync(browser, async () =>
+        {
+            var folder = await _dialogs!.PickFolderAsync(folders, () =>
+            {
+                _locations.RecentFolders.Clear();
+                PersistUiSettings();
+            });
+            if (folder is not null) await browser.NavigateToAsync(folder);
+        });
     }
 
     public void ActivateBrowser(FileBrowserViewModel browser)
@@ -213,6 +298,43 @@ public partial class MainWindowViewModel : ViewModelBase
     private async Task OpenTabAsync(string? folder)
     {
         if (_browserFactory is null) return;
+        var sourceTab = ActiveTab;
+        var leftPath = folder ?? (string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath)
+            ? _locations.HomePath : ActiveBrowser.CurrentPath);
+        var rightPath = string.IsNullOrWhiteSpace(sourceTab.RightBrowser.CurrentPath)
+            ? leftPath : sourceTab.RightBrowser.CurrentPath;
+        var tab = AddTab()!;
+        var (left, right) = (tab.LeftBrowser, tab.RightBrowser);
+        try
+        {
+            await left.NavigateToAsync(leftPath);
+            await right.NavigateToAsync(rightPath);
+            if (string.IsNullOrWhiteSpace(left.CurrentPath))
+            {
+                RemoveTab(tab);
+                ActiveBrowser.StatusMessage = left.StatusMessage;
+                return;
+            }
+            ActivateTab(tab);
+        }
+        catch (Exception ex)
+        {
+            RemoveTab(tab);
+            ActiveBrowser.StatusMessage = $"Could not open new tab: {ex.Message}";
+        }
+    }
+
+    private void RemoveTab(ExplorerTabViewModel tab)
+    {
+        Tabs.Remove(tab);
+        DetachBrowser(tab.LeftBrowser);
+        DetachBrowser(tab.RightBrowser);
+    }
+
+    /// <summary>Adds an empty tab with this window's settings, without activating it.</summary>
+    private ExplorerTabViewModel? AddTab()
+    {
+        if (_browserFactory is null) return null;
         var left = _browserFactory();
         var right = _browserFactory();
         left.ShowDotFiles = _locations.ShowDotFiles;
@@ -231,32 +353,9 @@ public partial class MainWindowViewModel : ViewModelBase
         Tabs.Add(tab);
         AttachBrowser(left);
         AttachBrowser(right);
-        var sourceTab = ActiveTab;
-        var leftPath = folder ?? (string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath)
-            ? _locations.HomePath : ActiveBrowser.CurrentPath);
-        var rightPath = string.IsNullOrWhiteSpace(sourceTab.RightBrowser.CurrentPath)
-            ? leftPath : sourceTab.RightBrowser.CurrentPath;
-        try
-        {
-            await left.NavigateToAsync(leftPath);
-            await right.NavigateToAsync(rightPath);
-            if (string.IsNullOrWhiteSpace(left.CurrentPath))
-            {
-                Tabs.Remove(tab);
-                DetachBrowser(left);
-                DetachBrowser(right);
-                ActiveBrowser.StatusMessage = left.StatusMessage;
-                return;
-            }
-            ActivateTab(tab);
-        }
-        catch (Exception ex)
-        {
-            Tabs.Remove(tab);
-            DetachBrowser(left);
-            DetachBrowser(right);
-            ActiveBrowser.StatusMessage = $"Could not open new tab: {ex.Message}";
-        }
+        ApplySort(left);
+        ApplySort(right);
+        return tab;
     }
 
     private bool CanCreateTab() => _browserFactory is not null;
@@ -353,6 +452,7 @@ public partial class MainWindowViewModel : ViewModelBase
             settingsService: _settingsService, archiveService: _archiveService, externalApps: _externalApps);
         if (!string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath))
             viewModel.SetInitialPath(ActiveBrowser.CurrentPath);
+        viewModel._canRestoreSession = false;
         return viewModel;
     }
 
@@ -372,6 +472,7 @@ public partial class MainWindowViewModel : ViewModelBase
         var viewModel = new MainWindowViewModel(left, new SidebarViewModel(_locations), new DualPaneService(_locations),
             left, right, _shellOpen, locations: _locations, browserFactory: _browserFactory,
             settingsService: _settingsService, archiveService: _archiveService, externalApps: _externalApps);
+        viewModel._canRestoreSession = false;
         viewModel.SetInitialPaths(ActiveTab.LeftBrowser.CurrentPath, ActiveTab.RightBrowser.CurrentPath, IsDualPaneVisible);
         return viewModel;
     }
@@ -385,7 +486,15 @@ public partial class MainWindowViewModel : ViewModelBase
                 OnPropertyChanged(nameof(HasBusyTab));
             if (browser == OtherBrowser && args.PropertyName is nameof(FileBrowserViewModel.IsBusy) or nameof(FileBrowserViewModel.CurrentPath))
                 UpdateCommands();
+            if (args.PropertyName == nameof(FileBrowserViewModel.CurrentPath)) _locations.AddRecentFolder(browser.CurrentPath);
+            if (args.PropertyName is nameof(FileBrowserViewModel.SortColumn) or nameof(FileBrowserViewModel.SortDescending)
+                && (_locations.SortColumn, _locations.SortDescending) != (browser.SortColumn, browser.SortDescending))
+            {
+                (_locations.SortColumn, _locations.SortDescending) = (browser.SortColumn, browser.SortDescending);
+                PersistUiSettings();
+            }
             if (browser != ActiveBrowser) return;
+            if (args.PropertyName == nameof(FileBrowserViewModel.SelectedFile)) UpdatePreview();
             if (args.PropertyName == nameof(FileBrowserViewModel.CurrentPath)) SynchronizeChrome();
             if (args.PropertyName == nameof(FileBrowserViewModel.SelectedItems)) OnPropertyChanged(nameof(SelectedFiles));
             OnPropertyChanged(nameof(SelectionSummary));
@@ -442,6 +551,7 @@ public partial class MainWindowViewModel : ViewModelBase
         AddressText = path;
         IsAddressEditing = false;
         SynchronizeSidebarSelection();
+        UpdatePreview();
         Title = string.IsNullOrWhiteSpace(path) ? "Mac Explorer" : $"{new DirectoryInfo(path).Name} — Mac Explorer";
         Breadcrumbs.Clear();
         if (!string.IsNullOrWhiteSpace(path))
@@ -525,6 +635,7 @@ public partial class MainWindowViewModel : ViewModelBase
         if (_settingsService is null || _suppressUiPersist) return;
         _locations.ViewModeIndex = Math.Clamp(ViewModeIndex, 0, 2);
         _locations.IsDualPaneVisible = IsDualPaneVisible;
+        _locations.IsPreviewVisible = IsPreviewVisible;
         _locations.ShowStatusMessages = ShowStatusMessages;
         _locations.LiveRefreshEnabled = _locations.LiveRefreshEnabled;
         _locations.VisibleColumns = ExplorerColumnCatalog.Normalize(_locations.VisibleColumns);

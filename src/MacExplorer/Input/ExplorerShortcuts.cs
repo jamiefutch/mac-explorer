@@ -13,7 +13,7 @@ public enum ExplorerAction
     SelectAll, Rename, NewFolder, Open, Delete, PermanentDelete, Undo, Redo,
     NewTab, CloseTab, NextTab, PreviousTab, NewWindow, Properties, ContextMenu,
     ToggleHiddenFiles, ToggleStatusMessages, ClearMessages, ToggleQuickAccess,
-    CopyToOtherPane, MoveToOtherPane, FilterFolder,
+    CopyToOtherPane, MoveToOtherPane, FilterFolder, QuickJump, TogglePreview,
     NewFile, Duplicate, OpenInNewTab, OpenWith, Reveal, OpenTerminal,
     MinimizeWindow, ToggleFullScreen, CycleWindows,
     FillWindow, CenterWindow, ReturnWindowSize,
@@ -51,6 +51,8 @@ public static class ExplorerShortcuts
         ["MoveToOtherPane"] = IsMacOS ? "⌘⇧X" : "Ctrl+Shift+X",
         ["FilterFolder"] = $"{Primary}F",
         ["Duplicate"] = $"{Primary}D",
+        ["QuickJump"] = $"{Primary}P",
+        ["TogglePreview"] = IsMacOS ? "⌘⇧P" : "Ctrl+Shift+P",
         ["ClearMessages"] = "Esc",
         ["MinimizeWindow"] = IsMacOS ? "⌘M" : string.Empty,
         ["ToggleFullScreen"] = IsMacOS ? "⌃⌘F" : "F11",
@@ -115,6 +117,8 @@ public static class ExplorerShortcuts
             ExplorerAction.MoveToOtherPane => new KeyGesture(Key.X, primary | KeyModifiers.Shift),
             ExplorerAction.FilterFolder => new KeyGesture(Key.F, primary),
             ExplorerAction.Duplicate => new KeyGesture(Key.D, primary),
+            ExplorerAction.QuickJump => new KeyGesture(Key.P, primary),
+            ExplorerAction.TogglePreview => new KeyGesture(Key.P, primary | KeyModifiers.Shift),
             ExplorerAction.ClearMessages => new KeyGesture(Key.Escape),
             ExplorerAction.MinimizeWindow => IsMacOS ? new KeyGesture(Key.M, KeyModifiers.Meta) : null,
             ExplorerAction.ToggleFullScreen => IsMacOS
@@ -159,6 +163,7 @@ public static class ExplorerShortcuts
                 Key.N => ExplorerAction.NewWindow,
                 Key.F => ExplorerAction.FilterFolder,
                 Key.D => ExplorerAction.Duplicate,
+                Key.P => ExplorerAction.QuickJump,
                 Key.M when IsMacOS && modifiers == KeyModifiers.Meta => ExplorerAction.MinimizeWindow,
                 Key.O => ExplorerAction.Open,
                 Key.Down when IsMacOS => ExplorerAction.Open,
@@ -185,6 +190,7 @@ public static class ExplorerShortcuts
                 Key.M => ExplorerAction.ToggleStatusMessages,
                 Key.E => ExplorerAction.ToggleQuickAccess,
                 Key.C => ExplorerAction.CopyToOtherPane,
+                Key.P => ExplorerAction.TogglePreview,
                 Key.X => ExplorerAction.MoveToOtherPane,
                 _ => null
             };
@@ -249,6 +255,7 @@ public static class ExplorerShortcuts
         or ExplorerAction.Refresh or ExplorerAction.NewTab or ExplorerAction.CloseTab or ExplorerAction.NextTab
         or ExplorerAction.PreviousTab or ExplorerAction.NewWindow or ExplorerAction.ToggleHiddenFiles
         or ExplorerAction.ToggleStatusMessages or ExplorerAction.ToggleQuickAccess or ExplorerAction.FilterFolder
+        or ExplorerAction.QuickJump or ExplorerAction.TogglePreview
         or ExplorerAction.MinimizeWindow or ExplorerAction.ToggleFullScreen or ExplorerAction.CycleWindows
         or ExplorerAction.FillWindow or ExplorerAction.CenterWindow or ExplorerAction.ReturnWindowSize
         or ExplorerAction.TileLeft or ExplorerAction.TileRight or ExplorerAction.TileTop or ExplorerAction.TileBottom

@@ -346,7 +346,11 @@ public partial class FolderPaneView : UserControl
             _items = _browser is null ? null : new DataGridCollectionView(_browser.Files);
             // Sorting is a view concern, shared by all three presentations. The
             // browser's source collection is never reordered or mutated here.
-            _items?.SortDescriptions.Add(DataGridSortDescription.FromComparer(_nameComparer));
+            if (_items is not null)
+            {
+                _items.SortDescriptions.Add(CreateSort());
+                _items.SortDescriptions.CollectionChanged += OnSortChanged;
+            }
             _details.ItemsSource = _items;
             _list.ItemsSource = _items;
             _icons.ItemsSource = _items;
@@ -354,6 +358,24 @@ public partial class FolderPaneView : UserControl
         }
         finally { _syncing = false; }
         if (hadFocus && !IsKeyboardFocusWithin) VisibleView.Focus();
+    }
+
+    private DataGridSortDescription CreateSort()
+    {
+        var direction = _browser?.SortDescending == true ? ListSortDirection.Descending : ListSortDirection.Ascending;
+        // Column identifiers are also the item property names.
+        return _browser is null or { SortColumn: ExplorerColumnCatalog.Name }
+            ? DataGridSortDescription.FromComparer(_nameComparer, direction)
+            : DataGridSortDescription.FromPath(_browser.SortColumn, direction);
+    }
+
+    private void OnSortChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        // The grid clears and re-adds on a header click; the empty step in between is not a choice.
+        if (_browser is null || !ReferenceEquals(sender, _items?.SortDescriptions) || _items!.SortDescriptions.Count == 0) return;
+        var sort = _items.SortDescriptions[0];
+        _browser.SortColumn = sort.HasPropertyPath ? sort.PropertyPath : ExplorerColumnCatalog.Name;
+        _browser.SortDescending = sort.Direction == ListSortDirection.Descending;
     }
 
     private void BrowserSelectionChanged(object? sender, NotifyCollectionChangedEventArgs e)

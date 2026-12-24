@@ -1,115 +1,67 @@
 using System;
-using System.Collections.ObjectModel;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Input;
+using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
 using MacExplorer.Models;
 using MacExplorer.Services;
 
 namespace MacExplorer.ViewModels;
 
-/// <summary>
-/// View model for the preview pane
-/// </summary>
-public partial class PreviewViewModel : ViewModelBase
+/// <summary>Shows the selected file. A newer selection always cancels and outranks an older load.</summary>
+public partial class PreviewViewModel : ViewModelBase, IDisposable
 {
-    private readonly IPreviewService _previewService;
+    private static readonly TimeSpan Debounce = TimeSpan.FromMilliseconds(120);
+    private CancellationTokenSource? _loading;
+    private (string? Path, DateTime Modified) _shown;
 
-    [ObservableProperty]
-    private string _previewContent = string.Empty;
+    [ObservableProperty] private string _title = string.Empty;
+    [ObservableProperty] private string _details = "Select a file to preview it.";
+    [ObservableProperty] private string? _note;
+    [ObservableProperty] private string? _text;
+    [ObservableProperty] private Bitmap? _image;
 
-    [ObservableProperty]
-    private string _currentFilePath = string.Empty;
-
-    [ObservableProperty]
-    private bool _canPreview;
-
-    [ObservableProperty]
-    private PreviewType _previewType;
-
-    public PreviewViewModel(IPreviewService previewService)
+    public Task Show(FileSystemObject? item)
     {
-        _previewService = previewService;
+        if (_shown == (item?.Path, item?.DateModified ?? default)) return Task.CompletedTask;
+        _shown = (item?.Path, item?.DateModified ?? default);
+        _loading?.Cancel();
+        _loading = null;
+        SetContent(new FilePreview());
+        Title = item?.Name ?? string.Empty;
+        Details = item is null ? "Select a file to preview it."
+            : $"{item.Type}{(item.IsFolder ? string.Empty : $" · {item.DisplaySize}")}\nModified {item.DateModified:g}";
+        if (item is null || item.IsFolder) return Task.CompletedTask;
+        _loading = new CancellationTokenSource();
+        return LoadAsync(item.Path, _loading.Token);
     }
 
-    [RelayCommand]
-    private async Task LoadPreviewAsync(string filePath)
+    private async Task LoadAsync(string path, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrEmpty(filePath))
-        {
-            PreviewContent = string.Empty;
-            CurrentFilePath = string.Empty;
-            CanPreview = false;
-            return;
-        }
-
+        FilePreview preview;
         try
         {
-            CurrentFilePath = filePath;
-            CanPreview = await _previewService.CanPreviewAsync(filePath);
-
-            if (CanPreview)
-            {
-                PreviewContent = await _previewService.GetPreviewHtmlAsync(filePath);
-                PreviewType = _previewService.GetPreviewType(filePath);
-            }
-            else
-            {
-                PreviewContent = GetNotPreviewableContent(filePath);
-            }
+            // Holding an arrow key passes over many files; only read the one it stops on.
+            await Task.Delay(Debounce, cancellationToken);
+            preview = await FilePreviewLoader.LoadAsync(path, cancellationToken);
         }
-        catch (Exception ex)
-        {
-            PreviewContent = GetErrorContent($"Failed to load preview: {ex.Message}");
-        }
+        catch (OperationCanceledException) { return; }
+        catch (Exception ex) { preview = new FilePreview(Note: $"No preview available: {ex.Message}"); }
+        if (cancellationToken.IsCancellationRequested) preview.Image?.Dispose();
+        else SetContent(preview);
     }
 
-    [RelayCommand]
-    private async Task ClosePreviewAsync()
+    private void SetContent(FilePreview preview)
     {
-        await _previewService.ClosePreviewAsync();
-        PreviewContent = string.Empty;
-        CurrentFilePath = string.Empty;
+        var previous = Image;
+        (Text, Image, Note) = (preview.Text, preview.Image, preview.Note);
+        previous?.Dispose();
     }
 
-    private string GetNotPreviewableContent(string filePath)
+    public void Dispose()
     {
-        return $@"
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset=""utf-8"">
-    <style>
-        body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 40px; text-align: center; color: #666; }}
-        .icon {{ font-size: 64px; margin-bottom: 20px; }}
-    </style>
-</head>
-<body>
-    <div class=""icon"">📄</div>
-    <p>Cannot preview this file type</p>
-    <p>{Path.GetExtension(filePath)}</p>
-</body>
-</html>";
-    }
-
-    private string GetErrorContent(string message)
-    {
-        return $@"
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset=""utf-8"">
-    <style>
-        body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 40px; text-align: center; color: #666; }}
-        .icon {{ font-size: 64px; margin-bottom: 20px; }}
-    </style>
-</head>
-<body>
-    <div class=""icon"">⚠️</div>
-    <p>{message}</p>
-</body>
-</html>";
+        _loading?.Cancel();
+        SetContent(new FilePreview());
     }
 }
