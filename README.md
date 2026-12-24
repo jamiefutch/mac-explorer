@@ -67,6 +67,7 @@ The current source includes:
 - **Navigation & Chrome**: A navigation/address/search row, Quick access sidebar, compact command bar, breadcrumbs with clickable segments, and status area.
 - **Address Bar**: Clicking a pane's address field selects its full path for quick replacement in every tab.
 - **iCloud Drive Integration**: On macOS, an iCloud Drive Quick access item when the local `CloudDocs` folder exists; it browses through the active pane like any other folder and relies on macOS for sync/download behavior.
+- **External Drives**: The Quick access sidebar shows external drives, disk images, and network shares that are mounted at launch, each with its name and free space, and updates within about two seconds when one is attached or ejected. Right-click a drive (or select it and press `Shift+F10`) and choose **Eject** to eject it; if it cannot be ejected, for example because an app is using it, a message explains why. Panes showing a removed drive open the nearest available parent folder.
 - **View Presentations**: Details, List, and Icons presentations with folder-first sorting. Details uses a `DataGrid` with named columns and resizable/sortable headers. Icons view renders image thumbnail previews for supported graphic formats and file-icon fallbacks for other files.
 - **Dual-Pane Browsing**: An optional second folder pane with independent path, history, selection, and active-pane command routing, separable by a splitter.
 - **Multi-Tab Workspace**: Multiple tabs, each retaining independent left/right browser pane states, plus new, close, and switch-tab commands.
@@ -101,6 +102,8 @@ The test project includes filesystem and headless UI coverage. Native macOS inte
 - Trash undo depends on the platform returning the actual Trash destination; where it does not, the move succeeds but is not undoable. Permanent deletion still requires confirmation and is irreversible.
 - System file-clipboard interoperability and native Trash behavior require interactive macOS verification. External file lists are treated as copies because Avalonia does not expose a portable cut marker. Windows Recycle Bin moves do not currently expose a restore path to app-level Undo. Partial directory copies may leave partial destinations and are reported as failures.
 - Recursive copy refuses symbolic links; self/descendant destinations and filesystem-root mutations are guarded.
+- On macOS, the sidebar lists browsable volumes mounted directly in `/Volumes`; on Linux, mounts under `/media` and `/run/media`; on Windows, ready drives other than the system drive.
+- Ejecting is never forced and is refused while Mac Explorer is still changing files on the drive. On macOS it ejects every volume on that disk; internal drives are refused, and network shares are unmounted instead. Free space for macOS network shares is the last value macOS recorded, so it can be out of date. On Linux, the drive is unmounted with `umount`, which may need permission. Drives cannot be ejected on Windows.
 - Search is scoped to the active folder, not Spotlight/global indexed search.
 - Drag-and-drop (internal moves/copies plus external file drops) and live filesystem watching are implemented; integrated previews, saved searches, non-iCloud cloud-provider integration, and performance/accessibility guarantees are not completed features. Signed/notarized packaging is scripted but requires a Developer ID identity and notary profile (see Packaging).
 
@@ -203,7 +206,7 @@ Archive operations require 7-Zip. Mac Explorer searches `PATH` and common macOS 
 - **Models**: Represent filesystem entries (`FileSystemObject`, `FileItem`, `DirectoryItem`) and notify property changes.
 - **ViewModels**: Own navigation, selection, availability, tab management, operation coordination, and dialog orchestration (`MainWindowViewModel`, `FileBrowserViewModel`, `ExplorerTabViewModel`, `SidebarViewModel`, `FileOperationActivityViewModel`).
 - **Views**: Own presentation, focus, selection synchronization, and window-scoped dialogs (`MainWindow`, `FolderPaneView`, `SidebarView`).
-- **Services**: Abstract filesystem operations (`IFileSystemService`), search (`ISearchService`), clipboard (`IClipboardService`, `IFileClipboardProvider`), shell opening (`IShellOpenService`), dual-pane state (`IDualPaneService`), undo/redo (`IUndoRedoService`), and settings (`SettingsService`, `ExplorerLocations`).
+- **Services**: Abstract filesystem operations (`IFileSystemService`), search (`ISearchService`), clipboard (`IClipboardService`, `IFileClipboardProvider`), shell opening (`IShellOpenService`), dual-pane state (`IDualPaneService`), undo/redo (`IUndoRedoService`), mounted volumes (`IVolumeMonitor`) and ejecting them (`IDriveEjector`), and settings (`SettingsService`, `ExplorerLocations`).
 - **Input**: Centralized platform-aware keyboard shortcut resolution and hint generation (`ExplorerShortcuts`, `ExplorerUiHints`).
 
 The production application is in [the application project](src/MacExplorer/MacExplorer.csproj); regression code is in [the test project](src/MacExplorer.Tests/MacExplorer.Tests.csproj); build and distribution scripts are in [scripts/](scripts/).
