@@ -26,10 +26,13 @@ public partial class MainWindowViewModel : ViewModelBase
     private readonly ExplorerLocations _locations;
     private readonly Func<FileBrowserViewModel>? _browserFactory;
     private readonly SettingsService? _settingsService;
+    private readonly IDriveEjector? _driveEjector;
+    private readonly HashSet<string> _ejecting = new(PathSafety.Comparer);
     private readonly Dictionary<FileBrowserViewModel, BrowserSubscriptions> _browserSubscriptions = new();
     private IExplorerDialogService? _dialogs;
     private bool _initialized;
     private bool _dialogBusy;
+    private string[]? _dialogPaths;
     private ExplorerTabViewModel _activeTab;
     private string? _initialPathOverride;
     private string? _initialRightPathOverride;
@@ -81,7 +84,7 @@ public partial class MainWindowViewModel : ViewModelBase
         IDualPaneService dualPaneService, FileBrowserViewModel leftBrowser, FileBrowserViewModel rightBrowser,
         IShellOpenService? shellOpen = null, IExplorerDialogService? dialogs = null, ExplorerLocations? locations = null,
         Func<FileBrowserViewModel>? browserFactory = null, SettingsService? settingsService = null,
-        IArchiveService? archiveService = null, IExternalAppService? externalApps = null)
+        IArchiveService? archiveService = null, IExternalAppService? externalApps = null, IDriveEjector? driveEjector = null)
     {
         _sidebarViewModel = sidebarViewModel;
         _dualPaneService = dualPaneService;
@@ -92,8 +95,15 @@ public partial class MainWindowViewModel : ViewModelBase
         _locations = locations ?? ExplorerLocations.CreateDefault();
         _locations.VisibleColumns ??= new List<string>(ExplorerColumnCatalog.Defaults);
         _locations.VisibleColumnsChanged += OnVisibleColumnsChanged;
+        _sidebarViewModel.DrivesChanged += OnDrivesChanged;
         _browserFactory = browserFactory;
         _settingsService = settingsService;
+        _driveEjector = driveEjector;
+        if (driveEjector is not null)
+        {
+            driveEjector.Ejecting += OnEjecting;
+            driveEjector.Finished += OnEjectFinished;
+        }
         _activeTab = new ExplorerTabViewModel(leftBrowser, rightBrowser) { IsActive = true };
         Tabs.Add(_activeTab);
         Tabs.CollectionChanged += OnTabsChanged;
@@ -125,6 +135,12 @@ public partial class MainWindowViewModel : ViewModelBase
     public void Dispose()
     {
         _locations.VisibleColumnsChanged -= OnVisibleColumnsChanged;
+        _sidebarViewModel.DrivesChanged -= OnDrivesChanged;
+        if (_driveEjector is not null)
+        {
+            _driveEjector.Ejecting -= OnEjecting;
+            _driveEjector.Finished -= OnEjectFinished;
+        }
         _sidebarViewModel.Dispose();
         Preview.Dispose();
         Tabs.CollectionChanged -= OnTabsChanged;
@@ -464,9 +480,9 @@ public partial class MainWindowViewModel : ViewModelBase
         right.ShowStatusMessages = _locations.ShowStatusMessages;
         left.LiveRefreshEnabled = _locations.LiveRefreshEnabled;
         right.LiveRefreshEnabled = _locations.LiveRefreshEnabled;
-        var viewModel = new MainWindowViewModel(left, new SidebarViewModel(_locations), new DualPaneService(_locations),
-            left, right, _shellOpen, locations: _locations, browserFactory: _browserFactory,
-            settingsService: _settingsService, archiveService: _archiveService, externalApps: _externalApps);
+        var viewModel = new MainWindowViewModel(left, new SidebarViewModel(_locations, _sidebarViewModel.Volumes),
+            new DualPaneService(_locations), left, right, _shellOpen, locations: _locations, browserFactory: _browserFactory,
+            settingsService: _settingsService, archiveService: _archiveService, externalApps: _externalApps, driveEjector: _driveEjector);
         if (!string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath))
             viewModel.SetInitialPath(ActiveBrowser.CurrentPath);
         viewModel._canRestoreSession = false;
@@ -486,9 +502,9 @@ public partial class MainWindowViewModel : ViewModelBase
         right.ShowStatusMessages = ActiveTab.RightBrowser.ShowStatusMessages;
         left.LiveRefreshEnabled = ActiveTab.LeftBrowser.LiveRefreshEnabled;
         right.LiveRefreshEnabled = ActiveTab.RightBrowser.LiveRefreshEnabled;
-        var viewModel = new MainWindowViewModel(left, new SidebarViewModel(_locations), new DualPaneService(_locations),
-            left, right, _shellOpen, locations: _locations, browserFactory: _browserFactory,
-            settingsService: _settingsService, archiveService: _archiveService, externalApps: _externalApps);
+        var viewModel = new MainWindowViewModel(left, new SidebarViewModel(_locations, _sidebarViewModel.Volumes),
+            new DualPaneService(_locations), left, right, _shellOpen, locations: _locations, browserFactory: _browserFactory,
+            settingsService: _settingsService, archiveService: _archiveService, externalApps: _externalApps, driveEjector: _driveEjector);
         viewModel._canRestoreSession = false;
         viewModel.SetInitialPaths(ActiveTab.LeftBrowser.CurrentPath, ActiveTab.RightBrowser.CurrentPath, IsDualPaneVisible);
         return viewModel;
@@ -497,6 +513,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private void AttachBrowser(FileBrowserViewModel browser)
     {
         if (_browserSubscriptions.ContainsKey(browser)) return;
+        foreach (var path in _ejecting) browser.ReleaseVolume(path);
         PropertyChangedEventHandler propertyChanged = (_, args) =>
         {
             if (args.PropertyName == nameof(FileBrowserViewModel.IsBusy))
@@ -596,10 +613,89 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private void SynchronizeSidebarSelection()
     {
+        // A drive precedes a shortcut the user added for the same path, so the drive is selected.
         SelectedSidebarItem = _sidebarViewModel.Items.FirstOrDefault(item =>
-            item.ItemType is SidebarItemType.Folder or SidebarItemType.Cloud && !string.IsNullOrWhiteSpace(item.Path)
+            item.ItemType is (SidebarItemType.Folder or SidebarItemType.Cloud or SidebarItemType.Drive) && !string.IsNullOrWhiteSpace(item.Path)
             && !string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath)
             && PathSafety.Comparer.Equals(PathSafety.FullPath(item.Path), ActiveBrowser.CurrentPath));
+    }
+
+    private void OnDrivesChanged(IReadOnlyList<string> removedPaths)
+    {
+        if (SelectedSidebarItem is null || !_sidebarViewModel.Items.Contains(SelectedSidebarItem)) SynchronizeSidebarSelection();
+        // Panes leave a drive that is being ejected once the outcome is known.
+        foreach (var path in removedPaths.Where(path => !_ejecting.Contains(path)))
+            foreach (var browser in AllBrowsers()) _ = LeaveDriveAsync(browser, path);
+    }
+
+    private FileBrowserViewModel[] AllBrowsers() =>
+        Tabs.SelectMany(tab => new[] { tab.LeftBrowser, tab.RightBrowser }).ToArray();
+
+    private static async Task LeaveDriveAsync(FileBrowserViewModel browser, string path, string? message = null)
+    {
+        try { await browser.LeaveRemovedVolumeAsync(path, message); }
+        catch (Exception ex)
+        {
+            Serilog.Log.Error(ex, "Unable to leave removed drive {Path}", path);
+            browser.StatusMessage = $"Unable to leave removed drive: {ex.Message}";
+        }
+    }
+
+    private void OnEjecting(object? sender, DriveEjectEventArgs e)
+    {
+        var paths = e.Volumes.Select(volume => volume.Path).ToArray();
+        e.IsBusy |= paths.Any(path => (_dialogPaths is { } busy && FileBrowserViewModel.Overlaps(busy, path))
+            || AllBrowsers().Any(browser => browser.IsOperatingOn(path)));
+        if (e.IsBusy) return;
+        foreach (var path in paths)
+        {
+            _ejecting.Add(path);
+            foreach (var browser in AllBrowsers()) browser.ReleaseVolume(path);
+        }
+    }
+
+    private void OnEjectFinished(object? sender, DriveEjectEventArgs e)
+    {
+        _sidebarViewModel.RefreshDrives();
+        foreach (var volume in e.Volumes)
+        {
+            _ejecting.Remove(volume.Path);
+            var mounted = FindVolume(volume.Path) is not null;
+            foreach (var browser in AllBrowsers())
+            {
+                browser.ResumeWatching(volume.Path);
+                if (!mounted) _ = LeaveDriveAsync(browser, volume.Path, e.Succeeded ? EjectedMessage(volume) : null);
+            }
+        }
+    }
+
+    private VolumeInfo? FindVolume(string path) =>
+        _sidebarViewModel.Volumes?.Volumes.FirstOrDefault(volume => volume.Path == path);
+
+    private static string EjectedMessage(VolumeInfo volume) => volume.Ejection == DriveEjection.DiskutilEject
+        ? $"\"{volume.Name}\" was ejected and is safe to remove." : $"\"{volume.Name}\" was unmounted.";
+
+    public bool CanEject(SidebarItem? item) => item is { ItemType: SidebarItemType.Drive }
+        && _driveEjector?.IsEjecting(item.Path) == false && FindVolume(item.Path) is { Ejection: not DriveEjection.None };
+
+    public async Task EjectDriveAsync(SidebarItem? item)
+    {
+        if (_driveEjector is null || item is null || FindVolume(item.Path) is not { } volume) return;
+        var browser = ActiveBrowser;
+        browser.StatusMessage = $"Ejecting \"{volume.Name}\"…";
+        var result = await _driveEjector.EjectAsync(volume);
+        browser.StatusMessage = result.Outcome switch
+        {
+            EjectOutcome.Succeeded => EjectedMessage(volume),
+            EjectOutcome.InUse => $"\"{volume.Name}\" is in use by {result.Detail ?? "another app"}. Close anything open on it and try again.",
+            EjectOutcome.BusyHere => $"Mac Explorer is still working with files on \"{volume.Name}\". Wait for that to finish, or cancel it, and try again.",
+            EjectOutcome.AlreadyEjecting => $"\"{volume.Name}\" is already being ejected.",
+            EjectOutcome.NotRemovable => $"\"{volume.Name}\" is an internal drive and cannot be ejected.",
+            EjectOutcome.TimedOut => $"\"{volume.Name}\" has not finished ejecting. Do not unplug it until it disappears from the sidebar.",
+            _ => $"\"{volume.Name}\" could not be ejected: {result.Detail}"
+        };
+        if (_dialogs is not null && result.Outcome is not (EjectOutcome.Succeeded or EjectOutcome.AlreadyEjecting))
+            await _dialogs.ShowMessageAsync($"Could not eject \"{volume.Name}\"", browser.StatusMessage);
     }
 
     // Selection is chrome state, not an activation event: the same item can be
@@ -607,7 +703,7 @@ public partial class MainWindowViewModel : ViewModelBase
     [RelayCommand]
     private async Task ActivateSidebarItemAsync(SidebarItem? item)
     {
-        if (item is not { ItemType: SidebarItemType.Folder or SidebarItemType.Cloud or SidebarItemType.Search, Path.Length: > 0 }) return;
+        if (item is not { ItemType: SidebarItemType.Folder or SidebarItemType.Cloud or SidebarItemType.Drive or SidebarItemType.Search, Path.Length: > 0 }) return;
         var browser = ActiveBrowser;
         try
         {
@@ -943,7 +1039,7 @@ public partial class MainWindowViewModel : ViewModelBase
             await _archiveService.ExtractAsync(selected.Path, null, destination, false, archiveProgress, cancellation);
             await browser.RefreshAsync(cancellation);
             return true;
-        }));
+        }), selected.Path, destination);
     }
 
     public async Task CreateArchiveAsync(FileBrowserViewModel browser)
@@ -955,15 +1051,16 @@ public partial class MainWindowViewModel : ViewModelBase
             : "Archive.7z";
         var options = await _dialogs.PromptArchiveCreationAsync(Path.Combine(parent, initialName));
         if (options is null) return;
+        var sources = browser.SelectedItems.Select(item => item.Path).ToArray();
         await WithDialogAsync(browser, () => _dialogs.ShowOperationProgressAsync<bool>("Creating archive", async (progress, cancellation) =>
         {
             var archiveProgress = new Progress<ArchiveProgress>(value =>
                 progress.Report(new PasteProgressEventArgs(ClipboardOperation.Copy, options.ArchivePath, value.Completed, value.Total)));
             await _archiveService.CreateAsync(options.ArchivePath,
-                browser.SelectedItems.Select(item => item.Path).ToArray(), options.Format, archiveProgress, cancellation);
+                sources, options.Format, archiveProgress, cancellation);
             await browser.RefreshAsync(cancellation);
             return true;
-        }));
+        }), [.. sources, options.ArchivePath]);
     }
 
     public static bool IsSupportedArchive(string path)
@@ -1035,18 +1132,20 @@ public partial class MainWindowViewModel : ViewModelBase
             await WithDialogAsync(browser, () => _dialogs!.ShowPropertiesAsync(selected.Path));
     }
 
-    private async Task WithDialogAsync(FileBrowserViewModel browser, Func<Task> action)
+    private async Task WithDialogAsync(FileBrowserViewModel browser, Func<Task> action, params string[] paths)
     {
         if (_dialogs is null || _dialogBusy) return;
         _dialogBusy = true;
+        _dialogPaths = paths;
         UpdateCommands();
         try { await action(); }
         catch (Exception ex)
         {
+            _dialogPaths = null;
             browser.StatusMessage = ex.Message;
             try { await _dialogs.ShowMessageAsync("Operation failed", ex.Message); }
             catch (Exception dialogError) { browser.StatusMessage = $"{ex.Message} ({dialogError.Message})"; }
         }
-        finally { _dialogBusy = false; UpdateCommands(); }
+        finally { _dialogBusy = false; _dialogPaths = null; UpdateCommands(); }
     }
 }

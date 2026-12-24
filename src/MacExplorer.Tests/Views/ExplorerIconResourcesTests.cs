@@ -5,6 +5,7 @@ using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
 using MacExplorer.Converters;
 using MacExplorer.Models;
+using MacExplorer.ViewModels;
 using Xunit;
 
 namespace MacExplorer.Tests.Views;
@@ -37,6 +38,7 @@ public class ExplorerIconResourcesTests
         "IconMusic",
         "IconVideo",
         "IconCloud",
+        "IconDrive",
         "IconCancel",
         "IconMessage",
         "IconTheme",
@@ -92,5 +94,19 @@ public class ExplorerIconResourcesTests
         Assert.True(folderIcon.Bounds.Width > 0);
         Assert.True(fileIcon.Bounds.Width > 0);
         Assert.NotSame(fileIcon, docsIcon);
+    }
+
+    [AvaloniaFact]
+    public void ConverterUsesTheDriveIconRegardlessOfTheDriveName()
+    {
+        var converter = new ExplorerIconConverter();
+        object? Icon(object value) => converter.Convert(value, typeof(Geometry), null, CultureInfo.InvariantCulture);
+        var drive = Icon(new SidebarItem { Name = "Music", ItemType = SidebarItemType.Drive });
+
+        Assert.NotNull(drive);
+        Assert.Same(drive, Icon(new SidebarItem { Name = "USB", ItemType = SidebarItemType.Drive }));
+        Assert.NotSame(drive, Icon("Music"));
+        Assert.Same(Icon("Music"), Icon(new SidebarItem { Name = "Music", ItemType = SidebarItemType.Folder }));
+        Assert.Same(Icon("iCloud Drive"), Icon(new SidebarItem { Name = "iCloud Drive", ItemType = SidebarItemType.Cloud }));
     }
 }

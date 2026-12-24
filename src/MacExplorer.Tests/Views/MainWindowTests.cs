@@ -649,6 +649,281 @@ public class MainWindowTests
     }
 
     [AvaloniaFact]
+    public async Task FocusQuickAccessWithoutMatchingFolderSelectsFirstItemAndEnterOpensChosenItem()
+    {
+        var f = new ExplorerFixture();
+        var left = f.Browser();
+        await left.NavigateToAsync(f.Root);
+        var vm = new MainWindowViewModel(left, QuickAccess(f, "first", "second", "third"), Mock.Of<IDualPaneService>(), left, f.Browser());
+        var window = new MainWindow(vm);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var sidebar = window.FindControl<ListBox>("SidebarList")!;
+            Assert.True(window.FindControl<FolderPaneView>("LeftPane")!.FindControl<DataGrid>("Details")!.Focus());
+            Assert.Equal(-1, sidebar.SelectedIndex);
+
+            PressPrimary(window, PhysicalKey.Digit0);
+
+            AssertSidebarLanding(sidebar, 0);
+            Assert.Equal(f.Root, left.CurrentPath);
+
+            Press(window, PhysicalKey.ArrowDown);
+            AssertSidebarLanding(sidebar, 1);
+            Assert.Equal(f.Root, left.CurrentPath);
+            Press(window, PhysicalKey.Enter);
+            Assert.Equal(f.Folder("second"), left.CurrentPath);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(3, 1)]
+    [InlineData(80, 79)]
+    public async Task FocusQuickAccessLandsOnCurrentFolderAndStaysThereWhenRepeated(int count, int current)
+    {
+        var f = new ExplorerFixture();
+        var left = f.Browser();
+        await left.NavigateToAsync(f.Folder($"item{current}"));
+        var names = Enumerable.Range(0, count).Select(index => $"item{index}").ToArray();
+        var vm = new MainWindowViewModel(left, QuickAccess(f, names), Mock.Of<IDualPaneService>(), left, f.Browser());
+        var window = new MainWindow(vm);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var sidebar = window.FindControl<ListBox>("SidebarList")!;
+            sidebar.ScrollIntoView(0);
+            Dispatcher.UIThread.RunJobs();
+            // The long list starts with the current folder's row outside the viewport.
+            Assert.Equal(count <= 3, IsInSidebarViewport(sidebar, current));
+
+            for (var press = 0; press < 2; press++)
+            {
+                PressPrimary(window, PhysicalKey.Digit0);
+                AssertSidebarLanding(sidebar, current);
+                Assert.Equal(f.Folder($"item{current}"), left.CurrentPath);
+            }
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task FocusQuickAccessScrollsBackToUnrealizedFirstItem()
+    {
+        var f = new ExplorerFixture();
+        var left = f.Browser();
+        await left.NavigateToAsync(f.Root);
+        var names = Enumerable.Range(0, 80).Select(index => $"item{index}").ToArray();
+        var vm = new MainWindowViewModel(left, QuickAccess(f, names), Mock.Of<IDualPaneService>(), left, f.Browser());
+        var window = new MainWindow(vm);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var sidebar = window.FindControl<ListBox>("SidebarList")!;
+            sidebar.ScrollIntoView(79);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Null(sidebar.ContainerFromIndex(0));
+
+            PressPrimary(window, PhysicalKey.Digit0);
+
+            AssertSidebarLanding(sidebar, 0);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FocusQuickAccessWorksFromTextEditorsWithoutChangingText(bool addressEditor)
+    {
+        var f = new ExplorerFixture();
+        var left = f.Browser();
+        await left.NavigateToAsync(f.Root);
+        var vm = new MainWindowViewModel(left, QuickAccess(f, "first", "second"), Mock.Of<IDualPaneService>(), left, f.Browser());
+        var window = new MainWindow(vm);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var editor = addressEditor
+                ? window.FindControl<FolderPaneView>("LeftPane")!.FindControl<TextBox>("PaneAddressTextBox")!
+                : window.FindControl<TextBox>("SearchTextBox")!;
+            Assert.True(editor.Focus());
+            editor.Text = "unfinished";
+            Dispatcher.UIThread.RunJobs();
+
+            PressPrimary(window, PhysicalKey.Digit0);
+
+            AssertSidebarLanding(window.FindControl<ListBox>("SidebarList")!, 0);
+            Assert.Equal("unfinished", editor.Text);
+            Assert.Equal(f.Root, left.CurrentPath);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task FocusQuickAccessThenEnterNavigatesOnlyTheActiveRightPane()
+    {
+        var f = new ExplorerFixture();
+        var left = f.Browser();
+        var right = f.Browser();
+        await left.NavigateToAsync(f.Root);
+        await right.NavigateToAsync(f.Root);
+        var vm = new MainWindowViewModel(left, QuickAccess(f, "first", "second"), Mock.Of<IDualPaneService>(), left, right)
+            { IsDualPaneVisible = true };
+        var window = new MainWindow(vm);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(window.FindControl<FolderPaneView>("RightPane")!.FindControl<DataGrid>("Details")!.Focus());
+            Dispatcher.UIThread.RunJobs();
+            Assert.Same(right, vm.ActiveBrowser);
+
+            PressPrimary(window, PhysicalKey.Digit0);
+            AssertSidebarLanding(window.FindControl<ListBox>("SidebarList")!, 0);
+            Press(window, PhysicalKey.Enter);
+
+            Assert.Same(right, vm.ActiveBrowser);
+            Assert.Equal(f.Folder("first"), right.CurrentPath);
+            Assert.Equal(f.Root, left.CurrentPath);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task ToggleQuickAccessWithoutMatchingFolderLandsOnSelectedItem()
+    {
+        var f = new ExplorerFixture();
+        var left = f.Browser();
+        await left.NavigateToAsync(f.Root);
+        var vm = new MainWindowViewModel(left, QuickAccess(f, "first", "second"), Mock.Of<IDualPaneService>(), left, f.Browser());
+        var window = new MainWindow(vm);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var pane = window.FindControl<FolderPaneView>("LeftPane")!;
+            Assert.True(pane.FindControl<DataGrid>("Details")!.Focus());
+
+            PressPrimary(window, PhysicalKey.E, RawInputModifiers.Shift);
+            AssertSidebarLanding(window.FindControl<ListBox>("SidebarList")!, 0);
+            Assert.Equal(f.Root, left.CurrentPath);
+
+            PressPrimary(window, PhysicalKey.E, RawInputModifiers.Shift);
+            Assert.True(pane.IsKeyboardFocusWithin);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ArrowKeysWalkEveryQuickAccessItemAfterEitherShortcut(bool toggle, bool startOnListedFolder)
+    {
+        var f = new ExplorerFixture();
+        var left = f.Browser();
+        // The real default items (Home, Desktop, Documents, ...), not a hand-built list.
+        var sidebarVm = new SidebarViewModel(new ExplorerLocations
+        {
+            HomePath = f.Folder("home"), DesktopPath = f.Folder("desktop"), DocumentsPath = f.Folder("documents"),
+            DownloadsPath = f.Folder("downloads"), PicturesPath = f.Folder("pictures"),
+            MusicPath = f.Folder("music"), VideosPath = f.Folder("videos")
+        });
+        var start = startOnListedFolder ? 2 : 0;
+        var origin = startOnListedFolder ? sidebarVm.Items[start].Path : f.Root;
+        await left.NavigateToAsync(origin);
+        var vm = new MainWindowViewModel(left, sidebarVm, Mock.Of<IDualPaneService>(), left, f.Browser());
+        var window = new MainWindow(vm);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var sidebar = window.FindControl<ListBox>("SidebarList")!;
+            Assert.True(window.FindControl<FolderPaneView>("LeftPane")!.FindControl<DataGrid>("Details")!.Focus());
+
+            if (toggle) PressPrimary(window, PhysicalKey.E, RawInputModifiers.Shift);
+            else PressPrimary(window, PhysicalKey.Digit0);
+            AssertSidebarLanding(sidebar, start);
+
+            for (var index = start + 1; index < sidebar.ItemCount; index++)
+            {
+                Press(window, PhysicalKey.ArrowDown);
+                AssertSidebarLanding(sidebar, index);
+            }
+            for (var index = sidebar.ItemCount - 2; index >= 0; index--)
+            {
+                Press(window, PhysicalKey.ArrowUp);
+                AssertSidebarLanding(sidebar, index);
+            }
+            Assert.Equal(origin, left.CurrentPath);
+
+            Press(window, PhysicalKey.ArrowDown);
+            Press(window, PhysicalKey.Enter);
+            Assert.Equal(sidebarVm.Items[1].Path, left.CurrentPath);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task ViewMenuIncludesFocusQuickAccessWithCatalogGesture()
+    {
+        var f = new ExplorerFixture();
+        var left = f.Browser();
+        await left.NavigateToAsync(f.Root);
+        var vm = new MainWindowViewModel(left, new SidebarViewModel(), Mock.Of<IDualPaneService>(), left, f.Browser());
+        var window = new MainWindow(vm);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var view = NativeMenu.GetMenu(window)!.Items.OfType<NativeMenuItem>().Single(i => i.Header == "View").Menu!;
+            var item = view.Items.OfType<NativeMenuItem>().Single(i => i.Header == "Focus Quick Access");
+            Assert.Equal(ExplorerShortcuts.GetGesture(ExplorerAction.FocusQuickAccess), item.Gesture);
+            Assert.True(item.IsEnabled);
+        }
+        finally { window.Close(); }
+    }
+
+    private static SidebarViewModel QuickAccess(ExplorerFixture fixture, params string[] names)
+    {
+        var sidebar = new SidebarViewModel();
+        sidebar.Items.Clear();
+        foreach (var name in names)
+            sidebar.Items.Add(new SidebarItem { Name = name, Path = fixture.Folder(name), ItemType = SidebarItemType.Folder });
+        return sidebar;
+    }
+
+    private static void PressPrimary(Window window, PhysicalKey key, RawInputModifiers extra = RawInputModifiers.None) =>
+        Press(window, key, (ExplorerShortcuts.IsMacOS ? RawInputModifiers.Meta : RawInputModifiers.Control) | extra);
+
+    private static void Press(Window window, PhysicalKey key, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        window.KeyPressQwerty(key, modifiers);
+        window.KeyReleaseQwerty(key, modifiers);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void AssertSidebarLanding(ListBox sidebar, int index)
+    {
+        Assert.Equal(index, sidebar.SelectedIndex);
+        var container = sidebar.ContainerFromIndex(index);
+        Assert.NotNull(container);
+        Assert.True(container!.IsFocused);
+        Assert.True(IsInSidebarViewport(sidebar, index));
+    }
+
+    private static bool IsInSidebarViewport(ListBox sidebar, int index) =>
+        sidebar.ContainerFromIndex(index) is { } container
+        && container.TranslatePoint(new Point(0, container.Bounds.Height / 2), sidebar) is { } point
+        && point.Y >= 0 && point.Y <= sidebar.Bounds.Height;
+
+    [AvaloniaFact]
     public async Task NativeMenuIncludesWindowMenuAfterViewWithStandardItems()
     {
         var fixture = new ExplorerFixture();
@@ -773,5 +1048,114 @@ public class MainWindowTests
             window.Close();
             directory.Delete(recursive: true);
         }
+    }
+
+    [AvaloniaFact]
+    public async Task DriveRowsAppearAndDisappearWhileTheWindowIsOpen()
+    {
+        var f = new ExplorerFixture();
+        var usb = Path.Combine(Path.GetPathRoot(Path.GetTempPath())!, "Volumes", "Music");
+        var monitor = new FakeVolumeMonitor();
+        var browser = f.Browser();
+        await browser.NavigateToAsync(f.Root);
+        var vm = new MainWindowViewModel(browser, new SidebarViewModel(new ExplorerLocations(), monitor),
+            Mock.Of<IDualPaneService>(), browser, f.Browser());
+        var window = new MainWindow(vm);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var sidebar = window.FindControl<ListBox>("SidebarList")!;
+            var count = sidebar.ItemCount;
+
+            await Task.Run(() => monitor.Set(usb));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(count + 1, sidebar.ItemCount);
+            var drive = vm.SidebarViewModel.Items.Single(item => item.ItemType == SidebarItemType.Drive);
+            var row = sidebar.ContainerFromItem(drive)!;
+            Assert.Equal("Music", row.GetVisualDescendants().OfType<TextBlock>().Single(text => text.IsVisible).Text);
+            var icon = row.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single();
+            Assert.Equal(new MacExplorer.Converters.ExplorerIconConverter().Convert(drive, typeof(Geometry), null,
+                System.Globalization.CultureInfo.InvariantCulture), icon.Data);
+            await vm.ActivateSidebarItemCommand.ExecuteAsync(drive);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Same(drive, sidebar.SelectedItem);
+
+            await Task.Run(() => monitor.Set());
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(count, sidebar.ItemCount);
+            Assert.Null(sidebar.SelectedItem);
+            Assert.Equal(Path.GetDirectoryName(usb), browser.CurrentPath);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task DriveRowsShowFreeSpaceAndOfferEjectByPointerAndKeyboard()
+    {
+        var f = new ExplorerFixture();
+        f.Listings[f.Root] = new FileSystemObject[] { f.File("notes.txt") };
+        var usb = new VolumeInfo("USB", Path.Combine(Path.GetPathRoot(Path.GetTempPath())!, "Volumes", "USB"), 3L << 30, DriveEjection.Umount);
+        var monitor = new FakeVolumeMonitor();
+        monitor.SetVolumes(usb, usb with { Name = "Windows", Path = usb.Path + "2", FreeBytes = null, Ejection = DriveEjection.None });
+        var ejector = new Mock<IDriveEjector>();
+        ejector.Setup(x => x.EjectAsync(usb)).ReturnsAsync(new EjectResult(EjectOutcome.Succeeded));
+        var browser = f.Browser();
+        await browser.NavigateToAsync(f.Root);
+        var vm = new MainWindowViewModel(browser, new SidebarViewModel(new ExplorerLocations(), monitor),
+            Mock.Of<IDualPaneService>(), browser, f.Browser(), driveEjector: ejector.Object);
+        var window = new MainWindow(vm);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var sidebar = window.FindControl<ListBox>("SidebarList")!;
+            var menu = sidebar.ContextMenu!;
+            var eject = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Eject"));
+            var drives = vm.SidebarViewModel.Items.Where(item => item.ItemType == SidebarItemType.Drive).ToArray();
+            string[] Lines(SidebarItem item) => sidebar.ContainerFromItem(item)!.GetVisualDescendants().OfType<TextBlock>()
+                .Where(text => text.IsVisible).Select(text => text.Text!).ToArray();
+            Assert.Equal(new[] { "USB", 3.ToString("N1", System.Globalization.CultureInfo.CurrentCulture) + " GB free" }, Lines(drives[0]));
+            Assert.Equal(new[] { "Windows" }, Lines(drives[1]));
+
+            foreach (var (item, expected) in new[] { (drives[0], true), (drives[1], false), (vm.SidebarViewModel.Items[0], false) })
+            {
+                var row = sidebar.ContainerFromItem(item)!;
+                var point = row.TranslatePoint(new Point(row.Bounds.Width / 2, row.Bounds.Height / 2), window)!.Value;
+                window.MouseDown(point, MouseButton.Right);
+                window.MouseUp(point, MouseButton.Right);
+                Dispatcher.UIThread.RunJobs();
+                Assert.True(menu.IsOpen);
+                Assert.Equal(expected, eject.IsVisible);
+                menu.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            void PressContextKeys()
+            {
+                window.KeyPressQwerty(PhysicalKey.F10, RawInputModifiers.Shift);
+                window.KeyReleaseQwerty(PhysicalKey.F10, RawInputModifiers.Shift);
+                Dispatcher.UIThread.RunJobs();
+            }
+            var paneMenu = window.FindControl<FolderPaneView>("LeftPane")!.FindControl<DataGrid>("Details")!.ContextMenu!;
+            sidebar.SelectedItem = drives[0];
+            Assert.True(sidebar.ContainerFromItem(drives[0])!.Focus());
+            PressContextKeys();
+            Assert.True(menu.IsOpen);
+            Assert.True(eject.IsVisible);
+            Assert.False(paneMenu.IsOpen);
+            eject.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            ejector.Verify(x => x.EjectAsync(usb), Times.Once);
+            Assert.Equal("\"USB\" was unmounted.", browser.StatusMessage);
+            menu.Close();
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.True(window.FindControl<FolderPaneView>("LeftPane")!.FindControl<DataGrid>("Details")!.Focus());
+            PressContextKeys();
+            Assert.True(paneMenu.IsOpen);
+            Assert.False(menu.IsOpen);
+        }
+        finally { window.Close(); }
     }
 }

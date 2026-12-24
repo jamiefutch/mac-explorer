@@ -24,11 +24,15 @@ public partial class FileBrowserViewModel
 
     public bool SupportsTags => _annotations?.Tags.IsSupported == true;
 
+    private bool IsShowingReleasedVolume => !string.IsNullOrWhiteSpace(CurrentPath)
+        && _releasedVolumes.Any(root => Overlaps([CurrentPath], root));
+
     /// <summary>Reload everything for the listed items, replacing any load still running.</summary>
     public Task AnnotateAsync()
     {
         if (_annotations is null || _disposed) return Task.CompletedTask;
         _annotationCts?.Cancel();
+        if (IsShowingReleasedVolume) return Task.CompletedTask;
         _annotationCts = new CancellationTokenSource();
         var token = _annotationCts.Token;
         var items = _unfiltered;

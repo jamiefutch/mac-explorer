@@ -29,6 +29,8 @@ public class ExplorerShortcutsTests
     [InlineData(Key.Up, KeyModifiers.Alt, ExplorerAction.Up)]
     [InlineData(Key.N, KeyModifiers.Control | KeyModifiers.Shift, ExplorerAction.NewFolder)]
     [InlineData(Key.M, KeyModifiers.Control | KeyModifiers.Shift, ExplorerAction.ToggleStatusMessages)]
+    [InlineData(Key.D0, KeyModifiers.Control, ExplorerAction.FocusQuickAccess)]
+    [InlineData(Key.NumPad0, KeyModifiers.Control, ExplorerAction.FocusQuickAccess)]
     [InlineData(Key.E, KeyModifiers.Control | KeyModifiers.Shift, ExplorerAction.ToggleQuickAccess)]
     [InlineData(Key.F2, KeyModifiers.None, ExplorerAction.Rename)]
     [InlineData(Key.Back, KeyModifiers.None, ExplorerAction.Up)]
@@ -105,6 +107,16 @@ public class ExplorerShortcutsTests
         Assert.Equal(Key.E, gesture?.Key);
         Assert.Equal((ExplorerShortcuts.IsMacOS ? KeyModifiers.Meta : KeyModifiers.Control) | KeyModifiers.Shift, gesture?.KeyModifiers);
         Assert.Equal(ExplorerShortcuts.IsMacOS ? "⌘⇧E" : "Ctrl+Shift+E", ExplorerShortcuts.GetHint(ExplorerAction.ToggleQuickAccess));
+    }
+
+    [Fact]
+    public void FocusQuickAccessIsGlobalAndGestureMatchesCurrentPlatform()
+    {
+        var gesture = ExplorerShortcuts.GetGesture(ExplorerAction.FocusQuickAccess);
+        Assert.Equal(Key.D0, gesture?.Key);
+        Assert.Equal(ExplorerShortcuts.IsMacOS ? KeyModifiers.Meta : KeyModifiers.Control, gesture?.KeyModifiers);
+        Assert.Equal(ExplorerShortcuts.IsMacOS ? "⌘0" : "Ctrl+0", ExplorerShortcuts.GetHint(ExplorerAction.FocusQuickAccess));
+        Assert.True(ExplorerShortcuts.IsGlobal(ExplorerAction.FocusQuickAccess));
     }
 
     [Fact]

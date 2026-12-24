@@ -59,6 +59,34 @@ public class AnnotationTests
     }
 
     [AvaloniaFact]
+    public async Task EjectingStopsReadingTheDriveUntilTheEjectEnds()
+    {
+        using var temp = new TemporaryDirectory();
+        var tokens = new List<CancellationToken>();
+        var git = new FakeGit
+        {
+            Load = async (_, token) =>
+            {
+                tokens.Add(token);
+                await Task.Delay(Timeout.Infinite, token);
+                return null;
+            }
+        };
+        using var browser = Browser(git, new MemoryTags(), new ExplorerLocations());
+        await browser.NavigateToAsync(temp.Path);
+        Assert.False(Assert.Single(tokens).IsCancellationRequested);
+
+        browser.ReleaseVolume(browser.CurrentPath);
+        Assert.True(tokens[0].IsCancellationRequested);
+        await browser.AnnotateAsync();
+        Assert.Single(tokens);
+
+        browser.ResumeWatching(browser.CurrentPath);
+        Assert.Equal(2, tokens.Count);
+        Assert.False(tokens[1].IsCancellationRequested);
+    }
+
+    [AvaloniaFact]
     public async Task SlowStatusNeverBlocksNavigationOrOverwritesTheNextFolder()
     {
         using var temp = new TemporaryDirectory();

@@ -81,9 +81,4 @@ public interface IFileSystemService
     /// Get parent directory path
     /// </summary>
     string? GetParentPath(string path);
-
-    /// <summary>
-    /// Get drive list
-    /// </summary>
-    Task<IEnumerable<string>> GetDrivesAsync();
 }

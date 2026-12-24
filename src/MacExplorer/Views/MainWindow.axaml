@@ -185,6 +185,7 @@
       <Border Background="{DynamicResource ExplorerSidebarBrush}" Padding="0,12,0,6">
         <DockPanel>
           <TextBlock DockPanel.Dock="Top" Text="Quick access" FontSize="12" FontWeight="SemiBold" Margin="14,0,0,8"
+                     ToolTip.Tip="{x:Static controls:ExplorerUiHints.QuickAccess}"
                      Foreground="{DynamicResource ExplorerMutedBrush}" />
           <ListBox x:Name="SidebarList" Classes="sidebar" Focusable="True" ItemsSource="{Binding SidebarViewModel.Items}"
                    SelectedItem="{Binding SelectedSidebarItem, Mode=TwoWay}" Background="Transparent" BorderThickness="0"
@@ -192,9 +193,13 @@
                    AutomationProperties.Name="Quick access folders">
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:SidebarItem">
-                <Grid ColumnDefinitions="18,*" VerticalAlignment="Center" AutomationProperties.Name="{Binding Name}">
-                  <Path Classes="icon sidebarIcon" Data="{Binding ., Converter={StaticResource SidebarIcon}}" />
-                  <TextBlock Grid.Column="1" Text="{Binding Name}" Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <Grid ColumnDefinitions="18,*" VerticalAlignment="Center" AutomationProperties.Name="{Binding Description}" ToolTip.Tip="{Binding ToolTip}">
+                  <Path Classes="icon sidebarIcon" Data="{Binding Converter={StaticResource SidebarIcon}}" />
+                  <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Classes="fileMetadata" Text="{Binding FreeSpace}" FontSize="11" TextTrimming="CharacterEllipsis"
+                               IsVisible="{Binding FreeSpace, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                  </StackPanel>
                 </Grid>
               </DataTemplate>
             </ListBox.ItemTemplate>

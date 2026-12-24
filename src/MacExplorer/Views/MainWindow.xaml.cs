@@ -316,8 +316,10 @@ public partial class MainWindow : Window
     {
         if (this.FindControl<ListBox>("SidebarList") is not { } sidebar) return;
         var menu = new ContextMenu();
+        var eject = new MenuItem { Header = "Eject" };
         var add = new MenuItem { Header = "Add Quick Access Shortcut…" };
         var remove = new MenuItem { Header = "Remove from Quick Access" };
+        eject.Click += async (_, _) => await RunGuardedAsync(() => ViewModel?.EjectDriveAsync(_sidebarContextItem) ?? Task.CompletedTask);
         add.Click += async (_, _) =>
         {
             try
@@ -329,16 +331,19 @@ public partial class MainWindow : Window
             catch (Exception ex) { if (ViewModel is { } vm) vm.ActiveBrowser.StatusMessage = $"Could not add shortcut: {ex.Message}"; }
         };
         remove.Click += (_, _) => ViewModel?.RemoveQuickAccessItem(_sidebarContextItem);
+        menu.Items.Add(eject);
         menu.Items.Add(add);
         menu.Items.Add(remove);
-        menu.Opening += (_, _) => remove.IsVisible = _sidebarContextItem?.IsUserAdded == true;
-        sidebar.ContextMenu = menu;
-        sidebar.AddHandler(PointerPressedEvent, (_, e) =>
+        menu.Opening += (_, _) =>
         {
-            if (!e.GetCurrentPoint(sidebar).Properties.IsRightButtonPressed) return;
-            _sidebarContextItem = (e.Source as Visual)?.GetSelfAndVisualAncestors()
-                .OfType<ListBoxItem>().FirstOrDefault()?.DataContext as SidebarItem;
-        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+            eject.IsVisible = ViewModel?.CanEject(_sidebarContextItem) == true;
+            remove.IsVisible = _sidebarContextItem?.IsUserAdded == true;
+        };
+        sidebar.ContextMenu = menu;
+        // Without a position the menu was requested by keyboard, for the selected row.
+        sidebar.AddHandler(ContextRequestedEvent, (sender, e) => _sidebarContextItem = e.TryGetPosition(sidebar, out _)
+            ? (e.Source as Visual)?.GetSelfAndVisualAncestors().OfType<ListBoxItem>().FirstOrDefault()?.DataContext as SidebarItem
+            : sidebar.SelectedItem as SidebarItem, RoutingStrategies.Tunnel);
         DragDrop.SetAllowDrop(sidebar, true);
         sidebar.AddHandler(DragDrop.DragOverEvent, OnQuickAccessDragOver);
         sidebar.AddHandler(DragDrop.DropEvent, OnQuickAccessDrop);
@@ -437,6 +442,7 @@ public partial class MainWindow : Window
         if (action == ExplorerAction.FilterFolder) { (FocusedPane ?? ActivePane)?.ShowFilter(); return; }
         if (action == ExplorerAction.ToggleHiddenFiles) { vm.ToggleShowDotFilesCommand.Execute(null); return; }
         if (action == ExplorerAction.ToggleStatusMessages) { vm.ToggleShowStatusMessagesCommand.Execute(null); return; }
+        if (action == ExplorerAction.FocusQuickAccess) { FocusQuickAccess(); return; }
         if (action == ExplorerAction.ToggleQuickAccess) { ToggleQuickAccessFocus(); return; }
         if (action == ExplorerAction.NewTab) { await ExplorerShortcuts.ExecuteAsync(vm.NewTabCommand); return; }
         if (action == ExplorerAction.CloseTab)
@@ -462,6 +468,12 @@ public partial class MainWindow : Window
         if (action == ExplorerAction.FillWindow) { App.Windows?.Fill(this); return; }
         if (action == ExplorerAction.ToggleFullScreen) { WindowRegistryService.ToggleFullScreen(this); return; }
         if (action == ExplorerAction.CycleWindows) { App.Windows?.CycleWindows(this); return; }
+        if (action == ExplorerAction.ContextMenu && this.FindControl<ListBox>("SidebarList") is { IsKeyboardFocusWithin: true } sidebar)
+        {
+            var row = sidebar.SelectedItem is { } selected ? sidebar.ContainerFromItem(selected) : null;
+            (row ?? sidebar).RaiseEvent(new ContextRequestedEventArgs());
+            return;
+        }
         if (action == ExplorerAction.ContextMenu) { (FocusedPane ?? ActivePane)?.OpenSelectionContextMenu(); return; }
         if (!ExplorerShortcuts.IsGlobal(action))
         {
@@ -560,8 +572,21 @@ public partial class MainWindow : Window
             FocusActivePane();
             return;
         }
+        FocusQuickAccess();
+    }
+
+    private void FocusQuickAccess()
+    {
+        if (this.FindControl<ListBox>("SidebarList") is not { } sidebar) return;
+        // Selection is chrome state: choosing a landing item never navigates.
+        if (sidebar.SelectedIndex < 0 && sidebar.ItemCount > 0) sidebar.SelectedIndex = 0;
+        var index = sidebar.SelectedIndex;
+        if (index >= 0)
+        {
+            sidebar.ScrollIntoView(index);
+            if (sidebar.ContainerFromIndex(index)?.Focus() == true) return;
+        }
         sidebar.Focus();
-        if (sidebar.SelectedItem is { } selected) sidebar.ScrollIntoView(selected);
     }
     private void FocusActivePane()
     {
@@ -662,6 +687,7 @@ public partial class MainWindow : Window
         view.Items.Add(ActionMenu("Disk Usage…", ExplorerAction.DiskUsage));
         view.Items.Add(ActionMenu("Go to Folder…", ExplorerAction.QuickJump));
         view.Items.Add(ActionMenu("Filter Folder", ExplorerAction.FilterFolder));
+        view.Items.Add(ActionMenu("Focus Quick Access", ExplorerAction.FocusQuickAccess));
         view.Items.Add(ActionMenu("Toggle Quick Access", ExplorerAction.ToggleQuickAccess));
         view.Items.Add(ActionMenu("Clear Messages", ExplorerAction.ClearMessages));
         view.Items.Add(ActionMenu("Refresh", ExplorerAction.Refresh));
