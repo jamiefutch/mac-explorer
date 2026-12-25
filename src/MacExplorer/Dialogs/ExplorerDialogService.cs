@@ -409,7 +409,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         foreach (var cancellation in _archiveWork.Values.ToArray()) cancellation.Cancel();
         await Task.WhenAll(work)
             .ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
-        if (work.Any(task => task.IsFaulted)) return true;
+        if (_archiveDialog is not null && work.Any(task => task.IsFaulted)) return true;
         _archiveDialog?.Close();
         return false;
     }

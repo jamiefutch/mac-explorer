@@ -1023,7 +1023,7 @@ public partial class FolderPaneView : UserControl
                 if (paths.Length == 0) return;
                 await clipboard.SetTextAsync(string.Join(Environment.NewLine, paths));
                 await browser.RefreshClipboardAvailabilityAsync();
-                browser.StatusMessage = relative ? "Copied relative path" : "Copied path";
+                browser.ShowPassingStatus(relative ? "Copied relative path" : "Copied path");
             }
             catch (Exception ex)
             {

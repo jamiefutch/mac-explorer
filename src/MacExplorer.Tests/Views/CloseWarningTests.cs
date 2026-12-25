@@ -674,6 +674,37 @@ public class CloseWarningTests
         Assert.Equal(expected, browser.StatusMessage);
     }
 
+    [AvaloniaTheory]
+    [InlineData("rename", false, "", "Found 0 items")]
+    [InlineData("rename", true, "", "Search failed: disk gone")]
+    [InlineData("rename", false, "Copied path", "Found 0 items")]
+    [InlineData("undo", false, "", "Found 0 items")]
+    [InlineData("undo", true, "Copied path", "Search failed: disk gone")]
+    public async Task ASearchResumedAfterAnOperationReportsItsResultAfterTheStatusChanged(string operation, bool fails, string status, string expected)
+    {
+        using var setup = await Setup.CreateAsync();
+        var browser = setup.ViewModel.LeftBrowser;
+        var release = await setup.StartAsync(operation);
+        var started = false;
+        var results = new TaskCompletionSource<IEnumerable<object>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        setup.Fixture.Search.Setup(x => x.SearchAsync("report", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(() => { started = true; return results.Task; });
+        browser.SearchQuery = "report";
+        Assert.False(browser.IsSearching);
+        await release();
+        await WaitAsync(() => started && !browser.IsWorking);
+        await SettleAsync();
+        if (status.Length == 0) browser.ClearMessagesCommand.Execute(null);
+        else browser.ShowPassingStatus(status);
+        Assert.Equal(status, browser.StatusMessage);
+
+        if (fails) results.SetException(new InvalidOperationException("disk gone"));
+        else results.SetResult([]);
+        await WaitAsync(() => !browser.IsSearching);
+
+        Assert.Equal(expected, browser.StatusMessage);
+    }
+
     [AvaloniaFact]
     public async Task QuittingDescribesTheWorkOfEveryWindow()
     {
@@ -695,8 +726,10 @@ public class CloseWarningTests
         await copying.FinishPasteAsync();
     }
 
-    [AvaloniaFact]
-    public async Task AFailureInTheArchiveWindowWhileStoppingStaysVisible()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailureInTheArchiveWindowWhileStoppingStaysVisible(bool closedBefore)
     {
         using var setup = await Setup.CreateAsync();
         var extraction = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -712,12 +745,24 @@ public class CloseWarningTests
         await SettleAsync();
         Click(setup.Window.OwnedWindows.Single(window => window != archive), "Extract");
         await WaitAsync(() => setup.ViewModel.HasRunningOperation);
+        if (closedBefore)
+        {
+            archive.Close();
+            await SettleAsync();
+            Assert.True(setup.ViewModel.HasRunningOperation);
+        }
 
         setup.Window.Close();
         await WaitAsync(() => setup.Questions.Length == 1);
         Click(setup.Questions.Single(), "Stop and Close");
         await SettleAsync();
         extraction.SetException(new IOException("disk full"));
+        if (closedBefore)
+        {
+            await WaitAsync(() => setup.ClosedCount == 1);
+            await open;
+            return;
+        }
         await WaitAsync(() => !setup.ViewModel.HasRunningOperation);
         await SettleAsync();
 

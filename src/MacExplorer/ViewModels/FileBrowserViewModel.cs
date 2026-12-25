@@ -40,6 +40,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private bool _copying;
     private bool _operationFailed;
     private string? _watchedPath;
+    private string? _passingStatus;
     private bool _liveRefreshEnabled;
     private bool _disposed;
     private const int FileBatchSize = 500;
@@ -1093,6 +1094,12 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         finally { _suppressQuery = false; }
         NotifyAvailability();
     }
+    public void ShowPassingStatus(string message)
+    {
+        _passingStatus = message;
+        StatusMessage = message;
+    }
+
     private async Task StartSearchAsync(string query, bool debounce)
     {
         StopSearch();
@@ -1121,6 +1128,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         const string searching = "Searching…";
         var followsOperation = HasRunningOperation;
         StatusMessage = searching;
+        bool MayReport() => !followsOperation || StatusMessage.Length == 0 || StatusMessage == searching || StatusMessage == _passingStatus;
         try
         {
             if (debounce) await Task.Delay(300, token);
@@ -1130,13 +1138,13 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             await ReplaceFilesBatchedAsync(results.OfType<FileSystemObject>(), null, token);
             _ = AnnotateAsync();
             var warnings = (results as SearchResults)?.Warnings.Count ?? 0;
-            if (!followsOperation || StatusMessage == searching) StatusMessage = $"Found {Files.Count} items" + (warnings > 0 ? $"; {warnings} folders could not be read. {(results as SearchResults)!.Warnings[0]}" : "");
+            if (MayReport()) StatusMessage = $"Found {Files.Count} items" + (warnings > 0 ? $"; {warnings} folders could not be read. {(results as SearchResults)!.Warnings[0]}" : "");
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             Serilog.Log.Warning(ex, "Search failed for query {Query}", query);
-            if (generation == _searchGeneration && (!followsOperation || StatusMessage == searching)) StatusMessage = $"Search failed: {ex.Message}";
+            if (generation == _searchGeneration && MayReport()) StatusMessage = $"Search failed: {ex.Message}";
         }
         finally
         {

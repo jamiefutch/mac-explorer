@@ -14,13 +14,13 @@ Moves, deletes, undo, redo, renames, new files and folders, and archive work say
 
 `FileBrowserViewModel.HasRunningOperation` covers the whole operation: changing the files, listing the pane's folder again and announcing the change to the other tabs. It ends before any error message is shown, so nothing waits for a message to be dismissed. `HasBusyTab` still includes searching and loading.
 
-A search that restarts after an operation is not part of it. It runs on its own, does not ask and does not delay stopping, and closing cancels it. The result of the operation stays in the status bar when that search finishes, except after undo and redo, where the search result replaces it as before. Any other search reports its result or error as before.
+A search that restarts after an operation is not part of it. It runs on its own, does not ask and does not delay stopping, and closing cancels it. The result of the operation stays in the status bar when that search finishes, except after undo and redo, where the search result replaces it as before. With Live Refresh on, which is the default, the folder is refreshed once more shortly afterwards, and that search's result then replaces it, also as before. Any other search reports its result or error as before.
 
 Work started in the archive window (extract, add, update, delete) and archives created or extracted from the main window also count. Installing 7-Zip does not.
 
 ## Stopping
 
-- "Stop" uses the existing cancel and waits until the operation is over. Archive work is cancelled and the archive window is then closed, unless the work failed: then the archive window stays open with its error.
+- "Stop" uses the existing cancel and waits until the operation is over. Archive work is cancelled and the archive window is then closed, unless the work failed: then the archive window stays open with its error. If the archive window was already closed, the failure is not shown and closing goes on.
 - Undo, redo, rename, and new file or folder cannot be cancelled, so "Stop" waits for them.
 - Stopping starts with the click on "Stop and Close" or "Stop and Quit". If a stopped operation then fails with an error message, the window or tab stays open. When quitting, every window stays open. Close or quit again afterwards.
 - Errors from anything else, before or after the click, do not keep a window open.
