@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Controls;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MacExplorer.Dialogs;
@@ -33,6 +34,10 @@ public partial class MainWindowViewModel : ViewModelBase
     private bool _initialized;
     private bool _dialogBusy;
     private string[]? _dialogPaths;
+    private Task _dialogWork = Task.CompletedTask;
+    private readonly Dictionary<object, Task<bool>> _confirmations = new();
+    private bool _questionOpen;
+    private bool _stopping;
     private ExplorerTabViewModel _activeTab;
     private string? _initialPathOverride;
     private string? _initialRightPathOverride;
@@ -71,6 +76,8 @@ public partial class MainWindowViewModel : ViewModelBase
     public bool CanMoveActiveTabToNewWindow =>
         Tabs.Count > 1 && CanCreateNewWindow && !ActiveTab.LeftBrowser.IsBusy && !ActiveTab.RightBrowser.IsBusy;
     public bool HasBusyTab => Tabs.Any(tab => tab.LeftBrowser.IsBusy || tab.RightBrowser.IsBusy);
+    public bool HasRunningOperation => HasRunningArchive || Tabs.Any(tab => tab.HasRunningOperation);
+    private bool HasRunningArchive => _dialogPaths is { Length: > 0 } || _dialogs?.IsArchiveBusy == true;
     public bool IsDetailsView => ViewModeIndex == 0;
     public bool IsListView => ViewModeIndex == 1;
     public bool IsIconView => ViewModeIndex == 2;
@@ -393,10 +400,18 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private bool CanCreateTab() => _browserFactory is not null;
 
-    [RelayCommand(CanExecute = nameof(CanCloseTab))]
-    private void CloseTab(ExplorerTabViewModel? tab)
+    [RelayCommand(CanExecute = nameof(CanCloseTab), AllowConcurrentExecutions = true)]
+    private async Task CloseTabAsync(ExplorerTabViewModel? tab)
     {
-        if (tab is null || tab.LeftBrowser.IsBusy || tab.RightBrowser.IsBusy) return;
+        if (!CanCloseTab(tab)) return;
+        while (Tabs.Count > 1 && tab!.HasRunningOperation)
+            if (!await ConfirmStopAsync(tab, StopOperationScope.Tab, IsCopying([tab]), tab.StopOperationsAsync)) return;
+        CloseTab(tab!);
+    }
+
+    private void CloseTab(ExplorerTabViewModel tab)
+    {
+        if (!Tabs.Contains(tab)) return;
         if (Tabs.Count == 1)
         {
             CloseWindowRequested?.Invoke(this, EventArgs.Empty);
@@ -411,7 +426,58 @@ public partial class MainWindowViewModel : ViewModelBase
     }
 
     private bool CanCloseTab(ExplorerTabViewModel? tab) =>
-        tab is not null && !tab.LeftBrowser.IsBusy && !tab.RightBrowser.IsBusy;
+        tab is not null && (tab.HasRunningOperation || (!tab.LeftBrowser.IsBusy && !tab.RightBrowser.IsBusy));
+
+    public Task<bool>? PendingStop => _confirmations.Values.FirstOrDefault();
+
+    public bool IsOnlyCopying => IsCopying(Tabs);
+
+    public Task<bool> ConfirmStopAsync(StopOperationScope scope, bool? copying = null, Func<Task<bool>>? stop = null) =>
+        ConfirmStopAsync(this, scope, copying ?? IsOnlyCopying, stop ?? StopOperationsAsync);
+
+    private async Task<bool> ConfirmStopAsync(object target, StopOperationScope scope, bool copying, Func<Task<bool>> stop)
+    {
+        if (_dialogs is null || _questionOpen || _confirmations.ContainsKey(target) || _confirmations.ContainsKey(this)) return false;
+        var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _confirmations.Add(target, pending.Task);
+        var stopped = false;
+        try
+        {
+            Task<bool>? stopping = null;
+            _questionOpen = true;
+            try { await _dialogs.ConfirmStopOperationsAsync(scope, copying, () => stopping = stop()); }
+            finally { _questionOpen = false; }
+            return stopped = stopping is not null && await stopping;
+        }
+        finally
+        {
+            _confirmations.Remove(target);
+            pending.SetResult(stopped);
+        }
+    }
+
+    public void NotifyRunningOperation() => OnPropertyChanged(nameof(HasRunningOperation));
+
+    public async Task<bool> StopOperationsAsync()
+    {
+        var archive = _dialogPaths is { Length: > 0 } ? _dialogWork : Task.CompletedTask;
+        _stopping = true;
+        try
+        {
+            _dialogs?.CancelOperations();
+            var tabs = Task.WhenAll(Tabs.Select(tab => tab.StopOperationsAsync()).ToArray());
+            var archiveFailed = _dialogs is not null && await _dialogs.StopArchiveAsync();
+            var succeeded = (await tabs).All(result => result) && !archiveFailed;
+            await archive.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            return succeeded && !archive.IsFaulted;
+        }
+        finally { _stopping = false; }
+    }
+
+    private bool IsCopying(IEnumerable<ExplorerTabViewModel> tabs) => !HasRunningArchive
+        && tabs.SelectMany(tab => new[] { tab.LeftBrowser, tab.RightBrowser })
+            .Where(browser => browser.HasRunningOperation).All(browser => browser.IsCopying);
 
     private void OnTabsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
@@ -455,6 +521,7 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         if (Tabs.Count <= 1) return false;
         var closingTab = ActiveTab;
+        if (closingTab.LeftBrowser.IsBusy || closingTab.RightBrowser.IsBusy) return false;
         CloseTab(closingTab);
         return !Tabs.Contains(closingTab);
     }
@@ -518,6 +585,9 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             if (args.PropertyName == nameof(FileBrowserViewModel.IsBusy))
                 OnPropertyChanged(nameof(HasBusyTab));
+            if (args.PropertyName == nameof(FileBrowserViewModel.HasRunningOperation)) NotifyRunningOperation();
+            if (args.PropertyName is nameof(FileBrowserViewModel.IsBusy) or nameof(FileBrowserViewModel.HasRunningOperation))
+                CloseTabCommand.NotifyCanExecuteChanged();
             if (browser == OtherBrowser && args.PropertyName is nameof(FileBrowserViewModel.IsBusy) or nameof(FileBrowserViewModel.CurrentPath))
                 UpdateCommands();
             if (args.PropertyName == nameof(FileBrowserViewModel.CurrentPath)) _locations.AddRecentFolder(browser.CurrentPath);
@@ -552,7 +622,7 @@ public partial class MainWindowViewModel : ViewModelBase
             try
             {
                 foreach (var peer in Tabs.SelectMany(tab => new[] { tab.LeftBrowser, tab.RightBrowser })
-                             .Where(peer => peer != browser))
+                             .Where(peer => peer != browser).ToArray())
                     await peer.RefreshIfAffectedAsync(args.AffectedDirectories);
             }
             catch (Exception ex) { browser.StatusMessage = $"Could not refresh folders: {ex.Message}"; }
@@ -1137,15 +1207,18 @@ public partial class MainWindowViewModel : ViewModelBase
         if (_dialogs is null || _dialogBusy) return;
         _dialogBusy = true;
         _dialogPaths = paths;
+        NotifyRunningOperation();
         UpdateCommands();
-        try { await action(); }
+        try { await (_dialogWork = action()); }
+        catch (OperationCanceledException) when (_stopping) { }
         catch (Exception ex)
         {
             _dialogPaths = null;
+            NotifyRunningOperation();
             browser.StatusMessage = ex.Message;
             try { await _dialogs.ShowMessageAsync("Operation failed", ex.Message); }
             catch (Exception dialogError) { browser.StatusMessage = $"{ex.Message} ({dialogError.Message})"; }
         }
-        finally { _dialogBusy = false; _dialogPaths = null; UpdateCommands(); }
+        finally { _dialogBusy = false; _dialogPaths = null; NotifyRunningOperation(); UpdateCommands(); }
     }
 }

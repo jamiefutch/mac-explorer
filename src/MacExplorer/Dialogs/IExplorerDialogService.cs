@@ -6,6 +6,7 @@ using MacExplorer.Services;
 
 namespace MacExplorer.Dialogs;
 
+public enum StopOperationScope { Tab, Window, Application }
 public sealed record ArchiveCreationOptions(string ArchivePath, ArchiveFormat Format);
 /// <summary>A window-scoped service. Implementations keep validation failures in the dialog.</summary>
 public interface IExplorerDialogService
@@ -18,6 +19,10 @@ public interface IExplorerDialogService
     /// <summary>Returns a folder the user chose to open, if any.</summary>
     Task<string?> ShowDiskUsageAsync(string folder);
     Task<bool> ConfirmPermanentDeleteAsync(IReadOnlyList<string> paths);
+    Task ConfirmStopOperationsAsync(StopOperationScope scope, bool copying, Action onStop);
+    void CancelOperations() { }
+    bool IsArchiveBusy => false;
+    Task<bool> StopArchiveAsync() => Task.FromResult(false);
     /// <summary>Ask what to do with an item that already exists. Null keeps both.</summary>
     Task<PasteConflictDecision?> ResolveConflictAsync(PasteConflict conflict, CancellationToken cancellationToken);
     Task ShowPropertiesAsync(string path);

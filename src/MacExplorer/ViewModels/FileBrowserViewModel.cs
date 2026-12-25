@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -36,6 +37,8 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private readonly HashSet<string> _releasedVolumes = new(PathSafety.Comparer);
     // Paths of the running file operation; empty while they are unknown, null when only loading or idle.
     private string[]? _operationPaths;
+    private bool _copying;
+    private bool _operationFailed;
     private string? _watchedPath;
     private bool _liveRefreshEnabled;
     private bool _disposed;
@@ -101,6 +104,16 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             : "This folder is empty.";
     public string BusyMessage => IsSearching ? "Searching this folder…" : "Loading folder…";
     public bool IsBusy => IsWorking || IsSearching;
+    public bool HasRunningOperation
+    {
+        get;
+        private set
+        {
+            if (value) _operationFailed = false;
+            SetProperty(ref field, value);
+        }
+    }
+    public bool IsCopying => HasRunningOperation && _copying;
     public bool CanGoBack => !IsBusy && _history.CanGoBack;
     public bool CanGoForward => !IsBusy && _history.CanGoForward;
     public bool CanGoUp => !IsBusy && !string.IsNullOrWhiteSpace(CurrentPath) && _fileSystemService.GetParentPath(CurrentPath) != null;
@@ -271,10 +284,28 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         NotifyAvailability();
     }
 
-    private (FileOperationActivityViewModel Activity, CancellationToken Token) BeginOperation(string title)
+    public async Task<bool> StopOperationAsync()
+    {
+        if (!HasRunningOperation) return true;
+        var finished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnChanged(object? sender, PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == nameof(HasRunningOperation) && !HasRunningOperation) finished.TrySetResult(!_operationFailed);
+        }
+        PropertyChanged += OnChanged;
+        try
+        {
+            CancelOperation();
+            return await finished.Task;
+        }
+        finally { PropertyChanged -= OnChanged; }
+    }
+
+    private (FileOperationActivityViewModel Activity, CancellationToken Token) BeginOperation(string title, bool copying = false)
     {
         if (_operationCancellation is not null)
             throw new InvalidOperationException("Another file operation is already active.");
+        _copying = copying;
         _operationCancellation = new CancellationTokenSource();
         var activity = new FileOperationActivityViewModel
         {
@@ -435,7 +466,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
 
     private async Task RefreshCoreAsync(CancellationToken cancellationToken)
     {
-        if (IsWorking || string.IsNullOrWhiteSpace(CurrentPath)) return;
+        if (_disposed || IsWorking || string.IsNullOrWhiteSpace(CurrentPath)) return;
         _refreshPending = false;
         StopSearch();
         _searchService.ClearCache(CurrentPath);
@@ -465,7 +496,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         }
         finally { IsWorking = false; }
         if (_refreshPending) { await RefreshCoreAsync(cancellationToken); return; }
-        await ResumeDeferredSearchAsync();
+        RunInBackground(ResumeDeferredSearchAsync, "Resumed search");
     }
 
     /// <summary>Clears the pane, then opens the closest listable ancestor of <paramref name="path"/>.</summary>
@@ -667,8 +698,9 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         var succeeded = false;
         _operationPaths = [];
         IsWorking = true;
+        HasRunningOperation = true;
         try { await _undoRedoService.UndoAsync(); succeeded = true; StatusMessage = "Operation undone"; }
-        catch (Exception ex) { _operationPaths = null; StatusMessage = $"Undo failed: {ex.Message}"; await NotifyOperationFailureAsync("Undo failed", StatusMessage); }
+        catch (Exception ex) { _operationPaths = null; _operationFailed = true; HasRunningOperation = false; StatusMessage = $"Undo failed: {ex.Message}"; await NotifyOperationFailureAsync("Undo failed", StatusMessage); }
         finally { IsWorking = false; }
         await RefreshAfterHistoryAsync(succeeded);
     }
@@ -677,7 +709,8 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private async Task RefreshAfterHistoryAsync(bool succeeded)
     {
         var message = StatusMessage;
-        if (succeeded || _refreshPending) await RefreshAsync();
+        try { if (succeeded || _refreshPending) await RefreshAsync(); }
+        finally { HasRunningOperation = false; }
         if (StatusMessage.Length == 0) StatusMessage = message;
     }
 
@@ -687,8 +720,9 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         var succeeded = false;
         _operationPaths = [];
         IsWorking = true;
+        HasRunningOperation = true;
         try { await _undoRedoService.RedoAsync(); succeeded = true; StatusMessage = "Operation redone"; }
-        catch (Exception ex) { _operationPaths = null; StatusMessage = $"Redo failed: {ex.Message}"; await NotifyOperationFailureAsync("Redo failed", StatusMessage); }
+        catch (Exception ex) { _operationPaths = null; _operationFailed = true; HasRunningOperation = false; StatusMessage = $"Redo failed: {ex.Message}"; await NotifyOperationFailureAsync("Redo failed", StatusMessage); }
         finally { IsWorking = false; }
         await RefreshAfterHistoryAsync(succeeded);
     }
@@ -795,18 +829,28 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     {
         if (IsBusy) throw new InvalidOperationException("This pane is busy. Try again when it finishes.");
         _operationPaths = affected;
+        HasRunningOperation = true;
         IsWorking = true;
         try
         {
             await operation();
             _preferredSelection = select;
         }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _operationFailed = true;
+            throw;
+        }
         finally
         {
             IsWorking = false;
             // Even a failed bulk mutation may have changed some targets. Never overwrite its thrown error.
-            await RefreshIfAffectedAsync(affected);
-            AnnounceOperation(affected);
+            try
+            {
+                await RefreshIfAffectedAsync(affected);
+                AnnounceOperation(affected);
+            }
+            finally { HasRunningOperation = false; }
         }
     }
 
@@ -853,8 +897,15 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     {
         var destination = CurrentPath;
         var affected = new HashSet<string>(PathSafety.Comparer);
-        var (activity, token) = BeginOperation("Paste");
+        var (activity, token) = BeginOperation("Paste", _clipboardService.GetClipboardOperation() != ClipboardOperation.Cut);
+        void EndOperation()
+        {
+            if (!HasRunningOperation) return;
+            if (affected.Count > 0) AnnounceOperation(affected);
+            HasRunningOperation = false;
+        }
         _operationPaths = [];
+        HasRunningOperation = true;
         IsWorking = true;
         try
         {
@@ -940,6 +991,8 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
                 + (collision is null ? "" : $"; kept existing items and created {Path.GetFileName(collision.DestinationPath)}")
                 + (result.ClipboardSyncError is null ? "" : $"; clipboard update failed: {result.ClipboardSyncError}")
                 + (result.IsCancelled ? "; cancelled" : "") + (failures.Length > 0 ? $". {failures[0].Error}" : "");
+            _operationFailed = failures.Length > 0;
+            EndOperation();
             if (failures.Length > 0)
                 await NotifyOperationFailureAsync("Paste failed",
                     $"{failures.Length} item(s) could not be pasted. {failures[0].Error}");
@@ -949,12 +1002,14 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             _operationPaths = null;
             FinishOperation(activity, "Failed", ex.Message);
             StatusMessage = $"Paste failed: {ex.Message}";
+            _operationFailed = true;
+            EndOperation();
             await NotifyOperationFailureAsync("Paste failed", StatusMessage);
         }
         finally
         {
             IsWorking = false;
-            if (affected.Count > 0) AnnounceOperation(affected);
+            EndOperation();
             await UpdateClipboardAsync();
         }
     }
@@ -1041,6 +1096,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private async Task StartSearchAsync(string query, bool debounce)
     {
         StopSearch();
+        if (_disposed) return;
         if (IsWorking)
         {
             if (!string.IsNullOrWhiteSpace(query)) _deferredSearchGeneration = _searchGeneration;
@@ -1062,7 +1118,10 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         _searchCts = cts;
         var token = cts.Token;
         IsSearching = true;
-        StatusMessage = "Searching…";
+        const string searching = "Searching…";
+        var followsOperation = HasRunningOperation;
+        StatusMessage = searching;
+        bool MayReport() => !followsOperation || StatusMessage.Length == 0 || StatusMessage == searching;
         try
         {
             if (debounce) await Task.Delay(300, token);
@@ -1072,13 +1131,13 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             await ReplaceFilesBatchedAsync(results.OfType<FileSystemObject>(), null, token);
             _ = AnnotateAsync();
             var warnings = (results as SearchResults)?.Warnings.Count ?? 0;
-            StatusMessage = $"Found {Files.Count} items" + (warnings > 0 ? $"; {warnings} folders could not be read. {(results as SearchResults)!.Warnings[0]}" : "");
+            if (MayReport()) StatusMessage = $"Found {Files.Count} items" + (warnings > 0 ? $"; {warnings} folders could not be read. {(results as SearchResults)!.Warnings[0]}" : "");
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             Serilog.Log.Warning(ex, "Search failed for query {Query}", query);
-            if (generation == _searchGeneration) StatusMessage = $"Search failed: {ex.Message}";
+            if (generation == _searchGeneration && MayReport()) StatusMessage = $"Search failed: {ex.Message}";
         }
         finally
         {
@@ -1153,7 +1212,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         foreach (var source in snapshot) PathSafety.EnsureNotRoot(source);
         var destinations = snapshot.Select(destinationFor).Distinct(PathSafety.Comparer).ToArray();
         var place = destinations.Length == 1 ? Path.GetFileName(destinations[0]) : $"{destinations.Length} folders";
-        var (activity, token) = BeginOperation(copy ? "Copy" : "Move");
+        var (activity, token) = BeginOperation(copy ? "Copy" : "Move", copy);
         var processed = 0;
         var created = new List<string>();
         var failures = new List<string>();

@@ -18,6 +18,10 @@ namespace MacExplorer.Dialogs;
 public sealed class ExplorerDialogService : IExplorerDialogService
 {
     private readonly Window _owner;
+    private Action? _cancelOperations;
+    private readonly Dictionary<Task, CancellationTokenSource> _archiveWork = new();
+    private Window? _archiveDialog;
+    public event EventHandler? ArchiveBusyChanged;
     public ExplorerDialogService(Window owner) => _owner = owner ?? throw new ArgumentNullException(nameof(owner));
 
     private static Window Create(string title)
@@ -74,7 +78,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         {
             if (e.Key == Key.Escape && !busy) { e.Handled = true; dialog.Close(); }
         };
-        dialog.Closing += (_, e) => { if (busy) e.Cancel = true; };
+        dialog.Closing += (_, e) => { if (busy && !IsOwnerClosing(e)) e.Cancel = true; };
         dialog.Content = new StackPanel
         {
             Margin = new Thickness(20), Spacing = 14,
@@ -294,7 +298,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         number.IsCheckedChanged += (_, _) => Update();
         start.ValueChanged += (_, _) => Update();
         cancel.Click += (_, _) => dialog.Close();
-        dialog.Closing += (_, e) => { if (busy) e.Cancel = true; };
+        dialog.Closing += (_, e) => { if (busy && !IsOwnerClosing(e)) e.Cancel = true; };
         accept.Click += async (_, _) =>
         {
             if (busy) return;
@@ -359,6 +363,72 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         dialog.Opened += (_, _) => cancel.Focus();
         return await dialog.ShowDialog<bool>(_owner);
     }
+
+    public async Task ConfirmStopOperationsAsync(StopOperationScope scope, bool copying, Action onStop)
+    {
+        var heading = copying ? "Files are still being copied." : "A file operation is still running.";
+        var dialog = Create(heading.TrimEnd('.'));
+        var action = scope switch
+        {
+            StopOperationScope.Tab => "close this tab",
+            StopOperationScope.Window => "close this window",
+            _ => "quit Mac Explorer"
+        };
+        var keep = new Button { Content = "Keep Open", IsCancel = true, IsDefault = true, MinWidth = 88 };
+        var stop = new Button { Content = scope == StopOperationScope.Application ? "Stop and Quit" : "Stop and Close", MinWidth = 120 };
+        stop.Classes.Add("danger");
+        keep.Click += (_, _) => dialog.Close();
+        stop.Click += (_, _) => { onStop(); dialog.Close(); };
+        dialog.KeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; dialog.Close(); } };
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(20),
+            Spacing = 18,
+            Children =
+            {
+                new TextBlock { Text = heading, FontWeight = Avalonia.Media.FontWeight.SemiBold, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                new TextBlock
+                {
+                    Text = $"If you {action} now, the {(copying ? "copy" : "operation")} will stop and may be incomplete.",
+                    TextWrapping = Avalonia.Media.TextWrapping.Wrap
+                },
+                new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { keep, stop } }
+            }
+        };
+        dialog.Opened += (_, _) => keep.Focus();
+        await dialog.ShowDialog(_owner);
+    }
+
+    public void CancelOperations() => _cancelOperations?.Invoke();
+    public bool IsArchiveBusy => _archiveWork.Count > 0;
+
+    public async Task<bool> StopArchiveAsync()
+    {
+        if (!IsArchiveBusy) return false;
+        var work = _archiveWork.Keys.ToArray();
+        foreach (var cancellation in _archiveWork.Values.ToArray()) cancellation.Cancel();
+        await Task.WhenAll(work)
+            .ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+        if (_archiveDialog is not null && work.Any(task => task.IsFaulted)) return true;
+        _archiveDialog?.Close();
+        return false;
+    }
+
+    private async Task RunArchiveAsync(Func<CancellationToken, Task> action)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var work = action(cancellation.Token);
+        _archiveWork.Add(work, cancellation);
+        ArchiveBusyChanged?.Invoke(this, EventArgs.Empty);
+        try { await work; }
+        finally
+        {
+            _archiveWork.Remove(work);
+            ArchiveBusyChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private static bool IsOwnerClosing(WindowClosingEventArgs e) => e.CloseReason != WindowCloseReason.WindowClosing;
 
     public async Task<PasteConflictDecision?> ResolveConflictAsync(PasteConflict conflict, CancellationToken cancellationToken)
     {
@@ -699,7 +769,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
             if (string.IsNullOrWhiteSpace(destination)) return;
             try
             {
-                await archive.ExtractAsync(archivePath, selected, destination, false);
+                await RunArchiveAsync(token => archive.ExtractAsync(archivePath, selected, destination, false, null, token));
                 status.Text = "Extraction complete";
             }
             catch (Exception ex) { status.Text = ex.Message; }
@@ -712,7 +782,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
             if (string.IsNullOrWhiteSpace(destination)) return;
             try
             {
-                await archive.ExtractAsync(archivePath, null, destination, false);
+                await RunArchiveAsync(token => archive.ExtractAsync(archivePath, null, destination, false, null, token));
                 status.Text = "Extraction complete";
             }
             catch (Exception ex) { status.Text = ex.Message; }
@@ -736,7 +806,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
             if (sources.Count == 0) return;
             try
             {
-                await archive.AddAsync(archivePath, sources);
+                await RunArchiveAsync(token => archive.AddAsync(archivePath, sources, null, token));
                 allEntries = (await archive.ListAsync(archivePath)).Entries.ToList();
                 RefreshVisible();
                 status.Text = "Archive updated";
@@ -755,7 +825,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
             if (!await ConfirmPermanentDeleteAsync(selected)) return;
             try
             {
-                await archive.DeleteAsync(archivePath, selected);
+                await RunArchiveAsync(token => archive.DeleteAsync(archivePath, selected, null, token));
                 allEntries = (await archive.ListAsync(archivePath)).Entries.ToList();
                 RefreshVisible();
                 status.Text = "Archive entries deleted";
@@ -803,7 +873,9 @@ public sealed class ExplorerDialogService : IExplorerDialogService
             }
         };
         dialog.Opened += async (_, _) => await LoadAsync();
-        await dialog.ShowDialog(_owner);
+        _archiveDialog = dialog;
+        try { await dialog.ShowDialog(_owner); }
+        finally { _archiveDialog = null; }
     }
 
     public async Task<TResult> ShowOperationProgressAsync<TResult>(
@@ -868,13 +940,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         {
             if (e.Key == Key.Escape) { e.Handled = true; DoCancel(); }
         };
-        dialog.Closing += (_, e) =>
-        {
-            if (!cts.IsCancellationRequested && !cancelled)
-            {
-                DoCancel();
-            }
-        };
+        dialog.Closed += (_, _) => DoCancel();
 
         var infoGrid = new Grid
         {
@@ -914,12 +980,14 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         });
 
         dialog.Show(_owner);
+        _cancelOperations += DoCancel;
         try
         {
             return await workAsync(progress, cts.Token);
         }
         finally
         {
+            _cancelOperations -= DoCancel;
             dialog.Close();
             cts.Dispose();
         }

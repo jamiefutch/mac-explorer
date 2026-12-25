@@ -1,6 +1,8 @@
 using System;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace MacExplorer.ViewModels;
@@ -17,6 +19,7 @@ public sealed class ExplorerTabViewModel : ObservableObject
     public bool IsLeftActive => !_isRightActive;
     public bool IsRightActive => _isRightActive;
     public bool IsActive { get => _isActive; internal set => SetProperty(ref _isActive, value); }
+    public bool HasRunningOperation => LeftBrowser.HasRunningOperation || RightBrowser.HasRunningOperation;
     public string Title { get => _title; private set => SetProperty(ref _title, value); }
 
     public ExplorerTabViewModel(FileBrowserViewModel leftBrowser, FileBrowserViewModel rightBrowser)
@@ -48,6 +51,9 @@ public sealed class ExplorerTabViewModel : ObservableObject
         UpdateTitle();
         return true;
     }
+
+    public async Task<bool> StopOperationsAsync() =>
+        (await Task.WhenAll(LeftBrowser.StopOperationAsync(), RightBrowser.StopOperationAsync())).All(succeeded => succeeded);
 
     private void OnBrowserChanged(object? sender, PropertyChangedEventArgs e)
     {

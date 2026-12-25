@@ -66,8 +66,10 @@ public partial class MainWindow : Window
     {
         AvaloniaXamlLoader.Load(this);
         _dialogs = new ExplorerDialogService(this);
+        _dialogs.ArchiveBusyChanged += (_, _) => ViewModel?.NotifyRunningOperation();
         DataContextChanged += (_, _) => ConfigureViewModel();
         Opened += OnOpened;
+        Closing += OnWindowClosing;
         Closed += (_, _) =>
         {
             if (_configuredViewModel is { } vm)
@@ -140,6 +142,38 @@ public partial class MainWindow : Window
     }
 
     private void OnCloseWindowRequested(object? sender, EventArgs e) => Close();
+
+    internal bool HasRunningOperation => ViewModel?.HasRunningOperation == true;
+    internal Task<bool>? PendingStop => ViewModel?.PendingStop;
+    internal void BringForward()
+    {
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+        OwnedWindows.LastOrDefault()?.Activate();
+    }
+
+    internal bool IsOnlyCopying => ViewModel?.IsOnlyCopying == true;
+    internal Task<bool> ConfirmQuitAsync(bool copying, Func<Task<bool>> stopAll)
+    {
+        if (ViewModel is not { } vm) return Task.FromResult(false);
+        BringForward();
+        return vm.ConfirmStopAsync(StopOperationScope.Application, copying, stopAll);
+    }
+    internal Task<bool> StopOperationsAsync() => ViewModel?.StopOperationsAsync() ?? Task.FromResult(true);
+
+    private void OnWindowClosing(object? sender, WindowClosingEventArgs e)
+    {
+        if (e.Cancel || !HasRunningOperation) return;
+        e.Cancel = true;
+        Dispatcher.UIThread.Post(async () => await RunGuardedAsync(ConfirmAndCloseAsync));
+    }
+
+    private async Task ConfirmAndCloseAsync()
+    {
+        if (ViewModel is not { } vm || !IsVisible) return;
+        if (vm.HasRunningOperation && !await vm.ConfirmStopAsync(StopOperationScope.Window)) return;
+        Close();
+    }
 
     private void OnViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
@@ -449,11 +483,11 @@ public partial class MainWindow : Window
         {
             if (vm.Tabs.Count == 1)
             {
-                if (!vm.ActiveBrowser.IsBusy && !vm.RightBrowser.IsBusy) Close();
+                if (vm.HasRunningOperation || (!vm.ActiveBrowser.IsBusy && !vm.RightBrowser.IsBusy)) Close();
             }
-            else
+            else if (vm.CloseTabCommand.CanExecute(vm.ActiveTab))
             {
-                vm.CloseActiveTab();
+                await vm.CloseTabCommand.ExecuteAsync(vm.ActiveTab);
             }
             return;
         }
@@ -768,8 +802,8 @@ public partial class MainWindow : Window
     private bool CanMergeAllWindows()
     {
         if (App.Windows is not { } windows || ViewModel is not { } vm) return false;
-        if (!windows.CanMergeAllWindows(this) || vm.HasBusyTab) return false;
-        return windows.GetOtherWindows(this).All(w => w.ViewModel is not { HasBusyTab: true });
+        if (!windows.CanMergeAllWindows(this) || vm.HasBusyTab || vm.HasRunningOperation) return false;
+        return windows.GetOtherWindows(this).All(w => w.ViewModel is not ({ HasBusyTab: true } or { HasRunningOperation: true }));
     }
 
     private void MergeAllWindows()
