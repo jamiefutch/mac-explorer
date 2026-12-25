@@ -516,18 +516,22 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         var dialog = Create("Properties");
         dialog.Width = 560;
         var fields = new Grid { ColumnDefinitions = new ColumnDefinitions("110,*"), RowSpacing = 8, ColumnSpacing = 12 };
+        var header = new SelectableTextBlock { Text = fullPath, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Opacity = 0.75 };
+        var texts = new List<SelectableTextBlock[]> { new[] { header } };
         for (var index = 0; index < rows.Count; index++)
         {
             fields.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-            var label = new TextBlock { Text = rows[index].Label, FontWeight = Avalonia.Media.FontWeight.SemiBold };
+            var label = new SelectableTextBlock { Text = rows[index].Label, FontWeight = Avalonia.Media.FontWeight.SemiBold };
             Grid.SetColumn(label, 0);
             Grid.SetRow(label, index);
             fields.Children.Add(label);
-            var value = new TextBlock { Text = rows[index].Value, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+            var value = new SelectableTextBlock { Text = rows[index].Value, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
             Grid.SetColumn(value, 1);
             Grid.SetRow(value, index);
             fields.Children.Add(value);
+            texts.Add(new[] { label, value });
         }
+        TextSelectionGroup.Attach(dialog, texts.ToArray());
 
         var close = new Button { Content = "Close", IsDefault = true, IsCancel = true, MinWidth = 88 };
         close.Click += (_, _) => dialog.Close();
@@ -536,7 +540,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
             Margin = new Thickness(20), Spacing = 16,
             Children =
             {
-                new TextBlock { Text = fullPath, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Opacity = 0.75 },
+                header,
                 fields,
                 new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { close } }
             }
@@ -557,8 +561,9 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         var dialog = Create(title);
         var close = new Button { Content = "OK", IsDefault = true, IsCancel = true, HorizontalAlignment = HorizontalAlignment.Right };
         close.Click += (_, _) => dialog.Close();
-        dialog.Content = new StackPanel { Margin = new Thickness(20), Spacing = 18,
-            Children = { new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap }, close } };
+        var text = new SelectableTextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        TextSelectionGroup.Attach(dialog, new[] { text });
+        dialog.Content = new StackPanel { Margin = new Thickness(20), Spacing = 18, Children = { text, close } };
         await dialog.ShowDialog(_owner);
     }
 
