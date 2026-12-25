@@ -21,21 +21,27 @@ public sealed record ArchiveEntry(
 
 public sealed record ArchiveInfo(string ArchivePath, IReadOnlyList<ArchiveEntry> Entries);
 
+public sealed record ArchiveExtraction(int Extracted, int Skipped)
+{
+    public string Message => $"Extracted {Extracted} {(Extracted == 1 ? "file" : "files")}"
+        + (Skipped > 0 ? $", skipped {Skipped} that already existed" : string.Empty);
+}
+
+public delegate Task<PasteConflictAction> ArchiveConflictResolver(IReadOnlyList<string> existing, CancellationToken cancellationToken);
+
 public interface IArchiveService
 {
     string? ExecutablePath { get; }
     bool IsAvailable { get; }
     string? DetectionMessage { get; }
     Task<ArchiveInfo> ListAsync(string archivePath, CancellationToken cancellationToken = default);
-    Task ExtractAsync(string archivePath, IReadOnlyList<string>? entryPaths, string destination,
-        bool overwrite, IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default);
+    Task<ArchiveExtraction> ExtractAsync(string archivePath, IReadOnlyList<string>? entryPaths, string destination,
+        ArchiveConflictResolver? resolveConflicts, IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default);
     Task CreateAsync(string archivePath, IReadOnlyList<string> sourcePaths, ArchiveFormat format,
         IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default);
     Task AddAsync(string archivePath, IReadOnlyList<string> sourcePaths,
         IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default);
     Task DeleteAsync(string archivePath, IReadOnlyList<string> entryPaths,
-        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default);
-    Task UpdateAsync(string archivePath, IReadOnlyList<string> sourcePaths,
         IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default);
     Task<ArchiveInstallResult> InstallAsync(IProgress<string>? progress = null, CancellationToken cancellationToken = default);
 }

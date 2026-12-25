@@ -31,6 +31,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private long _clipboardGeneration;
     private CancellationTokenSource? _operationCancellation;
     private FileSystemWatcher? _watcher;
+    private bool _listingIsStale;
     private System.Threading.Timer? _watchDebounce;
     private readonly object _watchGate = new();
     private readonly Queue<(string Mount, string? Message)> _removedVolumes = new();
@@ -103,6 +104,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             ? "No matching items. Try another search."
             : "This folder is empty.";
     public string BusyMessage => IsSearching ? "Searching this folder…" : "Loading folder…";
+    public bool ShowBusyMessage => IsSearching || (IsWorking && !HasRunningOperation);
     public bool IsBusy => IsWorking || IsSearching;
     public bool HasRunningOperation
     {
@@ -110,7 +112,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         private set
         {
             if (value) _operationFailed = false;
-            SetProperty(ref field, value);
+            if (SetProperty(ref field, value)) OnPropertyChanged(nameof(ShowBusyMessage));
         }
     }
     public bool IsCopying => HasRunningOperation && _copying;
@@ -250,7 +252,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     {
         foreach (var property in new[] { nameof(IsBusy), nameof(CanGoBack), nameof(CanGoForward), nameof(CanGoUp),
             nameof(CanOperateOnSelection), nameof(CanRename), nameof(CanPaste), nameof(CanCancelSearch), nameof(CanUndo),
-            nameof(CanRedo), nameof(ShowEmptyState), nameof(EmptyStateMessage), nameof(BusyMessage), nameof(CanCancelOperation) })
+            nameof(CanRedo), nameof(ShowEmptyState), nameof(EmptyStateMessage), nameof(BusyMessage), nameof(ShowBusyMessage), nameof(CanCancelOperation) })
             OnPropertyChanged(property);
         NavigateToCommand.NotifyCanExecuteChanged();
         GoBackCommand.NotifyCanExecuteChanged();
@@ -440,6 +442,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             else _history.NavigateTo(target);
             CurrentPath = target;
             _listing = loaded;
+            _listingIsStale = false;
             _ = AnnotateAsync();
             StatusMessage = string.Empty;
         }
@@ -468,6 +471,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     {
         if (_disposed || IsWorking || string.IsNullOrWhiteSpace(CurrentPath)) return;
         _refreshPending = false;
+        _listingIsStale = false;
         StopSearch();
         _searchService.ClearCache(CurrentPath);
         if (!string.IsNullOrWhiteSpace(SearchQuery)) _deferredSearchGeneration = _searchGeneration;
@@ -801,13 +805,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     public IReadOnlyList<FileSystemObject> SelectionInDisplayOrder()
     {
         var selected = SelectedItems.ToHashSet();
-        var items = Files.Where(selected.Contains);
-        if (typeof(FileSystemObject).GetProperty(SortColumn) is not { } column || SortColumn == ExplorerColumnCatalog.Name)
-        {
-            var names = new FolderNameComparer();
-            return (SortDescending ? items.OrderByDescending(item => item, names) : items.OrderBy(item => item, names)).ToArray();
-        }
-        return (SortDescending ? items.OrderByDescending(column.GetValue) : items.OrderBy(column.GetValue)).ToArray();
+        return Files.Where(selected.Contains).OrderBy(item => item, new FoldersFirstComparer(SortColumn, SortDescending)).ToArray();
     }
 
     /// <summary>Record whatever completed as one undo step, even when the work fails or is cancelled part-way.</summary>
@@ -1073,9 +1071,14 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         StopSearch();
         _searchService.ClearCache(CurrentPath);
         SetQuerySilently(string.Empty);
+        ShowListing();
+    }
+    private void ShowListing()
+    {
         ReplaceFiles(_listing);
         _ = AnnotateAsync();
         StatusMessage = string.Empty;
+        if (_listingIsStale) RunInBackground(() => RefreshIfAffectedAsync(new[] { CurrentPath }), "Live refresh");
     }
     private void StopSearch()
     {
@@ -1106,9 +1109,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         if (string.IsNullOrWhiteSpace(query))
         {
             _searchService.ClearCache(CurrentPath);
-            ReplaceFiles(_listing);
-            _ = AnnotateAsync();
-            StatusMessage = string.Empty;
+            ShowListing();
             return;
         }
         if (string.IsNullOrWhiteSpace(CurrentPath)) return;
@@ -1365,6 +1366,11 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         void Trigger()
         {
             if (_disposed || !_liveRefreshEnabled || string.IsNullOrWhiteSpace(CurrentPath) || _releasedVolumes.Any(IsOnVolume)) return;
+            if (!string.IsNullOrWhiteSpace(SearchQuery) && Directory.Exists(CurrentPath))
+            {
+                _listingIsStale = true;
+                return;
+            }
             RunInBackground(() => RefreshIfAffectedAsync(new[] { CurrentPath }), "Live refresh");
         }
         if (Avalonia.Application.Current == null) Trigger();

@@ -136,6 +136,8 @@ public class EmptySpaceClickTests
         var bar = host.GetVisualDescendants().OfType<ScrollBar>()
             .Single(candidate => candidate.Orientation == Avalonia.Layout.Orientation.Vertical && candidate.IsEffectivelyVisible);
         var point = CentreOf(bar, window);
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        Dispatcher.UIThread.RunJobs();
         var hit = Assert.IsAssignableFrom<Visual>(window.InputHitTest(point));
         Assert.Contains(bar, hit.GetVisualAncestors().Prepend(hit));
 

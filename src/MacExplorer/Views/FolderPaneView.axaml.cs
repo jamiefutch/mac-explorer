@@ -108,13 +108,14 @@ public partial class FolderPaneView : UserControl
     private readonly ListBox _icons;
     private readonly Border _activeIndicator;
     private readonly Border _paneBorder;
+    private readonly StackPanel _busyOverlay;
+    private readonly DispatcherTimer _busyDelay = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly Dictionary<ContextMenu, Action> _menuRefreshers = new();
     private Control? _dropTarget;
     private DragVolumeCache _dragVolumes = new(new VolumeLocator());
     private bool _isDragInside;
     internal IVolumeLocator VolumeLocator { set => _dragVolumes = new DragVolumeCache(value); }
     internal static readonly DataFormat<string> DragPathsFormat = DataFormat.CreateStringApplicationFormat("MacExplorer.FilePaths");
-    private readonly IComparer _nameComparer = new FolderNameComparer();
     private Point _dragStart;
     private FileSystemObject? _dragCandidate;
     private PointerPressedEventArgs? _dragTrigger;
@@ -137,7 +138,14 @@ public partial class FolderPaneView : UserControl
         _icons = this.FindControl<ListBox>("Icons")!;
         _activeIndicator = this.FindControl<Border>("ActiveIndicator")!;
         _paneBorder = this.FindControl<Border>("PaneBorder")!;
-        _details.Columns[0].CustomSortComparer = _nameComparer;
+        _busyOverlay = this.FindControl<StackPanel>("BusyOverlay")!;
+        _busyDelay.Tick += (_, _) =>
+        {
+            _busyDelay.Stop();
+            _busyOverlay.IsVisible = _browser?.ShowBusyMessage == true;
+        };
+        foreach (var column in _details.Columns) column.CustomSortComparer = new ColumnSortComparer(column.SortMemberPath);
+        _details.Sorting += OnSorting;
         _details.SelectionChanged += (_, _) => SelectionChanged(_details);
         _list.SelectionChanged += (_, _) => SelectionChanged(_list);
         _icons.SelectionChanged += (_, _) => SelectionChanged(_icons);
@@ -322,6 +330,9 @@ public partial class FolderPaneView : UserControl
         _selectionSource = browser?.SelectedItems;
         if (_browser is not null) _browser.PropertyChanged += BrowserPropertyChanged;
         if (_selectionSource is not null) _selectionSource.CollectionChanged += BrowserSelectionChanged;
+        _busyDelay.Stop();
+        _busyOverlay.IsVisible = false;
+        UpdateBusyOverlay();
         ReplaceItemsSource();
         _menuRefreshers.Clear();
         foreach (var host in new Control[] { _details, _list, _icons })
@@ -331,6 +342,7 @@ public partial class FolderPaneView : UserControl
     private void BrowserPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(FileBrowserViewModel.Files)) ReplaceItemsSource();
+        if (e.PropertyName == nameof(FileBrowserViewModel.ShowBusyMessage)) Dispatcher.UIThread.Post(UpdateBusyOverlay);
         if (e.PropertyName == nameof(FileBrowserViewModel.SelectedItems))
         {
             if (_selectionSource is not null) _selectionSource.CollectionChanged -= BrowserSelectionChanged;
@@ -338,6 +350,16 @@ public partial class FolderPaneView : UserControl
             if (_selectionSource is not null) _selectionSource.CollectionChanged += BrowserSelectionChanged;
             SyncFromBrowser();
         }
+    }
+
+    private void UpdateBusyOverlay()
+    {
+        if (_browser?.ShowBusyMessage != true)
+        {
+            _busyDelay.Stop();
+            _busyOverlay.IsVisible = false;
+        }
+        else if (!_busyOverlay.IsVisible && !_busyDelay.IsEnabled) _busyDelay.Start();
     }
 
     private void ReplaceItemsSource()
@@ -352,11 +374,7 @@ public partial class FolderPaneView : UserControl
             _items = _browser is null ? null : new DataGridCollectionView(_browser.Files);
             // Sorting is a view concern, shared by all three presentations. The
             // browser's source collection is never reordered or mutated here.
-            if (_items is not null)
-            {
-                _items.SortDescriptions.Add(CreateSort());
-                _items.SortDescriptions.CollectionChanged += OnSortChanged;
-            }
+            if (_items is not null) _items.SortDescriptions.Add(CreateSort());
             _details.ItemsSource = _items;
             _list.ItemsSource = _items;
             _icons.ItemsSource = _items;
@@ -368,20 +386,23 @@ public partial class FolderPaneView : UserControl
 
     private DataGridSortDescription CreateSort()
     {
-        var direction = _browser?.SortDescending == true ? ListSortDirection.Descending : ListSortDirection.Ascending;
-        // Column identifiers are also the item property names.
-        return _browser is null or { SortColumn: ExplorerColumnCatalog.Name }
-            ? DataGridSortDescription.FromComparer(_nameComparer, direction)
-            : DataGridSortDescription.FromPath(_browser.SortColumn, direction);
+        var comparers = _details.Columns.Select(column => column.CustomSortComparer).OfType<ColumnSortComparer>().ToArray();
+        var comparer = comparers.FirstOrDefault(comparer => comparer.Column == _browser?.SortColumn) ?? comparers[0];
+        comparer.Descending = _browser?.SortDescending == true;
+        return DataGridSortDescription.FromComparer(comparer, comparer.Descending ? ListSortDirection.Descending : ListSortDirection.Ascending);
     }
 
-    private void OnSortChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    private void OnSorting(object? sender, DataGridColumnEventArgs e)
     {
-        // The grid clears and re-adds on a header click; the empty step in between is not a choice.
-        if (_browser is null || !ReferenceEquals(sender, _items?.SortDescriptions) || _items!.SortDescriptions.Count == 0) return;
-        var sort = _items.SortDescriptions[0];
-        _browser.SortColumn = sort.HasPropertyPath ? sort.PropertyPath : ExplorerColumnCatalog.Name;
-        _browser.SortDescending = sort.Direction == ListSortDirection.Descending;
+        e.Handled = true;
+        if (_browser is null || _items is null || e.Column.CustomSortComparer is not ColumnSortComparer { Column: var column }) return;
+        _browser.SortDescending = column == _browser.SortColumn && !_browser.SortDescending;
+        _browser.SortColumn = column;
+        using (_items.DeferRefresh())
+        {
+            _items.SortDescriptions.Clear();
+            _items.SortDescriptions.Add(CreateSort());
+        }
     }
 
     private void BrowserSelectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
