@@ -1100,7 +1100,7 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         var selected = browser.SelectedFile;
         if (selected is null || !IsSupportedArchive(selected.Path) || _dialogs is null) return;
-        var destination = await _dialogs.PromptArchiveDestinationAsync(selected.Path[..^selected.Extension.Length]);
+        var destination = await _dialogs.PromptArchiveDestinationAsync(ArchiveFormats.WithoutExtension(selected.Path));
         if (string.IsNullOrWhiteSpace(destination)) return;
         await WithDialogAsync(browser, () => _dialogs.ShowOperationProgressAsync<bool>("Extracting archive", async (progress, cancellation) =>
         {
