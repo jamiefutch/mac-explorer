@@ -432,14 +432,32 @@ public sealed class ExplorerDialogService : IExplorerDialogService
 
     public async Task<PasteConflictDecision?> ResolveConflictAsync(PasteConflict conflict, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        var dialog = Create("Item already exists");
-        dialog.Width = 520;
         var applyToAll = new CheckBox { Content = "Apply to all remaining conflicts", IsVisible = conflict.RemainingCount > 1 };
+        var action = await AskAboutConflictAsync("Item already exists",
+            $"“{Path.GetFileName(conflict.DestinationPath)}” already exists in "
+                + $"“{Path.GetFileName(Path.GetDirectoryName(conflict.DestinationPath))}”.\n\nReplace moves the existing item to Trash.",
+            applyToAll, cancellationToken);
+        return new PasteConflictDecision(action, action != PasteConflictAction.Cancel && applyToAll.IsChecked == true);
+    }
+
+    public Task<PasteConflictAction> ResolveArchiveConflictsAsync(IReadOnlyList<string> existing, CancellationToken cancellationToken)
+    {
+        var names = string.Join('\n', existing.Take(5)) + (existing.Count > 5 ? $"\nand {existing.Count - 5} more" : string.Empty);
+        return AskAboutConflictAsync(existing.Count == 1 ? "File already exists" : "Files already exist",
+            $"{(existing.Count == 1 ? "1 file already exists" : $"{existing.Count} files already exist")} in the destination:\n\n{names}"
+                + "\n\nReplace overwrites the existing files. They are not moved to Trash.",
+            null, cancellationToken);
+    }
+
+    private async Task<PasteConflictAction> AskAboutConflictAsync(string title, string message, CheckBox? option, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var dialog = Create(title);
+        dialog.Width = 520;
         Button Choice(string label, PasteConflictAction action)
         {
             var button = new Button { Content = label, MinWidth = 88, IsDefault = action == PasteConflictAction.KeepBoth };
-            button.Click += (_, _) => dialog.Close(new PasteConflictDecision(action, applyToAll.IsChecked == true));
+            button.Click += (_, _) => dialog.Close(action);
             return button;
         }
         var cancel = Choice("Cancel", PasteConflictAction.Cancel);
@@ -449,7 +467,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         {
             if (e.Key != Key.Escape) return;
             e.Handled = true;
-            dialog.Close(new PasteConflictDecision(PasteConflictAction.Cancel));
+            dialog.Close(PasteConflictAction.Cancel);
         };
         dialog.Content = new StackPanel
         {
@@ -458,11 +476,10 @@ public sealed class ExplorerDialogService : IExplorerDialogService
             {
                 new TextBlock
                 {
-                    Text = $"“{Path.GetFileName(conflict.DestinationPath)}” already exists in "
-                        + $"“{Path.GetFileName(Path.GetDirectoryName(conflict.DestinationPath))}”.\n\nReplace moves the existing item to Trash.",
+                    Text = message,
                     TextWrapping = Avalonia.Media.TextWrapping.Wrap
                 },
-                applyToAll,
+                option ?? new Control { IsVisible = false },
                 new StackPanel
                 {
                     Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8,
@@ -473,7 +490,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         dialog.Opened += (_, _) => keep.Focus();
         // Cancelling the operation elsewhere, or closing the window, cancels rather than guessing.
         using var registration = cancellationToken.Register(() => Dispatcher.UIThread.Post(() => dialog.Close()));
-        return await dialog.ShowDialog<PasteConflictDecision?>(_owner) ?? new PasteConflictDecision(PasteConflictAction.Cancel);
+        return await dialog.ShowDialog<PasteConflictAction?>(_owner) ?? PasteConflictAction.Cancel;
     }
 
     public async Task ShowPropertiesAsync(string path)
@@ -660,8 +677,16 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         var extractAll = new Button { Content = "Extract all…", MinWidth = 104 };
         var addFiles = new Button { Content = "Add files…", MinWidth = 96 };
         var addFolder = new Button { Content = "Add folder…", MinWidth = 104 };
-        var update = new Button { Content = "Update…", MinWidth = 88 };
         var delete = new Button { Content = "Delete", MinWidth = 88 };
+        if (!ArchiveFormats.CanEdit(archivePath))
+        {
+            foreach (var button in new[] { addFiles, addFolder, delete })
+            {
+                button.IsEnabled = false;
+                ToolTip.SetTip(button, $"{Path.GetFileName(archivePath)} can only be extracted. Only .7z and .zip archives can be changed.");
+                ToolTip.SetShowOnDisabled(button, true);
+            }
+        }
         var close = new Button { Content = "Close", IsCancel = true, IsDefault = true, MinWidth = 88 };
         var list = new ListBox { SelectionMode = SelectionMode.Multiple };
         var entries = new ObservableCollection<ArchiveEntry>();
@@ -758,35 +783,28 @@ public sealed class ExplorerDialogService : IExplorerDialogService
             finally { busy = false; RefreshVisible(); }
         }
 
+        async Task ExtractAsync(string[]? selected)
+        {
+            var destination = await PromptArchiveDestinationAsync(ArchiveFormats.WithoutExtension(archivePath));
+            if (string.IsNullOrWhiteSpace(destination)) return;
+            try
+            {
+                var message = string.Empty;
+                await RunArchiveAsync(async token =>
+                    message = (await archive.ExtractAsync(archivePath, selected, destination, ResolveArchiveConflictsAsync, null, token)).Message);
+                status.Text = message;
+            }
+            catch (OperationCanceledException) { status.Text = "Extraction cancelled"; }
+            catch (Exception ex) { status.Text = ex.Message; }
+        }
+
         extract.Click += async (_, _) =>
         {
             var selected = (list.SelectedItems ?? Array.Empty<object>())
                 .Cast<ArchiveEntry>().Select(entry => entry.Path).ToArray();
-            if (selected.Length == 0) return;
-            var destination = await PromptArchiveDestinationAsync(Path.Combine(
-                Path.GetDirectoryName(archivePath) ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                Path.GetFileNameWithoutExtension(archivePath)));
-            if (string.IsNullOrWhiteSpace(destination)) return;
-            try
-            {
-                await RunArchiveAsync(token => archive.ExtractAsync(archivePath, selected, destination, false, null, token));
-                status.Text = "Extraction complete";
-            }
-            catch (Exception ex) { status.Text = ex.Message; }
+            if (selected.Length > 0) await ExtractAsync(selected);
         };
-        extractAll.Click += async (_, _) =>
-        {
-            var destination = await PromptArchiveDestinationAsync(Path.Combine(
-                Path.GetDirectoryName(archivePath) ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                Path.GetFileNameWithoutExtension(archivePath)));
-            if (string.IsNullOrWhiteSpace(destination)) return;
-            try
-            {
-                await RunArchiveAsync(token => archive.ExtractAsync(archivePath, null, destination, false, null, token));
-                status.Text = "Extraction complete";
-            }
-            catch (Exception ex) { status.Text = ex.Message; }
-        };
+        extractAll.Click += async (_, _) => await ExtractAsync(null);
 
         async Task AddSourcesAsync(bool folderOnly)
         {
@@ -816,7 +834,6 @@ public sealed class ExplorerDialogService : IExplorerDialogService
 
         addFiles.Click += async (_, _) => await AddSourcesAsync(false);
         addFolder.Click += async (_, _) => await AddSourcesAsync(true);
-        update.Click += async (_, _) => await AddSourcesAsync(false);
         delete.Click += async (_, _) =>
         {
             var selected = (list.SelectedItems ?? Array.Empty<object>())
@@ -866,7 +883,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
                             Spacing = 6,
                             MinWidth = 140,
                             Margin = new Thickness(10, 0, 0, 0),
-                            Children = { extract, extractAll, addFiles, addFolder, update, delete }
+                            Children = { extract, extractAll, addFiles, addFolder, delete }
                         }
                     }
                 }
