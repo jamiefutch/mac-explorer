@@ -109,6 +109,9 @@ public partial class FolderPaneView : UserControl
     private readonly Border _paneBorder;
     private readonly Dictionary<ContextMenu, Action> _menuRefreshers = new();
     private Control? _dropTarget;
+    private DragVolumeCache _dragVolumes = new(new VolumeLocator());
+    private bool _isDragInside;
+    internal IVolumeLocator VolumeLocator { set => _dragVolumes = new DragVolumeCache(value); }
     internal static readonly DataFormat<string> DragPathsFormat = DataFormat.CreateStringApplicationFormat("MacExplorer.FilePaths");
     private readonly IComparer _nameComparer = new FolderNameComparer();
     private Point _dragStart;
@@ -146,6 +149,7 @@ public partial class FolderPaneView : UserControl
         }, RoutingStrategies.Bubble, true);
         AddHandler(DoubleTappedEvent, OnDoubleTapped, RoutingStrategies.Bubble);
         DragDrop.SetAllowDrop(this, true);
+        AddHandler(DragDrop.DragEnterEvent, (_, _) => _isDragInside = true);
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
         AddHandler(DragDrop.DragLeaveEvent, OnDragLeave);
         AddHandler(DragDrop.DropEvent, OnDrop);
@@ -827,7 +831,7 @@ public partial class FolderPaneView : UserControl
             e.DragEffects = DragDropEffects.None;
             return;
         }
-        var copy = external || e.KeyModifiers.HasFlag(KeyModifiers.Alt) || paths.Any(source => IsCrossVolume(source, destination));
+        var copy = external || e.KeyModifiers.HasFlag(KeyModifiers.Alt) || _dragVolumes.AnyCrossVolume(paths, destination);
         if (!CanDrop(paths, destination, copy))
         {
             e.DragEffects = DragDropEffects.None;
@@ -844,11 +848,16 @@ public partial class FolderPaneView : UserControl
 
     private async void OnDrop(object? sender, DragEventArgs e)
     {
-        SetDropTarget(null);
+        OnDragLeave(sender, e);
         if (_browser is null || _browser.IsBusy || !TryGetDropPaths(e, out var paths, out var external)) return;
         var destination = DropTargetFolder(e);
         if (string.IsNullOrWhiteSpace(destination)) return;
-        var copy = external || e.KeyModifiers.HasFlag(KeyModifiers.Alt) || paths.Any(source => IsCrossVolume(source, destination));
+        var copy = external || e.KeyModifiers.HasFlag(KeyModifiers.Alt);
+        if (!copy && _dragVolumes.AnyCrossVolume(paths, destination))
+        {
+            copy = true;
+            paths = paths.Where(path => !DragVolumeCache.IsAlreadyIn(path, destination)).ToArray();
+        }
         if (!CanDrop(paths, destination, copy)) { e.DragEffects = DragDropEffects.None; e.Handled = true; return; }
         e.DragEffects = copy ? DragDropEffects.Copy : DragDropEffects.Move;
         e.Handled = true;
@@ -860,7 +869,12 @@ public partial class FolderPaneView : UserControl
         }
     }
 
-    private void OnDragLeave(object? sender, RoutedEventArgs e) => SetDropTarget(null);
+    private void OnDragLeave(object? sender, RoutedEventArgs e)
+    {
+        SetDropTarget(null);
+        _isDragInside = false;
+        Dispatcher.UIThread.Post(() => { if (!_isDragInside) _dragVolumes.Clear(); });
+    }
 
     private void SetDropTarget(Control? target)
     {
@@ -888,17 +902,6 @@ public partial class FolderPaneView : UserControl
         {
             return false;
         }
-    }
-
-    private static bool IsCrossVolume(string source, string destination)
-    {
-        try
-        {
-            var sourceRoot = System.IO.Path.GetPathRoot(System.IO.Path.GetFullPath(source)) ?? string.Empty;
-            var destinationRoot = System.IO.Path.GetPathRoot(System.IO.Path.GetFullPath(destination)) ?? string.Empty;
-            return !PathSafety.Comparer.Equals(sourceRoot, destinationRoot);
-        }
-        catch { return false; }
     }
 
     private static FileSystemObject? ItemAt(object? source)
