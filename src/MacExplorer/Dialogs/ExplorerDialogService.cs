@@ -505,7 +505,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         var rows = new List<(string Label, string Value)>
         {
             ("Name", item.Name),
-            ("Type", item is DirectoryInfo ? "Folder" : string.IsNullOrEmpty(item.Extension) ? "File" : $"{item.Extension.TrimStart('.').ToUpperInvariant()} file"),
+            ("Type", item is DirectoryInfo folder ? MacPackages.IsPackage(folder) ? DirectoryItem.PackageType(folder.Extension) : "Folder" : string.IsNullOrEmpty(item.Extension) ? "File" : $"{item.Extension.TrimStart('.').ToUpperInvariant()} file"),
             ("Location", Path.GetDirectoryName(fullPath) ?? Path.GetPathRoot(fullPath) ?? fullPath),
             ("Size", item is FileInfo file ? FormatSize(file.Length) : "Not calculated for folders"),
             ("Created", item.CreationTime.ToString("g")),

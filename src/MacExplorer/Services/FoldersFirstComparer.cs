@@ -10,7 +10,7 @@ public sealed class FoldersFirstComparer(string column, bool descending) : IComp
     public int Compare(FileSystemObject? left, FileSystemObject? right)
     {
         if (left is null || right is null) return 0;
-        var order = right.IsFolder.CompareTo(left.IsFolder);
+        var order = right.OpensAsFolder.CompareTo(left.OpensAsFolder);
         if (order != 0) return order;
         order = CompareColumn(left, right);
         if (order != 0) return descending ? -order : order;

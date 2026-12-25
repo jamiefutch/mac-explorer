@@ -311,6 +311,8 @@ public abstract class FileSystemObject : INotifyPropertyChanged
     }
 
     public bool IsFolder { get; protected set; }
+    public bool IsPackage { get; protected set; }
+    public bool OpensAsFolder => IsFolder && !IsPackage;
     public bool IsFile { get; protected set; }
 
     public string Extension { get; protected set; } = string.Empty;
