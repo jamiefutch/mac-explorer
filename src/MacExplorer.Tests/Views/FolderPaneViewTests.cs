@@ -20,6 +20,7 @@ using Avalonia.VisualTree;
 using MacExplorer.Converters;
 using MacExplorer.Models;
 using MacExplorer.Services;
+using MacExplorer.ViewModels;
 using MacExplorer.Views;
 using SkiaSharp;
 using Xunit;
@@ -533,5 +534,262 @@ public class FolderPaneViewTests
             Assert.Same(file0, opened);
         }
         finally { window.Close(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task DraggingSelectedItemDragsWholeSelection(int viewMode)
+    {
+        using var h = await SelectionHarness.Create(viewMode);
+        h.Select(0, 1, 2);
+        string? dragged = null;
+        h.Pane.AddHandler(DragDrop.DragOverEvent, (_, e) => dragged = e.DataTransfer.TryGetValue(FolderPaneView.DragPathsFormat),
+            RoutingStrategies.Bubble, true);
+        var start = h.Center(1);
+
+        h.Window.MouseDown(start, MouseButton.Left);
+        Assert.Equal(3, h.Browser.SelectedItemCount);
+        h.Window.MouseMove(start + new Point(12, 0), RawInputModifiers.LeftMouseButton);
+        h.Window.MouseMove(start + new Point(14, 0), RawInputModifiers.LeftMouseButton);
+        h.Window.MouseMove(start + new Point(16, 0), RawInputModifiers.LeftMouseButton);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(h.Files.Take(3).Select(file => file.Path), dragged?.Split('\n'));
+        h.Window.MouseUp(start + new Point(16, 0), MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+        h.AssertSelected(0, 1, 2);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task DraggingUnselectedItemDragsOnlyThatItem(int viewMode)
+    {
+        using var h = await SelectionHarness.Create(viewMode);
+        h.Select(0, 1);
+        string? dragged = null;
+        h.Pane.AddHandler(DragDrop.DragOverEvent, (_, e) => dragged = e.DataTransfer.TryGetValue(FolderPaneView.DragPathsFormat),
+            RoutingStrategies.Bubble, true);
+        var start = h.Center(3);
+
+        h.Window.MouseDown(start, MouseButton.Left);
+        h.Window.MouseMove(start + new Point(12, 0), RawInputModifiers.LeftMouseButton);
+        h.Window.MouseMove(start + new Point(14, 0), RawInputModifiers.LeftMouseButton);
+        h.Window.MouseMove(start + new Point(16, 0), RawInputModifiers.LeftMouseButton);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(h.Files[3].Path, dragged);
+        h.Window.MouseUp(start + new Point(16, 0), MouseButton.Left);
+        h.AssertSelected(3);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ReleasingSelectedItemWithoutDraggingSelectsOnlyThatItem(int viewMode)
+    {
+        using var h = await SelectionHarness.Create(viewMode);
+        h.Select(0, 1, 2);
+        var start = h.Center(1);
+
+        h.Window.MouseDown(start, MouseButton.Left);
+        h.AssertSelected(0, 1, 2);
+        h.Window.MouseMove(start + new Point(3, 0), RawInputModifiers.LeftMouseButton);
+        h.Window.MouseUp(start + new Point(3, 0), MouseButton.Left);
+        h.AssertSelected(1);
+
+        h.Click(3, RawInputModifiers.Shift);
+        h.AssertSelected(1, 2, 3);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ReleasingFarFromPressedItemKeepsSelection(int viewMode)
+    {
+        using var h = await SelectionHarness.Create(viewMode);
+        h.Select(0, 1, 2);
+
+        h.Window.MouseDown(h.Center(1), MouseButton.Left);
+        h.Window.MouseUp(new Point(890, 490), MouseButton.Left);
+
+        h.AssertSelected(0, 1, 2);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task PressWithoutReleaseDoesNotAffectLaterClicks(int viewMode)
+    {
+        using var h = await SelectionHarness.Create(viewMode);
+        h.Select(0, 1, 2);
+        IPointer? pointer = null;
+        h.Pane.AddHandler(InputElement.PointerPressedEvent, (_, e) => pointer = e.Pointer, RoutingStrategies.Tunnel, true);
+
+        h.Window.MouseDown(h.Center(1), MouseButton.Left);
+        pointer!.Capture(null);
+        h.Window.MouseMove(h.Center(2), RawInputModifiers.None);
+        h.Window.MouseUp(h.Center(1), MouseButton.Left);
+        h.AssertSelected(0, 1, 2);
+
+        h.Click(3, h.Primary);
+        h.AssertSelected(0, 1, 2, 3);
+        h.Click(2);
+        h.AssertSelected(2);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task RefreshBetweenPressAndReleaseSelectsTheReplacementItem(int viewMode)
+    {
+        using var h = await SelectionHarness.Create(viewMode);
+        h.Select(0, 1, 2);
+        var start = h.Center(1);
+        h.Window.MouseDown(start, MouseButton.Left);
+        var replacements = h.Files.Select(file => (FileSystemObject)new FileItem(file.Path)).ToArray();
+        h.Fixture.Listings[h.Fixture.Root] = replacements;
+        await h.Browser.RefreshCommand.ExecuteAsync(null);
+        h.Window.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+
+        h.Window.MouseUp(start, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Same(replacements[1], Assert.Single(h.Browser.SelectedItems));
+    }
+
+    [AvaloniaTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ModifierClicksOnMultiSelectionStillExtendAndToggle(int viewMode)
+    {
+        using var h = await SelectionHarness.Create(viewMode);
+        h.Click(0);
+        h.AssertSelected(0);
+        h.Click(2, RawInputModifiers.Shift);
+        h.AssertSelected(0, 1, 2);
+        h.Click(1, h.Primary);
+        h.AssertSelected(0, 2);
+        h.Click(3, h.Primary);
+        h.AssertSelected(0, 2, 3);
+        h.Click(1, RawInputModifiers.Shift);
+        h.AssertSelected(1, 2, 3);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task RightClickOnMultiSelectionKeepsIt(int viewMode)
+    {
+        using var h = await SelectionHarness.Create(viewMode);
+        h.Select(0, 1, 2);
+
+        h.Window.MouseDown(h.Center(1), MouseButton.Right);
+        h.Window.MouseUp(h.Center(1), MouseButton.Right);
+
+        h.AssertSelected(0, 1, 2);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task DoubleClickInMultiSelectionOpensOnlyThatItem(int viewMode)
+    {
+        using var h = await SelectionHarness.Create(viewMode);
+        h.Select(0, 1, 2);
+        var opened = new System.Collections.Generic.List<FileSystemObject>();
+        h.Pane.OpenRequested += (_, e) => opened.Add(e.Item);
+
+        h.Click(1);
+        h.Click(1);
+
+        Assert.Same(h.Files[1], Assert.Single(opened.Distinct()));
+        h.AssertSelected(1);
+    }
+
+    private sealed class SelectionHarness : IDisposable
+    {
+        private readonly int _viewMode;
+        public ExplorerFixture Fixture { get; } = new();
+        public FileBrowserViewModel Browser { get; }
+        public FileItem[] Files { get; }
+        public FolderPaneView Pane { get; }
+        public Window Window { get; }
+        public RawInputModifiers Primary => OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
+
+        private SelectionHarness(int viewMode)
+        {
+            _viewMode = viewMode;
+            Browser = Fixture.Browser();
+            Files = Enumerable.Range(0, 4).Select(index => Fixture.File($"file{index}.txt")).ToArray();
+            Fixture.Listings[Fixture.Root] = Files;
+            Pane = new FolderPaneView { DataContext = Browser, ViewModeIndex = viewMode };
+            Window = new Window { Width = 900, Height = 500, Content = Pane };
+        }
+
+        public static async Task<SelectionHarness> Create(int viewMode)
+        {
+            var harness = new SelectionHarness(viewMode);
+            await harness.Browser.NavigateToAsync(harness.Fixture.Root);
+            harness.Window.Show();
+            harness.Window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            return harness;
+        }
+
+        private Control Host => _viewMode switch
+        {
+            1 => Pane.FindControl<ListBox>("List")!,
+            2 => Pane.FindControl<ListBox>("Icons")!,
+            _ => Pane.FindControl<DataGrid>("Details")!
+        };
+
+        public void Select(params int[] indexes)
+        {
+            Browser.SetSelectedItems(indexes.Select(index => Files[index]));
+            Dispatcher.UIThread.RunJobs();
+            AssertSelected(indexes);
+        }
+
+        public Point Center(int index)
+        {
+            var row = Host.GetVisualDescendants().OfType<Control>()
+                .First(control => control is DataGridRow or ListBoxItem && ReferenceEquals(control.DataContext, Files[index]));
+            return row.TranslatePoint(new Point(row.Bounds.Width / 2, row.Bounds.Height / 2), Window)!.Value;
+        }
+
+        public void Click(int index, RawInputModifiers modifiers = RawInputModifiers.None)
+        {
+            var point = Center(index);
+            Window.MouseDown(point, MouseButton.Left, modifiers);
+            Window.MouseUp(point, MouseButton.Left, modifiers);
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        public void AssertSelected(params int[] indexes)
+        {
+            Dispatcher.UIThread.RunJobs();
+            var expected = indexes.Select(index => Files[index].Name).ToArray();
+            var visible = Host is DataGrid grid ? grid.SelectedItems : ((ListBox)Host).SelectedItems!;
+            Assert.Equal(expected, Browser.SelectedItems.Select(item => item.Name).Order());
+            Assert.Equal(expected, visible.Cast<FileSystemObject>().Select(item => item.Name).Order());
+        }
+
+        public void Dispose()
+        {
+            Window.Close();
+            Browser.Dispose();
+        }
     }
 }
