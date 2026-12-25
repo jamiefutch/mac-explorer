@@ -605,10 +605,9 @@ public sealed class ExplorerDialogService : IExplorerDialogService
                 new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Right,
                     Spacing = 8,
-                    Children = { choose,
-                        new Border { HorizontalAlignment = HorizontalAlignment.Stretch },
-                        cancel, accept }
+                    Children = { choose, cancel, accept }
                 }
             }
         };
@@ -855,6 +854,8 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         };
 
         var actions = new StackPanel { Spacing = 6, MinWidth = 140, Children = { extract, extractAll, addFiles, addFolder, delete } };
+        actions.Classes.Add("actions");
+        up.HorizontalAlignment = HorizontalAlignment.Stretch;
         Grid.SetColumn(up, 1);
         Grid.SetRow(list, 1);
         Grid.SetRow(actions, 1);
