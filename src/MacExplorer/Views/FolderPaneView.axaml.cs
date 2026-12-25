@@ -145,7 +145,6 @@ public partial class FolderPaneView : UserControl
             Activate();
             if (ReferenceEquals(e.Source, this)) VisibleView.Focus();
         }, RoutingStrategies.Bubble, true);
-        AddHandler(DoubleTappedEvent, OnDoubleTapped, RoutingStrategies.Bubble);
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
         AddHandler(DragDrop.DragLeaveEvent, OnDragLeave);
@@ -936,15 +935,6 @@ public partial class FolderPaneView : UserControl
         try { VisibleSelection.Clear(); }
         finally { _syncing = false; }
         SelectionChanged(VisibleView);
-    }
-
-    private void OnDoubleTapped(object? sender, TappedEventArgs e)
-    {
-        var item = ItemAt(e.Source);
-        if (item is null || _browser?.IsBusy != false) return;
-        Activate();
-        OpenRequested?.Invoke(this, new FileOpenRequestedEventArgs(item));
-        e.Handled = true;
     }
 
     private ContextMenu CreateContextMenu(FileBrowserViewModel browser)
