@@ -40,7 +40,6 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private bool _copying;
     private bool _operationFailed;
     private string? _watchedPath;
-    private string? _passingStatus;
     private bool _liveRefreshEnabled;
     private bool _disposed;
     private const int FileBatchSize = 500;
@@ -1094,12 +1093,6 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         finally { _suppressQuery = false; }
         NotifyAvailability();
     }
-    public void ShowPassingStatus(string message)
-    {
-        _passingStatus = message;
-        StatusMessage = message;
-    }
-
     private async Task StartSearchAsync(string query, bool debounce)
     {
         StopSearch();
@@ -1128,7 +1121,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         const string searching = "Searching…";
         var followsOperation = HasRunningOperation;
         StatusMessage = searching;
-        bool MayReport() => !followsOperation || StatusMessage.Length == 0 || StatusMessage == searching || StatusMessage == _passingStatus;
+        bool MayReport() => !followsOperation || StatusMessage.Length == 0 || StatusMessage == searching;
         try
         {
             if (debounce) await Task.Delay(300, token);

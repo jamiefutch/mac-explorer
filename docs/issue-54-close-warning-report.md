@@ -20,7 +20,7 @@ Work started in the archive window (extract, add, update, delete) and archives c
 
 ## Stopping
 
-- "Stop" uses the existing cancel and waits until the operation is over. Archive work is cancelled and the archive window is then closed, unless the work failed: then the archive window stays open with its error. If the archive window was already closed, the failure is not shown and closing goes on.
+- "Stop" uses the existing cancel and waits until the operation is over. Archive work is cancelled and the archive window is then closed, unless the work failed: then the archive window stays open with its error. If the archive window was already closed, the failure is not shown and closing goes on; if another archive window is open at that moment, the window stays open without a message, and closing again works. If two jobs run in one archive window, a cancelled one can replace the other's error text.
 - Undo, redo, rename, and new file or folder cannot be cancelled, so "Stop" waits for them.
 - Stopping starts with the click on "Stop and Close" or "Stop and Quit". If a stopped operation then fails with an error message, the window or tab stays open. When quitting, every window stays open. Close or quit again afterwards.
 - Errors from anything else, before or after the click, do not keep a window open.

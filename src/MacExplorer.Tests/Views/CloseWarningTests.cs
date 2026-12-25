@@ -675,12 +675,11 @@ public class CloseWarningTests
     }
 
     [AvaloniaTheory]
-    [InlineData("rename", false, "", "Found 0 items")]
-    [InlineData("rename", true, "", "Search failed: disk gone")]
-    [InlineData("rename", false, "Copied path", "Found 0 items")]
-    [InlineData("undo", false, "", "Found 0 items")]
-    [InlineData("undo", true, "Copied path", "Search failed: disk gone")]
-    public async Task ASearchResumedAfterAnOperationReportsItsResultAfterTheStatusChanged(string operation, bool fails, string status, string expected)
+    [InlineData("rename", false, "Found 0 items")]
+    [InlineData("rename", true, "Search failed: disk gone")]
+    [InlineData("undo", false, "Found 0 items")]
+    [InlineData("undo", true, "Search failed: disk gone")]
+    public async Task ASearchResumedAfterAnOperationReportsItsResultAfterTheStatusWasCleared(string operation, bool fails, string expected)
     {
         using var setup = await Setup.CreateAsync();
         var browser = setup.ViewModel.LeftBrowser;
@@ -694,9 +693,8 @@ public class CloseWarningTests
         await release();
         await WaitAsync(() => started && !browser.IsWorking);
         await SettleAsync();
-        if (status.Length == 0) browser.ClearMessagesCommand.Execute(null);
-        else browser.ShowPassingStatus(status);
-        Assert.Equal(status, browser.StatusMessage);
+        browser.ClearMessagesCommand.Execute(null);
+        Assert.Empty(browser.StatusMessage);
 
         if (fails) results.SetException(new InvalidOperationException("disk gone"));
         else results.SetResult([]);
