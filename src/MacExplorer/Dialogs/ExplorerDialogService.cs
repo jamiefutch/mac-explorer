@@ -432,14 +432,32 @@ public sealed class ExplorerDialogService : IExplorerDialogService
 
     public async Task<PasteConflictDecision?> ResolveConflictAsync(PasteConflict conflict, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        var dialog = Create("Item already exists");
-        dialog.Width = 520;
         var applyToAll = new CheckBox { Content = "Apply to all remaining conflicts", IsVisible = conflict.RemainingCount > 1 };
+        var action = await AskAboutConflictAsync("Item already exists",
+            $"“{Path.GetFileName(conflict.DestinationPath)}” already exists in "
+                + $"“{Path.GetFileName(Path.GetDirectoryName(conflict.DestinationPath))}”.\n\nReplace moves the existing item to Trash.",
+            applyToAll, cancellationToken);
+        return new PasteConflictDecision(action, action != PasteConflictAction.Cancel && applyToAll.IsChecked == true);
+    }
+
+    public Task<PasteConflictAction> ResolveArchiveConflictsAsync(IReadOnlyList<string> existing, CancellationToken cancellationToken)
+    {
+        var names = string.Join('\n', existing.Take(5)) + (existing.Count > 5 ? $"\nand {existing.Count - 5} more" : string.Empty);
+        return AskAboutConflictAsync(existing.Count == 1 ? "File already exists" : "Files already exist",
+            $"{(existing.Count == 1 ? "1 file already exists" : $"{existing.Count} files already exist")} in the destination:\n\n{names}"
+                + "\n\nReplace overwrites the existing files. They are not moved to Trash.",
+            null, cancellationToken);
+    }
+
+    private async Task<PasteConflictAction> AskAboutConflictAsync(string title, string message, CheckBox? option, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var dialog = Create(title);
+        dialog.Width = 520;
         Button Choice(string label, PasteConflictAction action)
         {
             var button = new Button { Content = label, MinWidth = 88, IsDefault = action == PasteConflictAction.KeepBoth };
-            button.Click += (_, _) => dialog.Close(new PasteConflictDecision(action, applyToAll.IsChecked == true));
+            button.Click += (_, _) => dialog.Close(action);
             return button;
         }
         var cancel = Choice("Cancel", PasteConflictAction.Cancel);
@@ -449,7 +467,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         {
             if (e.Key != Key.Escape) return;
             e.Handled = true;
-            dialog.Close(new PasteConflictDecision(PasteConflictAction.Cancel));
+            dialog.Close(PasteConflictAction.Cancel);
         };
         dialog.Content = new StackPanel
         {
@@ -458,11 +476,10 @@ public sealed class ExplorerDialogService : IExplorerDialogService
             {
                 new TextBlock
                 {
-                    Text = $"“{Path.GetFileName(conflict.DestinationPath)}” already exists in "
-                        + $"“{Path.GetFileName(Path.GetDirectoryName(conflict.DestinationPath))}”.\n\nReplace moves the existing item to Trash.",
+                    Text = message,
                     TextWrapping = Avalonia.Media.TextWrapping.Wrap
                 },
-                applyToAll,
+                option ?? new Control { IsVisible = false },
                 new StackPanel
                 {
                     Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8,
@@ -473,7 +490,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         dialog.Opened += (_, _) => keep.Focus();
         // Cancelling the operation elsewhere, or closing the window, cancels rather than guessing.
         using var registration = cancellationToken.Register(() => Dispatcher.UIThread.Post(() => dialog.Close()));
-        return await dialog.ShowDialog<PasteConflictDecision?>(_owner) ?? new PasteConflictDecision(PasteConflictAction.Cancel);
+        return await dialog.ShowDialog<PasteConflictAction?>(_owner) ?? PasteConflictAction.Cancel;
     }
 
     public async Task ShowPropertiesAsync(string path)
@@ -499,18 +516,22 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         var dialog = Create("Properties");
         dialog.Width = 560;
         var fields = new Grid { ColumnDefinitions = new ColumnDefinitions("110,*"), RowSpacing = 8, ColumnSpacing = 12 };
+        var header = new SelectableTextBlock { Text = fullPath, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Opacity = 0.75 };
+        var texts = new List<SelectableTextBlock[]> { new[] { header } };
         for (var index = 0; index < rows.Count; index++)
         {
             fields.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-            var label = new TextBlock { Text = rows[index].Label, FontWeight = Avalonia.Media.FontWeight.SemiBold };
+            var label = new SelectableTextBlock { Text = rows[index].Label, FontWeight = Avalonia.Media.FontWeight.SemiBold };
             Grid.SetColumn(label, 0);
             Grid.SetRow(label, index);
             fields.Children.Add(label);
-            var value = new TextBlock { Text = rows[index].Value, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+            var value = new SelectableTextBlock { Text = rows[index].Value, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
             Grid.SetColumn(value, 1);
             Grid.SetRow(value, index);
             fields.Children.Add(value);
+            texts.Add(new[] { label, value });
         }
+        TextSelectionGroup.Attach(dialog, texts.ToArray());
 
         var close = new Button { Content = "Close", IsDefault = true, IsCancel = true, MinWidth = 88 };
         close.Click += (_, _) => dialog.Close();
@@ -519,7 +540,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
             Margin = new Thickness(20), Spacing = 16,
             Children =
             {
-                new TextBlock { Text = fullPath, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Opacity = 0.75 },
+                header,
                 fields,
                 new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { close } }
             }
@@ -540,8 +561,9 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         var dialog = Create(title);
         var close = new Button { Content = "OK", IsDefault = true, IsCancel = true, HorizontalAlignment = HorizontalAlignment.Right };
         close.Click += (_, _) => dialog.Close();
-        dialog.Content = new StackPanel { Margin = new Thickness(20), Spacing = 18,
-            Children = { new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap }, close } };
+        var text = new SelectableTextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        TextSelectionGroup.Attach(dialog, new[] { text });
+        dialog.Content = new StackPanel { Margin = new Thickness(20), Spacing = 18, Children = { text, close } };
         await dialog.ShowDialog(_owner);
     }
 
@@ -583,10 +605,9 @@ public sealed class ExplorerDialogService : IExplorerDialogService
                 new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Right,
                     Spacing = 8,
-                    Children = { choose,
-                        new Border { HorizontalAlignment = HorizontalAlignment.Stretch },
-                        cancel, accept }
+                    Children = { choose, cancel, accept }
                 }
             }
         };
@@ -651,17 +672,31 @@ public sealed class ExplorerDialogService : IExplorerDialogService
     public async Task ShowArchiveAsync(string archivePath, IArchiveService archive)
     {
         var dialog = Create($"Archive — {Path.GetFileName(archivePath)}");
+        dialog.SizeToContent = SizeToContent.Manual;
+        dialog.CanResize = true;
         dialog.Width = 820;
         dialog.Height = 560;
-        var status = new TextBlock { Text = archive.DetectionMessage ?? "Loading archive…", TextWrapping = Avalonia.Media.TextWrapping.Wrap };
-        var search = new TextBox { PlaceholderText = "Search archive", Width = 220 };
+        dialog.MinWidth = 560;
+        dialog.MinHeight = 360;
+        var status = new TextBlock { Text = archive.DetectionMessage ?? "Loading archive…", TextWrapping = Avalonia.Media.TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        var install = new Button { Content = "Install 7-Zip", MinWidth = 120, IsVisible = false };
+        install.Classes.Add("primary");
+        var search = new TextBox { PlaceholderText = "Search archive", Width = 220, HorizontalAlignment = HorizontalAlignment.Left };
         var up = new Button { Content = "Up", MinWidth = 64 };
         var extract = new Button { Content = "Extract…", MinWidth = 88 };
         var extractAll = new Button { Content = "Extract all…", MinWidth = 104 };
         var addFiles = new Button { Content = "Add files…", MinWidth = 96 };
         var addFolder = new Button { Content = "Add folder…", MinWidth = 104 };
-        var update = new Button { Content = "Update…", MinWidth = 88 };
         var delete = new Button { Content = "Delete", MinWidth = 88 };
+        if (!ArchiveFormats.CanEdit(archivePath))
+        {
+            foreach (var button in new[] { addFiles, addFolder, delete })
+            {
+                button.IsEnabled = false;
+                ToolTip.SetTip(button, $"{Path.GetFileName(archivePath)} can only be extracted. Only .7z and .zip archives can be changed.");
+                ToolTip.SetShowOnDisabled(button, true);
+            }
+        }
         var close = new Button { Content = "Close", IsCancel = true, IsDefault = true, MinWidth = 88 };
         var list = new ListBox { SelectionMode = SelectionMode.Multiple };
         var entries = new ObservableCollection<ArchiveEntry>();
@@ -723,27 +758,10 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         {
             if (!archive.IsAvailable)
             {
-                var install = new Button { Content = "Install 7-Zip", MinWidth = 120 };
-                install.Classes.Add("primary");
-                var installRow = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 8,
-                    Children = { status, install }
-                };
-                install.Click += async (_, _) =>
-                {
-                    install.IsEnabled = false;
-                    status.Text = "Installing 7-Zip…";
-                    var result = await archive.InstallAsync(
-                        new Progress<string>(line => status.Text = line));
-                    status.Text = result.Message;
-                    if (result.Success) await LoadAsync();
-                };
-                var content = dialog.Content as StackPanel;
-                if (content is not null) content.Children.Insert(1, installRow);
+                install.IsVisible = true;
                 return;
             }
+            install.IsVisible = false;
             busy = true;
             status.Text = "Loading archive…";
             try
@@ -758,35 +776,38 @@ public sealed class ExplorerDialogService : IExplorerDialogService
             finally { busy = false; RefreshVisible(); }
         }
 
+        install.Click += async (_, _) =>
+        {
+            install.IsEnabled = false;
+            status.Text = "Installing 7-Zip…";
+            var result = await archive.InstallAsync(new Progress<string>(line => status.Text = line));
+            status.Text = result.Message;
+            install.IsEnabled = true;
+            if (result.Success) await LoadAsync();
+        };
+
+        async Task ExtractAsync(string[]? selected)
+        {
+            var destination = await PromptArchiveDestinationAsync(ArchiveFormats.WithoutExtension(archivePath));
+            if (string.IsNullOrWhiteSpace(destination)) return;
+            try
+            {
+                var message = string.Empty;
+                await RunArchiveAsync(async token =>
+                    message = (await archive.ExtractAsync(archivePath, selected, destination, ResolveArchiveConflictsAsync, null, token)).Message);
+                status.Text = message;
+            }
+            catch (OperationCanceledException) { status.Text = "Extraction cancelled"; }
+            catch (Exception ex) { status.Text = ex.Message; }
+        }
+
         extract.Click += async (_, _) =>
         {
             var selected = (list.SelectedItems ?? Array.Empty<object>())
                 .Cast<ArchiveEntry>().Select(entry => entry.Path).ToArray();
-            if (selected.Length == 0) return;
-            var destination = await PromptArchiveDestinationAsync(Path.Combine(
-                Path.GetDirectoryName(archivePath) ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                Path.GetFileNameWithoutExtension(archivePath)));
-            if (string.IsNullOrWhiteSpace(destination)) return;
-            try
-            {
-                await RunArchiveAsync(token => archive.ExtractAsync(archivePath, selected, destination, false, null, token));
-                status.Text = "Extraction complete";
-            }
-            catch (Exception ex) { status.Text = ex.Message; }
+            if (selected.Length > 0) await ExtractAsync(selected);
         };
-        extractAll.Click += async (_, _) =>
-        {
-            var destination = await PromptArchiveDestinationAsync(Path.Combine(
-                Path.GetDirectoryName(archivePath) ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                Path.GetFileNameWithoutExtension(archivePath)));
-            if (string.IsNullOrWhiteSpace(destination)) return;
-            try
-            {
-                await RunArchiveAsync(token => archive.ExtractAsync(archivePath, null, destination, false, null, token));
-                status.Text = "Extraction complete";
-            }
-            catch (Exception ex) { status.Text = ex.Message; }
-        };
+        extractAll.Click += async (_, _) => await ExtractAsync(null);
 
         async Task AddSourcesAsync(bool folderOnly)
         {
@@ -816,7 +837,6 @@ public sealed class ExplorerDialogService : IExplorerDialogService
 
         addFiles.Click += async (_, _) => await AddSourcesAsync(false);
         addFolder.Click += async (_, _) => await AddSourcesAsync(true);
-        update.Click += async (_, _) => await AddSourcesAsync(false);
         delete.Click += async (_, _) =>
         {
             var selected = (list.SelectedItems ?? Array.Empty<object>())
@@ -833,44 +853,26 @@ public sealed class ExplorerDialogService : IExplorerDialogService
             catch (Exception ex) { status.Text = ex.Message; }
         };
 
-        dialog.Content = new StackPanel
+        var actions = new StackPanel { Spacing = 6, MinWidth = 140, Children = { extract, extractAll, addFiles, addFolder, delete } };
+        actions.Classes.Add("actions");
+        up.HorizontalAlignment = HorizontalAlignment.Stretch;
+        Grid.SetColumn(up, 1);
+        Grid.SetRow(list, 1);
+        Grid.SetRow(actions, 1);
+        Grid.SetColumn(actions, 1);
+        Grid.SetColumn(install, 1);
+        Grid.SetColumn(close, 2);
+        var footer = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 8, Children = { status, install, close } };
+        Grid.SetRow(footer, 2);
+        Grid.SetColumnSpan(footer, 2);
+        dialog.Content = new Grid
         {
             Margin = new Thickness(16),
-            Spacing = 10,
-            Children =
-            {
-                new Grid
-                {
-                    ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-                    Children =
-                    {
-                        search,
-                        new StackPanel
-                        {
-                            Orientation = Orientation.Horizontal,
-                            Spacing = 6,
-                            Children = { up, close }
-                        }
-                    }
-                },
-                status,
-                new Grid
-                {
-                    ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-                    Children =
-                    {
-                        list,
-                        new StackPanel
-                        {
-                            Orientation = Orientation.Vertical,
-                            Spacing = 6,
-                            MinWidth = 140,
-                            Margin = new Thickness(10, 0, 0, 0),
-                            Children = { extract, extractAll, addFiles, addFolder, update, delete }
-                        }
-                    }
-                }
-            }
+            RowDefinitions = new RowDefinitions("Auto,*,Auto"),
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            RowSpacing = 10,
+            ColumnSpacing = 10,
+            Children = { search, up, list, actions, footer }
         };
         dialog.Opened += async (_, _) => await LoadAsync();
         _archiveDialog = dialog;

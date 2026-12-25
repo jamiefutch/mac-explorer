@@ -38,6 +38,8 @@ public sealed class ArchiveProcessRunner : IArchiveProcessRunner
         catch (OperationCanceledException)
         {
             TryKill(process);
+            try { await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None); }
+            catch (TimeoutException) { }
             throw;
         }
         await Task.WhenAll(readOutput, readError);
