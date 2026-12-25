@@ -27,7 +27,7 @@ public sealed class ExplorerIconConverter : IValueConverter
         {
             SidebarItem { ItemType: SidebarItemType.Search } => "IconSearch",
             SidebarItem => "IconDrive",
-            FileSystemObject item => item.IsFolder ? "IconFolder" : "IconFile",
+            FileSystemObject item => item.OpensAsFolder ? "IconFolder" : "IconFile",
             "Home" => "IconHome",
             "Desktop" => "IconDesktop",
             "Downloads" => "IconDownload",

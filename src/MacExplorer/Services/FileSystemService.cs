@@ -79,7 +79,8 @@ public class FileSystemService : IFileSystemService
         {
             cancellationToken.ThrowIfCancellationRequested();
             var isDirectory = (entry.Attributes & FileAttributes.Directory) != 0;
-            items.Add((isDirectory ? new DirectoryItem(entry.FullName) : new FileItem(entry.FullName), isDirectory, items.Count));
+            FileSystemObject item = isDirectory ? new DirectoryItem(entry.FullName) : new FileItem(entry.FullName);
+            items.Add((item, item.OpensAsFolder, items.Count));
         }
 
         items.Sort((left, right) =>
@@ -165,7 +166,8 @@ public class FileSystemService : IFileSystemService
             createdFolders.Add(destination);
         }
         var folder = new DirectoryInfo(source);
-        foreach (var item in folder.EnumerateFiles().Concat<FileSystemInfo>(folder.EnumerateDirectories()))
+        var companions = new AttributeCompanions(source);
+        foreach (var item in folder.EnumerateFiles().Where(file => !companions.Contains(file)).Concat<FileSystemInfo>(folder.EnumerateDirectories()))
             CopyContents(item.FullName, Path.Combine(destination, item.Name), overwrite, root, createdFolders);
         if (!created) return;
         try { FolderMetadata.Copy(source, destination, _copyFolderAttributes); }

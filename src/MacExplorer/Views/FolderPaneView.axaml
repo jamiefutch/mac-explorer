@@ -106,7 +106,7 @@
                 <DataTemplate x:DataType="models:FileSystemObject">
                   <Grid ColumnDefinitions="18,*,Auto" Margin="0,0,6,0" VerticalAlignment="Center"
                         Opacity="{Binding IsCut, Converter={StaticResource CutOpacity}}">
-                    <Path Classes="fileIcon" Classes.folder="{Binding IsFolder}" Data="{Binding ., Converter={StaticResource ItemIcon}}" />
+                    <Path Classes="fileIcon" Classes.folder="{Binding OpensAsFolder}" Data="{Binding ., Converter={StaticResource ItemIcon}}" />
                     <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" Margin="8,0,0,0"
                                VerticalAlignment="Center" ToolTip.Tip="{Binding Name}" />
                     <ContentControl Grid.Column="2" Content="{Binding .}" ContentTemplate="{StaticResource ItemMarks}" Margin="6,0,0,0" Focusable="False" />
@@ -144,7 +144,7 @@
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="models:FileSystemObject">
               <Grid ColumnDefinitions="18,*,Auto" Opacity="{Binding IsCut, Converter={StaticResource CutOpacity}}">
-                <Path Classes="fileIcon" Classes.folder="{Binding IsFolder}" Data="{Binding ., Converter={StaticResource ItemIcon}}" />
+                <Path Classes="fileIcon" Classes.folder="{Binding OpensAsFolder}" Data="{Binding ., Converter={StaticResource ItemIcon}}" />
                 <TextBlock Grid.Column="1" Text="{Binding Name}" Margin="8,0,0,0" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
                 <ContentControl Grid.Column="2" Content="{Binding .}" ContentTemplate="{StaticResource ItemMarks}" Margin="6,0,0,0" Focusable="False" />
@@ -161,7 +161,7 @@
               <StackPanel Width="124" Height="128" Spacing="8" VerticalAlignment="Center"
                           Opacity="{Binding IsCut, Converter={StaticResource CutOpacity}}">
                 <Grid Width="96" Height="92" HorizontalAlignment="Center">
-                  <Path Classes="fileIcon" Classes.folder="{Binding IsFolder}" Data="{Binding ., Converter={StaticResource ItemIcon}}" Width="56" Height="64"
+                  <Path Classes="fileIcon" Classes.folder="{Binding OpensAsFolder}" Data="{Binding ., Converter={StaticResource ItemIcon}}" Width="56" Height="64"
                         HorizontalAlignment="Center" VerticalAlignment="Center"
                         IsVisible="{Binding HasImagePreview, Converter={StaticResource BooleanNegation}}" />
                   <Image Source="{Binding Path, Converter={StaticResource FileThumbnail}}" Stretch="Uniform"
@@ -183,7 +183,7 @@
           <TextBlock Text="{Binding EmptyStateMessage}" FontSize="15" HorizontalAlignment="Center"
                      Foreground="{DynamicResource ExplorerMutedBrush}" />
         </StackPanel>
-        <StackPanel IsVisible="{Binding IsBusy}" IsHitTestVisible="False" HorizontalAlignment="Center"
+        <StackPanel x:Name="BusyOverlay" IsVisible="False" IsHitTestVisible="False" HorizontalAlignment="Center"
                     VerticalAlignment="Center" Spacing="10" Margin="16">
           <ProgressBar IsIndeterminate="True" Width="140" Height="4" />
           <TextBlock Text="{Binding BusyMessage}" FontSize="13" HorizontalAlignment="Center"

@@ -1,4 +1,26 @@
 <Styles xmlns="https://github.com/avaloniaui">
+  <Style Selector="Button">
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="TextBox[AcceptsReturn=False]">
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="NumericUpDown">
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="ComboBox">
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="CheckBox">
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Window.explorerDialog Button">
+    <Setter Property="MinWidth" Value="88" />
+  </Style>
+  <Style Selector="StackPanel.actions > Button">
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+  </Style>
   <Style Selector="Border.explorerTab, Border.paneFrame">
     <Setter Property="Background" Value="{DynamicResource ExplorerSurfaceBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource ExplorerBorderBrush}" />
