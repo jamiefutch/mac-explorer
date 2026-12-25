@@ -134,6 +134,8 @@ Install the .NET 10 SDK (the SDK version and roll-forward policy are specified i
 
 The [build helper](scripts/build.sh) builds the application and then runs `dotnet test` **with test-project compilation enabled**. It does not reuse potentially stale test binaries. Release is the default; use `CONFIGURATION=Debug ./scripts/build.sh` for Debug.
 
+`build.sh` and `test.sh` skip `MacIntegrationTests`, which open Finder and Terminal and use the real Trash. Add `--integration` to include them. A `--filter` passed to `test.sh` replaces this default. CI always runs every test.
+
 To run the application in development:
 
 ```bash
