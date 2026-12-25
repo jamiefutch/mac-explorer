@@ -114,6 +114,7 @@ public partial class FolderPaneView : UserControl
     private Point _dragStart;
     private FileSystemObject? _dragCandidate;
     private PointerPressedEventArgs? _dragTrigger;
+    private FileSystemObject? _pendingSingleSelection;
     private FileBrowserViewModel? _browser;
     private INotifyCollectionChanged? _selectionSource;
     private DataGridCollectionView? _items;
@@ -662,6 +663,7 @@ public partial class FolderPaneView : UserControl
         if (!IsKeyboardFocusWithin) VisibleView.Focus();
         var point = e.GetCurrentPoint(this);
         var item = ItemAt(e.Source);
+        _pendingSingleSelection = null;
 
         if (point.Properties.IsLeftButtonPressed)
         {
@@ -736,6 +738,11 @@ public partial class FolderPaneView : UserControl
                 _targetIndex = itemIndex;
                 e.Handled = true;
             }
+            else if (VisibleSelection.Count > 1 && SelectedMatch(item) is not null)
+            {
+                _pendingSingleSelection = item;
+                e.Handled = true;
+            }
             else
             {
                 _anchorIndex = itemIndex;
@@ -748,18 +755,31 @@ public partial class FolderPaneView : UserControl
 
     private void OnPanePointerReleased(object? sender, PointerReleasedEventArgs e)
     {
+        var pending = _pendingSingleSelection;
+        _pendingSingleSelection = null;
         _dragCandidate = null;
         _dragTrigger = null;
+        if (pending is null || e.InitialPressMouseButton != MouseButton.Left || ExceedsDragThreshold(e.GetPosition(this))) return;
+        if (SelectedMatch(pending) is not { } item) return;
+        _anchorIndex = GetDisplayItems().IndexOf(item);
+        _targetIndex = _anchorIndex;
+        SelectSingle(item);
     }
+
+    private FileSystemObject? SelectedMatch(FileSystemObject item) =>
+        VisibleSelection.Cast<FileSystemObject>().FirstOrDefault(selected => PathSafety.Comparer.Equals(selected.Path, item.Path));
+
+    private bool ExceedsDragThreshold(Point position) =>
+        Math.Abs(position.X - _dragStart.X) >= 8 || Math.Abs(position.Y - _dragStart.Y) >= 8;
 
     private void OnPanePointerMoved(object? sender, PointerEventArgs e)
     {
         if (_dragCandidate is not { } candidate || _browser is null || _browser.IsBusy) return;
         var point = e.GetCurrentPoint(this);
-        if (!point.Properties.IsLeftButtonPressed) { _dragCandidate = null; return; }
-        var position = e.GetPosition(this);
-        if (Math.Abs(position.X - _dragStart.X) < 8 && Math.Abs(position.Y - _dragStart.Y) < 8) return;
+        if (!point.Properties.IsLeftButtonPressed) { _dragCandidate = null; _pendingSingleSelection = null; return; }
+        if (!ExceedsDragThreshold(e.GetPosition(this))) return;
         _dragCandidate = null;
+        _pendingSingleSelection = null;
         var selected = _browser.SelectedItems.Any(item => PathSafety.Comparer.Equals(item.Path, candidate.Path))
             ? _browser.SelectedItems.Select(item => item.Path).ToArray()
             : new[] { candidate.Path };
