@@ -8,6 +8,7 @@ using Avalonia;
 using Avalonia.Collections;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -680,6 +681,8 @@ public partial class FolderPaneView : UserControl
             _dragTrigger = null;
         }
 
+        if (item is null && ClearsSelection(point.Properties, e.KeyModifiers) && IsEmptySpace(e)) ClearSelection();
+
         if (point.Properties.IsRightButtonPressed)
         {
             if (item is null) return;
@@ -930,18 +933,47 @@ public partial class FolderPaneView : UserControl
             .OfType<Control>().FirstOrDefault(control => control is DataGridRow or ListBoxItem)?.DataContext as FileSystemObject;
     }
 
+    private static bool ClearsSelection(PointerPointProperties pointer, KeyModifiers modifiers)
+    {
+        var extend = KeyModifiers.Shift | (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control);
+        return pointer.IsRightButtonPressed || pointer.IsLeftButtonPressed && (modifiers & extend) == KeyModifiers.None;
+    }
+
+    private bool IsEmptySpace(PointerEventArgs e)
+    {
+        var view = VisibleView;
+        if (e.Source is not Visual source || !view.IsVisualAncestorOf(source) && !ReferenceEquals(source, view)) return false;
+        if (source.GetVisualAncestors().Prepend(source).TakeWhile(visual => !ReferenceEquals(visual, view))
+            .Any(visual => visual is ScrollBar or DataGridColumnHeader or DataGridColumnHeadersPresenter or DataGridRow or ListBoxItem))
+            return false;
+        var headers = view.GetVisualDescendants().OfType<DataGridColumnHeadersPresenter>().FirstOrDefault(presenter => presenter.IsVisible);
+        return headers is null || e.GetPosition(headers).Y >= headers.Bounds.Height;
+    }
+
+    private void ClearSelection()
+    {
+        _anchorIndex = -1;
+        _targetIndex = -1;
+        _syncing = true;
+        try { VisibleSelection.Clear(); }
+        finally { _syncing = false; }
+        SelectionChanged(VisibleView);
+    }
+
     private ContextMenu CreateContextMenu(FileBrowserViewModel browser)
     {
         var menu = new ContextMenu { DataContext = browser };
         // The menu outlives any one selection, so selection-specific items are decided each time it opens.
-        var conditional = new List<(MenuItem Item, Func<bool> IsShown)>();
+        var conditional = new List<(Control Item, Func<bool> IsShown)>();
         var tagMenu = MenuItem("Tags", null, "IconFile");
-        void AddWhen(MenuItem item, Func<bool> isShown)
+        void AddWhen(Control item, Func<bool> isShown)
         {
             item.IsVisible = isShown();
             conditional.Add((item, isShown));
             menu.Items.Add(item);
         }
+        bool HasSelection() => browser.SelectedItems.Count > 0;
+        void AddForSelection(Control item) => AddWhen(item, HasSelection);
         MenuItem Requested(string header, ExplorerAction action, string iconKey, string? availability = null) =>
             ActionItem(browser, header, action, iconKey, availability, () => ActionRequested?.Invoke(this, action));
         menu.Opening += (_, _) =>
@@ -976,7 +1008,7 @@ public partial class FolderPaneView : UserControl
         }
         FillTags();
         bool IsArchive() => browser.SelectedFile is { } file && MainWindowViewModel.IsSupportedArchive(file.Path);
-        menu.Items.Add(ActionItem(browser, "Open", ExplorerAction.Open, "IconFile", "CanRename", () =>
+        AddForSelection(ActionItem(browser, "Open", ExplorerAction.Open, "IconFile", "CanRename", () =>
         {
             if (browser.SelectedItems.Count == 1)
                 OpenRequested?.Invoke(this, new FileOpenRequestedEventArgs(browser.SelectedItems[0]));
@@ -989,26 +1021,26 @@ public partial class FolderPaneView : UserControl
         AddWhen(ActionItem(browser, "Extract Archive…", null, "IconFile", "CanRename", () =>
             ArchiveExtractRequested?.Invoke(this, EventArgs.Empty)), IsArchive);
         AddWhen(ActionItem(browser, "Create Archive…", null, "IconFile", "CanOperateOnSelection", () =>
-            ArchiveCreateRequested?.Invoke(this, EventArgs.Empty)), () => browser.SelectedItems.Count > 0);
-        menu.Items.Add(Requested(ExternalAppService.Platform switch
+            ArchiveCreateRequested?.Invoke(this, EventArgs.Empty)), HasSelection);
+        AddForSelection(Requested(ExternalAppService.Platform switch
         {
             HostPlatform.MacOS => "Reveal in Finder", HostPlatform.Windows => "Show in File Explorer", _ => "Open Containing Folder"
         }, ExplorerAction.Reveal, "IconFolder", "CanRename"));
         menu.Items.Add(Requested("Open in Terminal", ExplorerAction.OpenTerminal, "IconFile"));
         menu.Items.Add(Requested("Disk Usage…", ExplorerAction.DiskUsage, "IconFolder"));
-        AddWhen(tagMenu, () => browser.SupportsTags && browser.SelectedItems.Count > 0);
+        AddWhen(tagMenu, () => browser.SupportsTags && HasSelection());
         menu.Items.Add(new Separator());
-        menu.Items.Add(CommandItem(browser, "Cut", ExplorerAction.Cut, "IconCut", "CutCommand"));
-        menu.Items.Add(CommandItem(browser, "Copy", ExplorerAction.Copy, "IconCopy", "CopyCommand"));
-        menu.Items.Add(PathItem(browser, "Copy path", false));
-        menu.Items.Add(PathItem(browser, "Copy relative path", true));
+        AddForSelection(CommandItem(browser, "Cut", ExplorerAction.Cut, "IconCut", "CutCommand"));
+        AddForSelection(CommandItem(browser, "Copy", ExplorerAction.Copy, "IconCopy", "CopyCommand"));
+        AddForSelection(PathItem(browser, "Copy path", false));
+        AddForSelection(PathItem(browser, "Copy relative path", true));
         menu.Items.Add(CommandItem(browser, "Paste", ExplorerAction.Paste, "IconPaste", "PasteCommand"));
-        menu.Items.Add(Requested("Duplicate", ExplorerAction.Duplicate, "IconCopy", "CanOperateOnSelection"));
-        menu.Items.Add(new Separator());
-        menu.Items.Add(ActionItem(browser, "Rename…", ExplorerAction.Rename, "IconRename", "CanOperateOnSelection", () => RenameRequested?.Invoke(this, EventArgs.Empty)));
-        menu.Items.Add(ActionItem(browser, "Move to Trash", ExplorerAction.Delete, "IconDelete", "CanOperateOnSelection", () => TrashRequested?.Invoke(this, EventArgs.Empty)));
-        menu.Items.Add(ActionItem(browser, "Permanently delete…", ExplorerAction.PermanentDelete, "IconDelete", "CanOperateOnSelection", () => DeleteRequested?.Invoke(this, EventArgs.Empty)));
-        menu.Items.Add(ActionItem(browser, "Properties", ExplorerAction.Properties, "IconFile", "CanRename", () => PropertiesRequested?.Invoke(this, EventArgs.Empty)));
+        AddForSelection(Requested("Duplicate", ExplorerAction.Duplicate, "IconCopy", "CanOperateOnSelection"));
+        AddForSelection(new Separator());
+        AddForSelection(ActionItem(browser, "Rename…", ExplorerAction.Rename, "IconRename", "CanOperateOnSelection", () => RenameRequested?.Invoke(this, EventArgs.Empty)));
+        AddForSelection(ActionItem(browser, "Move to Trash", ExplorerAction.Delete, "IconDelete", "CanOperateOnSelection", () => TrashRequested?.Invoke(this, EventArgs.Empty)));
+        AddForSelection(ActionItem(browser, "Permanently delete…", ExplorerAction.PermanentDelete, "IconDelete", "CanOperateOnSelection", () => DeleteRequested?.Invoke(this, EventArgs.Empty)));
+        AddForSelection(ActionItem(browser, "Properties", ExplorerAction.Properties, "IconFile", "CanRename", () => PropertiesRequested?.Invoke(this, EventArgs.Empty)));
         menu.Items.Add(new Separator());
         var newFolder = ActionItem(browser, "New folder…", ExplorerAction.NewFolder, "IconNewFolder", null, () => NewFolderRequested?.Invoke(this, EventArgs.Empty));
         newFolder.Bind(IsEnabledProperty, new Binding("!IsBusy") { Source = browser });
