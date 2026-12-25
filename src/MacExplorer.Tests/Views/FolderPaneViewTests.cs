@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -448,6 +449,54 @@ public class FolderPaneViewTests
             window.KeyReleaseQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
             Dispatcher.UIThread.RunJobs();
             Assert.Equal("file0.txt", browser.SelectedFile?.Name);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(0, false)]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    [InlineData(2, true)]
+    public async Task DoubleClickOpensAnItemOnceAndEmptySpaceOrHeadersOpenNothing(int viewMode, bool folder)
+    {
+        var f = new ExplorerFixture();
+        using var browser = f.Browser();
+        FileSystemObject item = folder ? new DirectoryItem(f.Folder("folder")) : f.File("notes.txt");
+        f.Listings[f.Root] = new[] { item };
+        await browser.NavigateToAsync(f.Root);
+        var pane = new FolderPaneView { DataContext = browser, ViewModeIndex = viewMode };
+        var window = new Window { Width = 900, Height = 500, Content = pane };
+        var opened = new List<FileSystemObject>();
+        pane.OpenRequested += (_, e) => opened.Add(e.Item);
+        void DoubleClick(Point point)
+        {
+            for (var click = 0; click < 2; click++)
+            {
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+            }
+            Dispatcher.UIThread.RunJobs();
+        }
+        try
+        {
+            window.Show();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            var row = pane.GetVisualDescendants().OfType<Control>()
+                .First(control => control is DataGridRow or ListBoxItem && control.IsEffectivelyVisible && ReferenceEquals(control.DataContext, item));
+            DoubleClick(row.TranslatePoint(new Point(row.Bounds.Width / 2, row.Bounds.Height / 2), window)!.Value);
+            Assert.Same(item, Assert.Single(opened));
+
+            DoubleClick(new Point(450, 400));
+            if (viewMode == 0)
+            {
+                var header = pane.GetVisualDescendants().OfType<DataGridColumnHeader>().First(control => control.IsEffectivelyVisible && control.Bounds.Width > 0);
+                DoubleClick(header.TranslatePoint(new Point(header.Bounds.Width / 2, header.Bounds.Height / 2), window)!.Value);
+            }
+            Assert.Single(opened);
         }
         finally { window.Close(); }
     }
