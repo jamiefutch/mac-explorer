@@ -31,6 +31,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private long _clipboardGeneration;
     private CancellationTokenSource? _operationCancellation;
     private FileSystemWatcher? _watcher;
+    private bool _listingIsStale;
     private System.Threading.Timer? _watchDebounce;
     private readonly object _watchGate = new();
     private readonly Queue<(string Mount, string? Message)> _removedVolumes = new();
@@ -440,6 +441,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             else _history.NavigateTo(target);
             CurrentPath = target;
             _listing = loaded;
+            _listingIsStale = false;
             _ = AnnotateAsync();
             StatusMessage = string.Empty;
         }
@@ -468,6 +470,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     {
         if (_disposed || IsWorking || string.IsNullOrWhiteSpace(CurrentPath)) return;
         _refreshPending = false;
+        _listingIsStale = false;
         StopSearch();
         _searchService.ClearCache(CurrentPath);
         if (!string.IsNullOrWhiteSpace(SearchQuery)) _deferredSearchGeneration = _searchGeneration;
@@ -1073,9 +1076,14 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         StopSearch();
         _searchService.ClearCache(CurrentPath);
         SetQuerySilently(string.Empty);
+        ShowListing();
+    }
+    private void ShowListing()
+    {
         ReplaceFiles(_listing);
         _ = AnnotateAsync();
         StatusMessage = string.Empty;
+        if (_listingIsStale) RunInBackground(() => RefreshIfAffectedAsync(new[] { CurrentPath }), "Live refresh");
     }
     private void StopSearch()
     {
@@ -1106,9 +1114,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         if (string.IsNullOrWhiteSpace(query))
         {
             _searchService.ClearCache(CurrentPath);
-            ReplaceFiles(_listing);
-            _ = AnnotateAsync();
-            StatusMessage = string.Empty;
+            ShowListing();
             return;
         }
         if (string.IsNullOrWhiteSpace(CurrentPath)) return;
@@ -1365,6 +1371,11 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         void Trigger()
         {
             if (_disposed || !_liveRefreshEnabled || string.IsNullOrWhiteSpace(CurrentPath) || _releasedVolumes.Any(IsOnVolume)) return;
+            if (!string.IsNullOrWhiteSpace(SearchQuery) && Directory.Exists(CurrentPath))
+            {
+                _listingIsStale = true;
+                return;
+            }
             RunInBackground(() => RefreshIfAffectedAsync(new[] { CurrentPath }), "Live refresh");
         }
         if (Avalonia.Application.Current == null) Trigger();

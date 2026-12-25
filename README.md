@@ -109,7 +109,7 @@ The current source includes:
   - `IsDualPaneVisible` (`true` or `false`)
   - `ShowDotFiles` (`true` or `false`)
   - `ShowStatusMessages` (`true` or `false`)
-  - `LiveRefreshEnabled` (`true` or `false`; watches the active folder and refreshes after debounced filesystem changes)
+  - `LiveRefreshEnabled` (`true` or `false`; watches the active folder and refreshes after debounced filesystem changes; search results stay as they are until the search is cleared or repeated)
   - `RestoreSession`, `ShowGitStatus`, `ShowFolderSizes`, and `IsPreviewVisible` (`true` or `false`)
 
 The test project includes filesystem and headless UI coverage. Native macOS interactions and accessibility require interactive verification.
