@@ -183,7 +183,7 @@
           <TextBlock Text="{Binding EmptyStateMessage}" FontSize="15" HorizontalAlignment="Center"
                      Foreground="{DynamicResource ExplorerMutedBrush}" />
         </StackPanel>
-        <StackPanel IsVisible="{Binding IsBusy}" IsHitTestVisible="False" HorizontalAlignment="Center"
+        <StackPanel x:Name="BusyOverlay" IsVisible="False" IsHitTestVisible="False" HorizontalAlignment="Center"
                     VerticalAlignment="Center" Spacing="10" Margin="16">
           <ProgressBar IsIndeterminate="True" Width="140" Height="4" />
           <TextBlock Text="{Binding BusyMessage}" FontSize="13" HorizontalAlignment="Center"
