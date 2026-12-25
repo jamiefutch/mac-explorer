@@ -78,6 +78,13 @@ internal sealed class TemporaryDirectory : IDisposable
     public void Dispose()
     {
         // The owned, absolute directory is fixed at construction and scoped to this instance.
-        if (Directory.Exists(Path)) Directory.Delete(Path, true);
+        if (!Directory.Exists(Path)) return;
+        try { Directory.Delete(Path, true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            FolderProtection.MakeTreeRemovable(Path);
+            if (OperatingSystem.IsMacOS()) System.Diagnostics.Process.Start("/bin/chmod", new[] { "-RN", Path }).WaitForExit();
+            Directory.Delete(Path, true);
+        }
     }
 }

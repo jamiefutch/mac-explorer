@@ -12,6 +12,11 @@ internal sealed class TrashingFileSystem(string trash) : FileSystemService, IFil
 {
     public Exception? TrashError { get; set; }
     public string? FailCopyOf { get; set; }
+    public bool FailStagedMove { get; set; }
+
+    Task IFileSystemService.MoveAsync(string source, string destination) =>
+        FailStagedMove && Path.GetFileName(source).StartsWith(".macexplorer-", StringComparison.Ordinal)
+            ? Task.FromException(new IOException("rename failed")) : MoveAsync(source, destination);
 
     Task<string?> IFileSystemService.MoveToTrashAsync(string path)
     {

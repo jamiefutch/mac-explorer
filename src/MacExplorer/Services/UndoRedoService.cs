@@ -123,7 +123,8 @@ public class UndoRedoService : IUndoRedoService
             case "createfile":
                 // The item may hold work added since it was created, so it is only ever moved to Trash.
                 if (Directory.Exists(operation.DestinationPath) || File.Exists(operation.DestinationPath))
-                    operation.TrashedPath = await _fileSystemService.MoveToTrashAsync(operation.DestinationPath);
+                    operation.TrashedPath = await FolderProtection.RelocateAsync(operation.DestinationPath, operation.OwnFolder,
+                        () => _fileSystemService.MoveToTrashAsync(operation.DestinationPath));
                 break;
             case "move":
                 await _fileSystemService.MoveAsync(operation.DestinationPath, operation.SourcePath);
@@ -146,7 +147,11 @@ public class UndoRedoService : IUndoRedoService
             if (Directory.Exists(trashed) || File.Exists(trashed))
             {
                 // Forget the Trash path only once this worked, so a failed redo can be tried again.
-                await _fileSystemService.MoveAsync(trashed, operation.DestinationPath);
+                await FolderProtection.RelocateAsync(trashed, operation.OwnFolder, async () =>
+                {
+                    await _fileSystemService.MoveAsync(trashed, operation.DestinationPath);
+                    return operation.DestinationPath;
+                });
                 operation.TrashedPath = null;
                 return;
             }
@@ -156,6 +161,7 @@ public class UndoRedoService : IUndoRedoService
         {
             case "copy":
                 await _fileSystemService.CopyAsync(operation.SourcePath, operation.DestinationPath);
+                operation.OwnFolder = FolderProtection.Capture(operation.DestinationPath);
                 break;
             case "move":
                 await _fileSystemService.MoveAsync(operation.SourcePath, operation.DestinationPath);

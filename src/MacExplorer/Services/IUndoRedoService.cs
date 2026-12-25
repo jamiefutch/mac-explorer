@@ -58,6 +58,7 @@ public class UndoableOperation
     public string DestinationPath { get; set; } = string.Empty;
     /// <summary>Where undo put a created item, so redo can bring back the same one.</summary>
     public string? TrashedPath { get; set; }
+    internal FolderProtection? OwnFolder { get; set; }
     public DateTime Timestamp { get; set; }
     public Dictionary<string, object> Metadata { get; set; } = new Dictionary<string, object>();
 }

@@ -912,7 +912,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
                 if (item.Operation == ClipboardOperation.Cut) affected.Add(Path.GetDirectoryName(item.SourcePath)!);
             }
             await _undoRedoService.RecordOperationsAsync(successes.SelectMany(item => FileTransfer.UndoSteps(item.SourcePath,
-                new FileTransferResult(item.DestinationPath, ReplacedTrashPath: item.ReplacedTrashPath),
+                item.Transfer ?? new FileTransferResult(item.DestinationPath, ReplacedTrashPath: item.ReplacedTrashPath),
                 item.Operation != ClipboardOperation.Cut)).ToArray());
             // A failed directory copy may leave a partial target. A failed source
             // removal after a cross-volume copy may also have changed the source.
