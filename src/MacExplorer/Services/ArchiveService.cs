@@ -59,7 +59,9 @@ public sealed class ArchiveService : IArchiveService
         RequireAvailable();
         var fullArchive = PathSafety.FullPath(archivePath);
         RequireExistingFile(fullArchive);
-        return new ArchiveInfo(fullArchive, await WithContentsAsync(fullArchive, contents => ListCoreAsync(contents, cancellationToken), cancellationToken));
+        var entries = await WithContentsAsync(fullArchive, contents => ListCoreAsync(contents, cancellationToken), cancellationToken);
+        if (entries.Count == 0) throw new InvalidOperationException("The archive is empty or could not be parsed.");
+        return new ArchiveInfo(fullArchive, entries);
     }
 
     private async Task<IReadOnlyList<ArchiveEntry>> ListCoreAsync(string archive, CancellationToken cancellationToken)
@@ -91,8 +93,8 @@ public sealed class ArchiveService : IArchiveService
         }
     }
 
-    public async Task ExtractAsync(string archivePath, IReadOnlyList<string>? entryPaths, string destination,
-        bool overwrite, IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default)
+    public async Task<ArchiveExtraction> ExtractAsync(string archivePath, IReadOnlyList<string>? entryPaths, string destination,
+        ArchiveConflictResolver? resolveConflicts, IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         RequireAvailable();
         var fullArchive = PathSafety.FullPath(archivePath);
@@ -101,16 +103,40 @@ public sealed class ArchiveService : IArchiveService
         ValidateEntryPaths(entryPaths);
         Directory.CreateDirectory(fullDestination);
 
-        var arguments = new List<string> { "x", overwrite ? "-aoa" : "-aos", $"-o{fullDestination}", "-spd", "--" };
-
         progress?.Report(new ArchiveProgress(0, entryPaths?.Count ?? 1, "Extracting archive…"));
         var output = new Progress<string>(_ =>
             progress?.Report(new ArchiveProgress(0, entryPaths?.Count ?? 1, "Extracting archive…")));
-        var result = await WithContentsAsync(fullArchive, contents =>
-            _runner.RunAsync(ExecutablePath!, [.. arguments, contents, .. entryPaths ?? []], output, cancellationToken), cancellationToken);
-        ThrowForFailure("Could not extract archive", result);
-        progress?.Report(new ArchiveProgress(entryPaths?.Count ?? 1, entryPaths?.Count ?? 1, "Extraction complete"));
+        var extraction = await WithContentsAsync(fullArchive, async contents =>
+        {
+            var files = FilesToExtract(await ListCoreAsync(contents, cancellationToken), entryPaths);
+            var existing = files.Where(file => IsTaken(Path.Combine(fullDestination, file))).ToArray();
+            var action = existing.Length > 0 && resolveConflicts is not null
+                ? await resolveConflicts(existing, cancellationToken) : PasteConflictAction.Skip;
+            cancellationToken.ThrowIfCancellationRequested();
+            var mode = action switch
+            {
+                PasteConflictAction.Replace => "-aoa",
+                PasteConflictAction.KeepBoth => "-aou",
+                PasteConflictAction.Skip => "-aos",
+                _ => throw new OperationCanceledException("Extraction cancelled")
+            };
+            var result = await _runner.RunAsync(ExecutablePath!,
+                ["x", mode, $"-o{fullDestination}", "-spd", "--", contents, .. entryPaths ?? []], output, cancellationToken);
+            ThrowForFailure("Could not extract archive", result);
+            var skipped = action == PasteConflictAction.Skip ? existing.Length : 0;
+            return new ArchiveExtraction(files.Count - skipped, skipped);
+        }, cancellationToken);
+        progress?.Report(new ArchiveProgress(entryPaths?.Count ?? 1, entryPaths?.Count ?? 1, extraction.Message));
+        return extraction;
     }
+
+    private static IReadOnlyList<string> FilesToExtract(IReadOnlyList<ArchiveEntry> entries, IReadOnlyList<string>? selected) =>
+        entries.Where(entry => !entry.IsDirectory && (selected is not { Count: > 0 } || selected.Any(path =>
+                entry.Path == path || entry.Path.StartsWith(path.TrimEnd('/') + "/", StringComparison.Ordinal))))
+            .Select(entry => string.Join('/', entry.Path.Split('/').Where(part => part is not ("" or "." or ".."))))
+            .Where(path => path.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
+
+    private static bool IsTaken(string path) => Path.Exists(path) || new FileInfo(path).LinkTarget is not null;
 
     public Task CreateAsync(string archivePath, IReadOnlyList<string> sourcePaths, ArchiveFormat format,
         IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default) =>
@@ -270,8 +296,6 @@ public sealed class ArchiveService : IArchiveService
             if (!string.IsNullOrWhiteSpace(path))
                 entries.Add(new ArchiveEntry(path, size, directory || path.EndsWith('/'), encrypted, modified, attributes));
         }
-        if (entries.Count == 0)
-            throw new InvalidOperationException("The archive is empty or could not be parsed.");
         return entries;
     }
 }

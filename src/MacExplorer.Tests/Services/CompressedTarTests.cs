@@ -66,7 +66,7 @@ public class CompressedTarTests
         Assert.Equal(new[] { "dir", "dir/sub" }, info.Entries.Where(entry => entry.IsDirectory).Select(entry => entry.Path).Order(StringComparer.Ordinal));
 
         var destination = Path.Combine(temp.Path, "out");
-        await service.ExtractAsync(archive, null, destination, false, cancellationToken: TestContext.Current.CancellationToken);
+        await service.ExtractAsync(archive, null, destination, null, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal("two", File.ReadAllText(Path.Combine(destination, "dir", "sub", "b [1].txt")));
         Assert.Equal("dir", Path.GetFileName(Assert.Single(Directory.GetFileSystemEntries(destination))));
         Assert.Equal(2, runner.TemporaryFolders.Count);
@@ -81,7 +81,7 @@ public class CompressedTarTests
         var archive = Create(temp, "sample.tar.gz");
         var destination = Path.Combine(temp.Path, "out");
 
-        await service.ExtractAsync(archive, ["dir/s*.txt", "dir/sub"], destination, false, cancellationToken: TestContext.Current.CancellationToken);
+        await service.ExtractAsync(archive, ["dir/s*.txt", "dir/sub"], destination, null, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(new[] { "b [1].txt", "s*.txt" },
             Directory.GetFiles(destination, "*", SearchOption.AllDirectories).Select(Path.GetFileName).Order(StringComparer.Ordinal));
@@ -103,7 +103,7 @@ public class CompressedTarTests
         var archive = Create(temp, "sample.tar.gz");
         var destination = Path.Combine(temp.Path, "out");
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.ExtractAsync(archive, null, destination, false, cancellationToken: cancellation.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.ExtractAsync(archive, null, destination, null, cancellationToken: cancellation.Token));
 
         Assert.False(Directory.Exists(Assert.Single(runner.TemporaryFolders)));
         Assert.Empty(Directory.GetFileSystemEntries(destination));
