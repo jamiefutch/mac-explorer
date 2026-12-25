@@ -65,7 +65,11 @@ public static class FileTransfer
         try
         {
             trashed = await fileSystem.MoveToTrashAsync(target);
-            await fileSystem.MoveAsync(staged, target);
+            await FolderProtection.RelocateAsync(staged, FolderProtection.Capture(staged), async () =>
+            {
+                await fileSystem.MoveAsync(staged, target);
+                return target;
+            });
             return trashed;
         }
         catch

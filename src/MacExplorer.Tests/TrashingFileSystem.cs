@@ -15,8 +15,11 @@ internal sealed class TrashingFileSystem(string trash) : FileSystemService, IFil
     public bool FailStagedMove { get; set; }
 
     Task IFileSystemService.MoveAsync(string source, string destination) =>
-        FailStagedMove && Path.GetFileName(source).StartsWith(".macexplorer-", StringComparison.Ordinal)
+        (FailStagedMove && Path.GetFileName(source).StartsWith(".macexplorer-", StringComparison.Ordinal)) || IsReadOnlyFolder(source)
             ? Task.FromException(new IOException("rename failed")) : MoveAsync(source, destination);
+
+    private static bool IsReadOnlyFolder(string path) => !OperatingSystem.IsWindows() && Directory.Exists(path)
+        && new DirectoryInfo(path).LinkTarget is null && (File.GetUnixFileMode(path) & UnixFileMode.UserWrite) == 0;
 
     Task<string?> IFileSystemService.MoveToTrashAsync(string path)
     {

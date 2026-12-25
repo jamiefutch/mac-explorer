@@ -24,6 +24,7 @@ Moves to another drive use the same code. A copy that merges into an existing fo
 A copy of a read-only (`555`) folder is read-only too.
 
 - **Replacing a read-only folder is refused until it is unlocked**, also when it is an earlier copy of the same folder. The existing folder stays as it was and the hidden `.macexplorer-` copy is removed.
+- macOS 15 does not allow a read-only folder to be renamed, even in place; macOS 27 does. Replace therefore makes its own finished copy writable while it is moved into place, and then restores the mode.
 - Undo and redo of a copy work. `FolderProtection` remembers the device, file number and mode of the copy, and makes it writable for the move only if all three still match. The mode is restored afterwards. If the user changed the mode or put another folder there, macOS decides.
 - Move, Rename, Move to Trash and Delete started by the user never lift protection.
 
