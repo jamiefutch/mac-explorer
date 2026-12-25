@@ -59,13 +59,42 @@ public sealed class ArchiveService : IArchiveService
         RequireAvailable();
         var fullArchive = PathSafety.FullPath(archivePath);
         RequireExistingFile(fullArchive);
-        var result = await _runner.RunAsync(ExecutablePath!, new[] { "l", "-slt", "--", fullArchive }, null, cancellationToken);
-        ThrowForFailure("Could not read archive", result);
-        return new ArchiveInfo(fullArchive, ParseListing(result.StandardOutput));
+        var entries = await WithContentsAsync(fullArchive, contents => ListCoreAsync(contents, cancellationToken), cancellationToken);
+        if (entries.Count == 0) throw new InvalidOperationException("The archive is empty or could not be parsed.");
+        return new ArchiveInfo(fullArchive, entries);
     }
 
-    public async Task ExtractAsync(string archivePath, IReadOnlyList<string>? entryPaths, string destination,
-        bool overwrite, IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default)
+    private async Task<IReadOnlyList<ArchiveEntry>> ListCoreAsync(string archive, CancellationToken cancellationToken)
+    {
+        var result = await _runner.RunAsync(ExecutablePath!, new[] { "l", "-slt", "--", archive }, null, cancellationToken);
+        ThrowForFailure("Could not read archive", result);
+        return ParseListing(result.StandardOutput);
+    }
+
+    private async Task<TResult> WithContentsAsync<TResult>(string archive, Func<string, Task<TResult>> action, CancellationToken cancellationToken)
+    {
+        if (!ArchiveFormats.IsCompressedTar(archive)) return await action(archive);
+        var folder = Directory.CreateTempSubdirectory("MacExplorer-archive-").FullName;
+        try
+        {
+            var result = await _runner.RunAsync(ExecutablePath!, new[] { "x", "-y", "-tgzip", $"-o{folder}", "--", archive }, null, cancellationToken);
+            ThrowForFailure("Could not read archive", result);
+            var contents = Directory.GetFiles(folder);
+            if (contents.Length != 1) throw new InvalidOperationException("The archive is empty or could not be read.");
+            return await action(contents[0]);
+        }
+        finally
+        {
+            try { Directory.Delete(folder, true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Serilog.Log.Warning(ex, "Unable to delete the temporary folder {Folder}", folder);
+            }
+        }
+    }
+
+    public async Task<ArchiveExtraction> ExtractAsync(string archivePath, IReadOnlyList<string>? entryPaths, string destination,
+        ArchiveConflictResolver? resolveConflicts, IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         RequireAvailable();
         var fullArchive = PathSafety.FullPath(archivePath);
@@ -74,33 +103,57 @@ public sealed class ArchiveService : IArchiveService
         ValidateEntryPaths(entryPaths);
         Directory.CreateDirectory(fullDestination);
 
-        var arguments = new List<string> { "x", overwrite ? "-aoa" : "-aos", $"-o{fullDestination}", "--", fullArchive };
-        if (entryPaths is { Count: > 0 }) arguments.AddRange(entryPaths);
-
         progress?.Report(new ArchiveProgress(0, entryPaths?.Count ?? 1, "Extracting archive…"));
         var output = new Progress<string>(_ =>
             progress?.Report(new ArchiveProgress(0, entryPaths?.Count ?? 1, "Extracting archive…")));
-        var result = await _runner.RunAsync(ExecutablePath!, arguments, output, cancellationToken);
-        ThrowForFailure("Could not extract archive", result);
-        progress?.Report(new ArchiveProgress(entryPaths?.Count ?? 1, entryPaths?.Count ?? 1, "Extraction complete"));
+        var extraction = await WithContentsAsync(fullArchive, async contents =>
+        {
+            var files = FilesToExtract(await ListCoreAsync(contents, cancellationToken), entryPaths);
+            var existing = files.Where(file => IsTaken(Path.Combine(fullDestination, file))).ToArray();
+            var action = existing.Length > 0 && resolveConflicts is not null
+                ? await resolveConflicts(existing, cancellationToken) : PasteConflictAction.Skip;
+            cancellationToken.ThrowIfCancellationRequested();
+            var mode = action switch
+            {
+                PasteConflictAction.Replace => "-aoa",
+                PasteConflictAction.KeepBoth => "-aou",
+                PasteConflictAction.Skip => "-aos",
+                _ => throw new OperationCanceledException("Extraction cancelled")
+            };
+            var result = await _runner.RunAsync(ExecutablePath!,
+                ["x", mode, $"-o{fullDestination}", "-spd", "--", contents, .. entryPaths ?? []], output, cancellationToken);
+            ThrowForFailure("Could not extract archive", result);
+            var skipped = action == PasteConflictAction.Skip ? existing.Length : 0;
+            return new ArchiveExtraction(files.Count - skipped, skipped);
+        }, cancellationToken);
+        progress?.Report(new ArchiveProgress(entryPaths?.Count ?? 1, entryPaths?.Count ?? 1, extraction.Message));
+        return extraction;
     }
+
+    private static IReadOnlyList<string> FilesToExtract(IReadOnlyList<ArchiveEntry> entries, IReadOnlyList<string>? selected) =>
+        entries.Where(entry => !entry.IsDirectory && (selected is not { Count: > 0 } || selected.Any(path =>
+                entry.Path == path || entry.Path.StartsWith(path.TrimEnd('/') + "/", StringComparison.Ordinal))))
+            .Select(entry => string.Join('/', entry.Path.Split('/').Where(part => part is not ("" or "." or ".."))))
+            .Where(path => path.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
+
+    private static bool IsTaken(string path) => Path.Exists(path) || new FileInfo(path).LinkTarget is not null;
 
     public Task CreateAsync(string archivePath, IReadOnlyList<string> sourcePaths, ArchiveFormat format,
         IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default) =>
-        AddCoreAsync(archivePath, sourcePaths, format, "a", progress, cancellationToken);
+        AddCoreAsync(archivePath, sourcePaths, format, progress, cancellationToken);
 
     public Task AddAsync(string archivePath, IReadOnlyList<string> sourcePaths,
-        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default) =>
-        AddCoreAsync(archivePath, sourcePaths, null, "a", progress, cancellationToken);
-
-    public Task UpdateAsync(string archivePath, IReadOnlyList<string> sourcePaths,
-        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default) =>
-        AddCoreAsync(archivePath, sourcePaths, null, "u", progress, cancellationToken);
+        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default)
+    {
+        RequireEditable(archivePath);
+        return AddCoreAsync(archivePath, sourcePaths, null, progress, cancellationToken);
+    }
 
     public async Task DeleteAsync(string archivePath, IReadOnlyList<string> entryPaths,
         IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         RequireAvailable();
+        RequireEditable(archivePath);
         var fullArchive = PathSafety.FullPath(archivePath);
         RequireExistingFile(fullArchive);
         ValidateEntryPaths(entryPaths);
@@ -113,7 +166,7 @@ public sealed class ArchiveService : IArchiveService
     }
 
     private async Task AddCoreAsync(string archivePath, IReadOnlyList<string> sourcePaths, ArchiveFormat? format,
-        string operation, IProgress<ArchiveProgress>? progress, CancellationToken cancellationToken)
+        IProgress<ArchiveProgress>? progress, CancellationToken cancellationToken)
     {
         RequireAvailable();
         if (sourcePaths.Count == 0) throw new ArgumentException("Select at least one file or folder.", nameof(sourcePaths));
@@ -129,12 +182,12 @@ public sealed class ArchiveService : IArchiveService
             _ => fullArchive
         };
 
-        var arguments = new List<string> { operation, "-y", $"-t{(target.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? "zip" : "7z")}", "--", target };
+        var arguments = new List<string> { "a", "-y", $"-t{(target.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? "zip" : "7z")}", "--", target };
         arguments.AddRange(sourcePaths.Select(PathSafety.FullPath));
 
-        progress?.Report(new ArchiveProgress(0, sourcePaths.Count, operation == "u" ? "Updating archive…" : "Creating archive…"));
+        progress?.Report(new ArchiveProgress(0, sourcePaths.Count, format is null ? "Updating archive…" : "Creating archive…"));
         var result = await _runner.RunAsync(ExecutablePath!, arguments, null, cancellationToken);
-        ThrowForFailure(operation == "u" ? "Could not update archive" : "Could not create archive", result);
+        ThrowForFailure(format is null ? "Could not update archive" : "Could not create archive", result);
         progress?.Report(new ArchiveProgress(sourcePaths.Count, sourcePaths.Count, "Archive updated"));
     }
 
@@ -166,6 +219,11 @@ public sealed class ArchiveService : IArchiveService
     {
         if (!IsAvailable)
             throw new InvalidOperationException(DetectionMessage ?? "7-Zip is not available.");
+    }
+
+    private static void RequireEditable(string path)
+    {
+        if (!ArchiveFormats.CanEdit(path)) throw new NotSupportedException("Only .7z and .zip archives can be changed.");
     }
 
     private static void RequireExistingFile(string path)
@@ -203,7 +261,10 @@ public sealed class ArchiveService : IArchiveService
     private static IReadOnlyList<ArchiveEntry> ParseListing(string output)
     {
         var entries = new List<ArchiveEntry>();
-        var blocks = output.Replace("\r\n", "\n").Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
+        output = output.Replace("\r\n", "\n");
+        var header = output.IndexOf("\n----------\n", StringComparison.Ordinal);
+        if (header >= 0) output = output[(header + 12)..];
+        var blocks = output.Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
         foreach (var block in blocks)
         {
             string? path = null;
@@ -235,8 +296,6 @@ public sealed class ArchiveService : IArchiveService
             if (!string.IsNullOrWhiteSpace(path))
                 entries.Add(new ArchiveEntry(path, size, directory || path.EndsWith('/'), encrypted, modified, attributes));
         }
-        if (entries.Count == 0)
-            throw new InvalidOperationException("The archive is empty or could not be parsed.");
         return entries;
     }
 }

@@ -1005,8 +1005,8 @@ public partial class MainWindowViewModel : ViewModelBase
     public bool CanOpenWithOtherApp => _externalApps.CanOpenWith;
     private bool HasSingleSelection => !_dialogBusy && !ActiveBrowser.IsBusy && ActiveBrowser.SelectedItems.Count == 1;
     private bool CanDuplicate => !_dialogBusy && ActiveBrowser.CanOperateOnSelection;
-    private bool CanOpenInNewTab => HasSingleSelection && CanCreateTab() && ActiveBrowser.SelectedItems[0].IsFolder;
-    private bool CanOpenWith => HasSingleSelection && CanOpenWithOtherApp && _dialogs is not null && !ActiveBrowser.SelectedItems[0].IsFolder;
+    private bool CanOpenInNewTab => HasSingleSelection && CanCreateTab() && ActiveBrowser.SelectedItems[0].OpensAsFolder;
+    private bool CanOpenWith => HasSingleSelection && CanOpenWithOtherApp && _dialogs is not null && !ActiveBrowser.SelectedItems[0].OpensAsFolder;
     private bool CanOpenTerminal => !string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath);
 
     [RelayCommand(CanExecute = nameof(CanNewFolder))]
@@ -1030,7 +1030,7 @@ public partial class MainWindowViewModel : ViewModelBase
     /// <summary>Opens at the selected folder, or at the current folder when no single folder is selected.</summary>
     [RelayCommand(CanExecute = nameof(CanOpenTerminal))]
     private void OpenTerminal() => RunExternal(() => _externalApps.OpenTerminal(
-        ActiveBrowser.SelectedFile is { IsFolder: true } folder ? folder.Path : ActiveBrowser.CurrentPath));
+        ActiveBrowser.SelectedFile is { OpensAsFolder: true } folder ? folder.Path : ActiveBrowser.CurrentPath));
 
     [RelayCommand(CanExecute = nameof(CanOpenWith))]
     private async Task OpenWithAsync()
@@ -1079,10 +1079,10 @@ public partial class MainWindowViewModel : ViewModelBase
         if (browser != LeftBrowser && (browser != RightBrowser || !IsDualPaneVisible)) return;
         ActivateBrowser(browser);
         var path = item.Path;
-        var isFolder = item.IsFolder;
+        var opensAsFolder = item.OpensAsFolder;
         try
         {
-            if (isFolder) await browser.NavigateToAsync(path);
+            if (opensAsFolder) await browser.NavigateToAsync(path);
             else if (IsSupportedArchive(path) && _dialogs is not null)
                 await WithDialogAsync(browser, () => _dialogs.ShowArchiveAsync(path, _archiveService));
             else await _shellOpen.OpenAsync(path);
@@ -1100,15 +1100,25 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         var selected = browser.SelectedFile;
         if (selected is null || !IsSupportedArchive(selected.Path) || _dialogs is null) return;
-        var destination = await _dialogs.PromptArchiveDestinationAsync(selected.Path[..^selected.Extension.Length]);
+        var destination = await _dialogs.PromptArchiveDestinationAsync(ArchiveFormats.WithoutExtension(selected.Path));
         if (string.IsNullOrWhiteSpace(destination)) return;
         await WithDialogAsync(browser, () => _dialogs.ShowOperationProgressAsync<bool>("Extracting archive", async (progress, cancellation) =>
         {
             var archiveProgress = new Progress<ArchiveProgress>(value =>
                 progress.Report(new PasteProgressEventArgs(ClipboardOperation.Copy, selected.Path, value.Completed, value.Total)));
-            await _archiveService.ExtractAsync(selected.Path, null, destination, false, archiveProgress, cancellation);
-            await browser.RefreshAsync(cancellation);
-            return true;
+            try
+            {
+                var extraction = await _archiveService.ExtractAsync(selected.Path, null, destination,
+                    _dialogs.ResolveArchiveConflictsAsync, archiveProgress, cancellation);
+                await browser.RefreshAsync(cancellation);
+                browser.StatusMessage = extraction.Message;
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                browser.StatusMessage = "Extraction cancelled";
+                return false;
+            }
         }), selected.Path, destination);
     }
 
@@ -1133,16 +1143,7 @@ public partial class MainWindowViewModel : ViewModelBase
         }), [.. sources, options.ArchivePath]);
     }
 
-    public static bool IsSupportedArchive(string path)
-    {
-        var lower = path.ToLowerInvariant();
-        return lower.EndsWith(".7z", StringComparison.Ordinal)
-            || lower.EndsWith(".zip", StringComparison.Ordinal)
-            || lower.EndsWith(".rar", StringComparison.Ordinal)
-            || lower.EndsWith(".tar", StringComparison.Ordinal)
-            || lower.EndsWith(".tar.gz", StringComparison.Ordinal)
-            || lower.EndsWith(".tgz", StringComparison.Ordinal);
-    }
+    public static bool IsSupportedArchive(string path) => ArchiveFormats.IsSupported(path);
 
     [RelayCommand(CanExecute = nameof(CanNewFolder))]
     private async Task NewFolderAsync()
