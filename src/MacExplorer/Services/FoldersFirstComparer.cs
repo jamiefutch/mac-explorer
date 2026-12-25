@@ -14,7 +14,7 @@ public sealed class FoldersFirstComparer(string column, bool descending) : IComp
         if (order != 0) return order;
         order = CompareColumn(left, right);
         if (order != 0) return descending ? -order : order;
-        order = CompareText(left.Name, right.Name);
+        order = NaturalOrder.Instance.Compare(left.Name, right.Name);
         return order != 0 ? order : string.CompareOrdinal(left.Path, right.Path);
     }
 
@@ -25,10 +25,10 @@ public sealed class FoldersFirstComparer(string column, bool descending) : IComp
         ExplorerColumnCatalog.Size => left.Size.CompareTo(right.Size),
         ExplorerColumnCatalog.DateCreated => left.DateCreated.CompareTo(right.DateCreated),
         ExplorerColumnCatalog.DateAccessed => left.DateAccessed.CompareTo(right.DateAccessed),
-        ExplorerColumnCatalog.Path => CompareText(left.Path, right.Path),
+        ExplorerColumnCatalog.Path => NaturalOrder.Instance.Compare(left.Path, right.Path),
         ExplorerColumnCatalog.Extension => CompareText(left.Extension, right.Extension),
         ExplorerColumnCatalog.Attributes => left.Attributes.CompareTo(right.Attributes),
-        _ => CompareText(left.Name, right.Name)
+        _ => NaturalOrder.Instance.Compare(left.Name, right.Name)
     };
 
     private static int CompareText(string? left, string? right) => StringComparer.CurrentCultureIgnoreCase.Compare(left, right);

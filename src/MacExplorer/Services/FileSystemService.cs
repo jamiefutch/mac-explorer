@@ -88,7 +88,7 @@ public class FileSystemService : IFileSystemService
             cancellationToken.ThrowIfCancellationRequested();
             var directoryOrder = right.IsDirectory.CompareTo(left.IsDirectory);
             if (directoryOrder != 0) return directoryOrder;
-            var nameOrder = StringComparer.CurrentCultureIgnoreCase.Compare(left.Item.Name, right.Item.Name);
+            var nameOrder = NaturalOrder.Instance.Compare(left.Item.Name, right.Item.Name);
             return nameOrder != 0 ? nameOrder : left.Index.CompareTo(right.Index);
         });
         cancellationToken.ThrowIfCancellationRequested();
