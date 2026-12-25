@@ -244,7 +244,7 @@ public class FileSystemService : IFileSystemService
                 return;
             }
             try { _moveDirectory(source, destination); }
-            catch (IOException ex) when (IsCrossDeviceMove(ex))
+            catch (IOException ex) when (IsCrossDeviceMove(ex) || AreOnDifferentVolumes(source, destination))
             {
                 // Never fall back for permissions, collisions, or other IO failures. CopyCore
                 // refuses links and existing targets and propagates incomplete-copy failures.
@@ -258,6 +258,13 @@ public class FileSystemService : IFileSystemService
             PathSafety.ClearCanonicalCache();
         }
     });
+
+    private static bool AreOnDifferentVolumes(string source, string destination)
+    {
+        var volumes = new VolumeLocator();
+        return volumes.VolumeOf(source) is { } from && Path.GetDirectoryName(destination) is { } parent
+            && volumes.VolumeOf(parent) is { } to && !PathSafety.Comparer.Equals(from, to);
+    }
 
     private static bool IsCrossDeviceMove(IOException error)
     {
