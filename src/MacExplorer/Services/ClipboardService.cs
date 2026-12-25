@@ -127,6 +127,7 @@ public class ClipboardService : IClipboardService
                     var status = PasteItemStatus.Failed;
                     string? error = null;
                     string? replacedTrashPath = null;
+                    FileTransferResult? completed = null;
                     try
                     {
                         if (stopped) throw new OperationCanceledException();
@@ -148,6 +149,7 @@ public class ClipboardService : IClipboardService
                             status = transfer.DestinationPath is null ? PasteItemStatus.Skipped : PasteItemStatus.Succeeded;
                             actual = transfer.DestinationPath ?? actual;
                             replacedTrashPath = transfer.ReplacedTrashPath;
+                            completed = transfer;
                             if (operation == ClipboardOperation.Cut && status == PasteItemStatus.Succeeded)
                             {
                                 lock (_gate)
@@ -166,7 +168,7 @@ public class ClipboardService : IClipboardService
                     }
                     catch (OperationCanceledException) { stopped = true; status = PasteItemStatus.Cancelled; }
                     catch (Exception ex) { error = ex.Message; }
-                    results.Add(new PasteItemResult { SourcePath = source, DestinationPath = actual, Operation = operation, Status = status, Error = error, ReplacedTrashPath = replacedTrashPath });
+                    results.Add(new PasteItemResult { SourcePath = source, DestinationPath = actual, Operation = operation, Status = status, Error = error, ReplacedTrashPath = replacedTrashPath, Transfer = completed });
                     try { progress?.Report(new PasteProgressEventArgs(operation, source, index + 1, paths.Length)); }
                     catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Paste progress observer failed: {ex}"); }
                 }

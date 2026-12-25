@@ -85,4 +85,25 @@ public class TransferTests
         await vm.LeftBrowser.UndoCommand.ExecuteAsync(null);
         Assert.Equal(2, Directory.GetFiles(left).Length);
     }
+
+    [AvaloniaFact]
+    public async Task UndoesThePasteOfAReadOnlyFolder()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Uses macOS folder protection.");
+        using var temp = new TemporaryDirectory();
+        var fileSystem = new TrashingFileSystem(temp.Folder("trash"));
+        var clipboard = new ClipboardService(fileSystem);
+        var browser = new FileBrowserViewModel(fileSystem, clipboard, new SearchService(fileSystem), new UndoRedoService(fileSystem));
+        var source = temp.Folder("box");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(source, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        var target = temp.Folder("target");
+        await clipboard.CopyAsync(new[] { source });
+        await browser.NavigateToAsync(target);
+
+        await browser.PasteCommand.ExecuteAsync(null);
+        Assert.Single(Directory.GetDirectories(target));
+        await browser.UndoCommand.ExecuteAsync(null);
+
+        Assert.Empty(Directory.GetDirectories(target));
+    }
 }

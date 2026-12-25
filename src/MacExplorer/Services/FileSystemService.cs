@@ -16,15 +16,18 @@ public class FileSystemService : IFileSystemService
 {
     private readonly Action<string, string> _moveDirectory;
     private readonly Action<string, string, bool> _copyCore;
+    private readonly Func<string, string, int> _copyFolderAttributes;
 
-    public FileSystemService() : this(Directory.Move, CopyCore) { }
+    public FileSystemService() : this(Directory.Move) { }
 
     // Narrow test seam for EXDEV without requiring an external volume. All copy
     // and delete work still uses the real filesystem and production safety checks.
-    internal FileSystemService(Action<string, string> moveDirectory, Action<string, string, bool>? copyCore = null)
+    internal FileSystemService(Action<string, string> moveDirectory, Action<string, string, bool>? copyCore = null,
+        Func<string, string, int>? copyFolderAttributes = null)
     {
         _moveDirectory = moveDirectory;
         _copyCore = copyCore ?? CopyCore;
+        _copyFolderAttributes = copyFolderAttributes ?? FolderMetadata.CopyAttributes;
     }
 
     public Task<IEnumerable<object>> GetFileSystemObjectsAsync(string path) =>
@@ -107,7 +110,20 @@ public class FileSystemService : IFileSystemService
         }
     });
 
-    private static void CopyCore(string source, string destination, bool overwrite)
+    private void CopyCore(string source, string destination, bool overwrite)
+    {
+        var createdFolders = new List<string>();
+        try { CopyContents(source, destination, overwrite, (source, destination), createdFolders); }
+        catch
+        {
+            foreach (var folder in createdFolders)
+                if (Directory.Exists(folder)) FolderProtection.TrySetMode(folder, FolderMetadata.OwnerOnly);
+            throw;
+        }
+    }
+
+    private void CopyContents(string source, string destination, bool overwrite,
+        (string Source, string Destination) root, List<string> createdFolders)
     {
         FileSystemInfo info = Directory.Exists(source) ? new DirectoryInfo(source) : new FileInfo(source);
         var attributes = info.Attributes;
@@ -142,9 +158,22 @@ public class FileSystemService : IFileSystemService
         if (!overwrite && (Directory.Exists(destination) || File.Exists(destination)))
             throw new IOException($"Destination already exists: {destination}");
 
-        Directory.CreateDirectory(destination);
-        foreach (var item in new DirectoryInfo(source).EnumerateFileSystemInfos())
-            CopyCore(item.FullName, Path.Combine(destination, item.Name), overwrite);
+        var created = !Directory.Exists(destination);
+        if (created)
+        {
+            FolderMetadata.CreateOwnerOnly(destination);
+            createdFolders.Add(destination);
+        }
+        var folder = new DirectoryInfo(source);
+        foreach (var item in folder.EnumerateFiles().Concat<FileSystemInfo>(folder.EnumerateDirectories()))
+            CopyContents(item.FullName, Path.Combine(destination, item.Name), overwrite, root, createdFolders);
+        if (!created) return;
+        try { FolderMetadata.Copy(source, destination, _copyFolderAttributes); }
+        catch (IOException ex) when (Directory.Exists(root.Source) && Directory.Exists(root.Destination)
+            && (!Directory.Exists(source) || !Directory.Exists(destination)))
+        {
+            Serilog.Log.Information(ex, "Folder {Source} or its copy was moved or removed during the copy", source);
+        }
     }
 
     private static void DeleteExistingDestination(string destination)

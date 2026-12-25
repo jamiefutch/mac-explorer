@@ -6,7 +6,10 @@ using System.Threading.Tasks;
 namespace MacExplorer.Services;
 
 /// <summary>Where one item ended up. A null destination means it was skipped.</summary>
-public sealed record FileTransferResult(string? DestinationPath, bool Replaced = false, string? ReplacedTrashPath = null);
+public sealed record FileTransferResult(string? DestinationPath, bool Replaced = false, string? ReplacedTrashPath = null)
+{
+    internal FolderProtection? OwnCopy { get; init; }
+}
 
 /// <summary>Copies or moves one item into a folder; shared by paste, drag-and-drop, and copy to the other pane.</summary>
 public static class FileTransfer
@@ -26,12 +29,15 @@ public static class FileTransfer
             cancellationToken.ThrowIfCancellationRequested();
             if (action == PasteConflictAction.Skip) return new FileTransferResult(null);
             if (action == PasteConflictAction.Replace)
-                return new FileTransferResult(target, true, await ReplaceAsync(fileSystem, source, target, copy));
+            {
+                var trashed = await ReplaceAsync(fileSystem, source, target, copy);
+                return new FileTransferResult(target, true, trashed) { OwnCopy = copy ? FolderProtection.Capture(target) : null };
+            }
             target = UniquePath(folder, Path.GetFileName(source), Directory.Exists(source));
         }
         if (copy) await fileSystem.CopyAsync(source, target);
         else await fileSystem.MoveAsync(source, target);
-        return new FileTransferResult(target);
+        return new FileTransferResult(target) { OwnCopy = copy ? FolderProtection.Capture(target) : null };
     }
 
     /// <summary>
@@ -48,7 +54,7 @@ public static class FileTransfer
             try { await fileSystem.CopyAsync(source, staged); }
             catch
             {
-                await TryAsync(() => Exists(staged) ? fileSystem.DeleteAsync(staged, permanently: true) : Task.CompletedTask);
+                await TryAsync(() => Exists(staged) ? DeleteStagedCopyAsync(fileSystem, staged) : Task.CompletedTask);
                 throw;
             }
         }
@@ -59,15 +65,25 @@ public static class FileTransfer
         try
         {
             trashed = await fileSystem.MoveToTrashAsync(target);
-            await fileSystem.MoveAsync(staged, target);
+            await FolderProtection.RelocateAsync(staged, FolderProtection.Capture(staged), async () =>
+            {
+                await fileSystem.MoveAsync(staged, target);
+                return target;
+            });
             return trashed;
         }
         catch
         {
             if (trashed is not null && !Exists(target)) await TryAsync(() => fileSystem.MoveAsync(trashed, target));
-            await TryAsync(() => copy ? fileSystem.DeleteAsync(staged, permanently: true) : fileSystem.MoveAsync(staged, source));
+            await TryAsync(() => copy ? DeleteStagedCopyAsync(fileSystem, staged) : fileSystem.MoveAsync(staged, source));
             throw;
         }
+    }
+
+    private static async Task DeleteStagedCopyAsync(IFileSystemService fileSystem, string staged)
+    {
+        await TryAsync(() => Task.Run(() => FolderProtection.MakeTreeRemovable(staged)));
+        await fileSystem.DeleteAsync(staged, permanently: true);
     }
 
     private static async Task TryAsync(Func<Task> cleanup)
@@ -95,7 +111,8 @@ public static class FileTransfer
         var now = DateTime.UtcNow;
         var transfer = new UndoableOperation
         {
-            OperationType = copy ? "copy" : "move", SourcePath = source, DestinationPath = result.DestinationPath, Timestamp = now
+            OperationType = copy ? "copy" : "move", SourcePath = source, DestinationPath = result.DestinationPath, Timestamp = now,
+            OwnFolder = result.OwnCopy
         };
         return result.ReplacedTrashPath is null ? new[] { transfer } : new[]
         {

@@ -1,6 +1,7 @@
 using System.IO;
 using System;
 using System.Linq;
+using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -257,5 +258,148 @@ public class FileSystemServiceTests
         var brokenDirLinkInfo = new FileInfo(destBrokenDirLink);
         Assert.True((brokenDirLinkInfo.Attributes & FileAttributes.ReparsePoint) != 0);
         Assert.Equal("/nonexistent/broken/dir", brokenDirLinkInfo.LinkTarget);
+    }
+
+    private const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+    private const UnixFileMode ReadOnly = UnixFileMode.UserRead | UnixFileMode.UserExecute
+        | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
+    private static readonly DateTime OldDate = new(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+
+    private static async Task<string> RunAsync(string tool, params string[] arguments)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo(tool) { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var error = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        var output = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+        Assert.True(process.ExitCode == 0, await error);
+        return output.Trim();
+    }
+
+    [UnsupportedOSPlatform("windows")]
+    private static async Task MarkFolderAsync(string path, string attribute, UnixFileMode mode)
+    {
+        await RunAsync("/usr/bin/xattr", "-w", "user.test", attribute, path);
+        Directory.SetLastWriteTimeUtc(path, OldDate);
+        File.SetUnixFileMode(path, mode);
+    }
+
+    [UnsupportedOSPlatform("windows")]
+    private static async Task AssertFolderAsync(string path, string attribute, UnixFileMode mode)
+    {
+        Assert.Equal(mode, File.GetUnixFileMode(path));
+        Assert.Equal(OldDate, Directory.GetLastWriteTimeUtc(path));
+        Assert.Equal(attribute, await RunAsync("/usr/bin/xattr", "-p", "user.test", path));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [UnsupportedOSPlatform("windows")]
+    public async Task FolderTransfersKeepPermissionsDatesAndExtendedAttributesAtEveryLevel(bool move)
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Uses macOS folder metadata.");
+        using var temp = new TemporaryDirectory();
+        var source = temp.Folder("source");
+        var nested = temp.Folder("source/nested");
+        temp.File("source/nested/keep.txt", "payload");
+        var group = OwnerOnly | UnixFileMode.GroupRead | UnixFileMode.GroupExecute;
+        await MarkFolderAsync(nested, "inner", group);
+        await MarkFolderAsync(source, "outer", OwnerOnly);
+        var destination = Path.Combine(temp.Path, "destination");
+        var service = new FileSystemService((_, _) => throw new IOException("cross-device", CrossDeviceError));
+
+        if (move) await service.MoveAsync(source, destination);
+        else await service.CopyAsync(source, destination);
+
+        Assert.Equal(!move, Directory.Exists(source));
+        await AssertFolderAsync(destination, "outer", OwnerOnly);
+        await AssertFolderAsync(Path.Combine(destination, "nested"), "inner", group);
+        Assert.Equal("payload", await File.ReadAllTextAsync(Path.Combine(destination, "nested", "keep.txt"), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task CopyAsync_KeepsFinderTagsButNotAccessListsOfFolders()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Uses macOS folder metadata.");
+        using var temp = new TemporaryDirectory();
+        var source = temp.Folder("source");
+        const string Tags = "com.apple.metadata:_kMDItemUserTags";
+        await RunAsync("/usr/bin/xattr", "-w", Tags, "(\"Red\\n6\")", source);
+        await RunAsync("/bin/chmod", "+a", "everyone deny delete", source);
+        var destination = Path.Combine(temp.Path, "destination");
+
+        await new FileSystemService().CopyAsync(source, destination);
+
+        var tags = await RunAsync("/usr/bin/xattr", "-px", Tags, destination);
+        var acl = await RunAsync("/bin/ls", "-lde", destination);
+        Assert.Equal(await RunAsync("/usr/bin/xattr", "-px", Tags, source), tags);
+        Assert.DoesNotContain("deny", acl);
+    }
+
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public async Task CopyAsync_CopiesReadOnlyFoldersWithTheirContents()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Uses macOS folder metadata.");
+        using var temp = new TemporaryDirectory();
+        var source = temp.Folder("source");
+        var nested = temp.Folder("source/nested");
+        temp.File("source/nested/keep.txt", "payload");
+        await MarkFolderAsync(nested, "inner", ReadOnly);
+        await MarkFolderAsync(source, "outer", ReadOnly);
+        var destination = Path.Combine(temp.Path, "destination");
+
+        await new FileSystemService().CopyAsync(source, destination);
+
+        await AssertFolderAsync(destination, "outer", ReadOnly);
+        await AssertFolderAsync(Path.Combine(destination, "nested"), "inner", ReadOnly);
+        Assert.Equal("payload", await File.ReadAllTextAsync(Path.Combine(destination, "nested", "keep.txt"), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public async Task FailedFolderCopyStaysPrivateAndCanBeDeleted()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Uses macOS folder metadata.");
+        using var temp = new TemporaryDirectory();
+        var source = temp.Folder("source");
+        for (var index = 0; index < 5; index++)
+        {
+            var locked = temp.Folder($"source/locked{index}");
+            temp.File($"source/locked{index}/keep.txt");
+            File.SetUnixFileMode(locked, ReadOnly);
+        }
+        File.SetUnixFileMode(temp.File("source/unreadable.txt"), UnixFileMode.None);
+        File.SetUnixFileMode(source, ReadOnly);
+        var destination = Path.Combine(temp.Path, "destination");
+        var service = new FileSystemService();
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.CopyAsync(source, destination));
+
+        Assert.All(Directory.EnumerateDirectories(destination, "*", SearchOption.AllDirectories).Prepend(destination),
+            folder => Assert.Equal(OwnerOnly, File.GetUnixFileMode(folder)));
+        await service.DeleteAsync(destination, permanently: true);
+        Assert.False(Directory.Exists(destination));
+        Assert.True(File.Exists(Path.Combine(source, "unreadable.txt")));
+    }
+
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public async Task CopyAsync_MergingIntoAnExistingFolderKeepsThatFoldersPermissions()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Uses macOS folder metadata.");
+        using var temp = new TemporaryDirectory();
+        var source = temp.Folder("source");
+        temp.File("source/keep.txt", "payload");
+        File.SetUnixFileMode(source, ReadOnly);
+        var destination = temp.Folder("destination");
+        File.SetUnixFileMode(destination, OwnerOnly);
+
+        await new FileSystemService().CopyAsync(source, destination, overwrite: true);
+
+        Assert.Equal(OwnerOnly, File.GetUnixFileMode(destination));
+        Assert.True(File.Exists(Path.Combine(destination, "keep.txt")));
     }
 }

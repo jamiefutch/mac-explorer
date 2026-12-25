@@ -31,6 +31,7 @@ public sealed class PasteItemResult
     public string? Error { get; init; }
     /// <summary>Set when an existing item was replaced and its place in Trash is known.</summary>
     public string? ReplacedTrashPath { get; init; }
+    internal FileTransferResult? Transfer { get; init; }
 }
 
 public sealed class PasteResult
