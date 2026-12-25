@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
@@ -50,6 +51,78 @@ public class ArchiveWindowTests
                 Assert.Equal(!editable, ToolTip.GetTip(buttons[label]) is string);
                 Assert.Equal(!editable, ToolTip.GetShowOnDisabled(buttons[label]));
             }
+            window.Close();
+            await open;
+        }
+        finally { owner.Close(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(820, 560)]
+    [InlineData(560, 360)]
+    [InlineData(1200, 800)]
+    public async Task ALongListScrollsAndNoControlsOverlap(double width, double height)
+    {
+        var archive = new Mock<IArchiveService>();
+        archive.Setup(x => x.IsAvailable).Returns(true);
+        archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ArchiveInfo("a.zip", Enumerable.Range(0, 10_000).Select(i => new ArchiveEntry($"file {i}.txt", 1, false, false, null, null)).ToArray()));
+        var owner = new Window();
+        owner.Show();
+        try
+        {
+            var open = new ExplorerDialogService(owner).ShowArchiveAsync("/tmp/a.zip", archive.Object);
+            Dispatcher.UIThread.RunJobs();
+            var window = owner.OwnedWindows.Single();
+            Assert.Equal(new Size(820, 560), window.ClientSize);
+            Assert.True(window.CanResize);
+            window.Width = width;
+            window.Height = height;
+            Dispatcher.UIThread.RunJobs();
+
+            var list = window.GetVisualDescendants().OfType<ListBox>().Single();
+            Assert.Equal(10_000, list.ItemCount);
+            Assert.InRange(list.GetVisualDescendants().OfType<ListBoxItem>().Count(), 5, 100);
+            var status = window.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == "10000 entries");
+            var controls = window.GetVisualDescendants().OfType<Button>().Where(button => button is { IsEffectivelyVisible: true, Content: string }).Cast<Control>()
+                .Append(list).Append(status).Append(window.GetVisualDescendants().OfType<TextBox>().Single()).ToArray();
+            var bounds = controls.Select(control => new Rect(control.TranslatePoint(default, window)!.Value, control.Bounds.Size)).ToArray();
+            Assert.Equal(10, bounds.Length);
+            Assert.All(bounds, rect => Assert.True(new Rect(window.ClientSize).Contains(rect)));
+            for (var i = 0; i < bounds.Length; i++)
+                for (var j = i + 1; j < bounds.Length; j++)
+                    Assert.False(bounds[i].Intersects(bounds[j]), $"{controls[i]} and {controls[j]} overlap.");
+            window.Close();
+            await open;
+        }
+        finally { owner.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task WithoutSevenZipTheWindowOffersToInstallIt()
+    {
+        var installed = false;
+        var archive = new Mock<IArchiveService>();
+        archive.Setup(x => x.IsAvailable).Returns(() => installed);
+        archive.Setup(x => x.InstallAsync(It.IsAny<IProgress<string>?>(), It.IsAny<CancellationToken>())).ReturnsAsync(() =>
+        {
+            installed = true;
+            return new ArchiveInstallResult(true, "Installed");
+        });
+        archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ArchiveInfo("a.zip", [new ArchiveEntry("inside.txt", 1, false, false, null, null)]));
+        var owner = new Window();
+        owner.Show();
+        try
+        {
+            var open = new ExplorerDialogService(owner).ShowArchiveAsync("/tmp/a.zip", archive.Object);
+            Dispatcher.UIThread.RunJobs();
+            var window = owner.OwnedWindows.Single();
+            var install = window.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Install 7-Zip"));
+            Assert.True(install.IsEffectivelyVisible);
+            Click(window, "Install 7-Zip");
+            await WaitUntilAsync(() => window.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "1 entries"));
+            Assert.False(install.IsVisible);
             window.Close();
             await open;
         }
