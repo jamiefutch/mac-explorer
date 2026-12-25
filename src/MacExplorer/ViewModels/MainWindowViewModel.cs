@@ -1100,15 +1100,25 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         var selected = browser.SelectedFile;
         if (selected is null || !IsSupportedArchive(selected.Path) || _dialogs is null) return;
-        var destination = await _dialogs.PromptArchiveDestinationAsync(selected.Path[..^selected.Extension.Length]);
+        var destination = await _dialogs.PromptArchiveDestinationAsync(ArchiveFormats.WithoutExtension(selected.Path));
         if (string.IsNullOrWhiteSpace(destination)) return;
         await WithDialogAsync(browser, () => _dialogs.ShowOperationProgressAsync<bool>("Extracting archive", async (progress, cancellation) =>
         {
             var archiveProgress = new Progress<ArchiveProgress>(value =>
                 progress.Report(new PasteProgressEventArgs(ClipboardOperation.Copy, selected.Path, value.Completed, value.Total)));
-            await _archiveService.ExtractAsync(selected.Path, null, destination, false, archiveProgress, cancellation);
-            await browser.RefreshAsync(cancellation);
-            return true;
+            try
+            {
+                var extraction = await _archiveService.ExtractAsync(selected.Path, null, destination,
+                    _dialogs.ResolveArchiveConflictsAsync, archiveProgress, cancellation);
+                await browser.RefreshAsync(cancellation);
+                browser.StatusMessage = extraction.Message;
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                browser.StatusMessage = "Extraction cancelled";
+                return false;
+            }
         }), selected.Path, destination);
     }
 
@@ -1133,16 +1143,7 @@ public partial class MainWindowViewModel : ViewModelBase
         }), [.. sources, options.ArchivePath]);
     }
 
-    public static bool IsSupportedArchive(string path)
-    {
-        var lower = path.ToLowerInvariant();
-        return lower.EndsWith(".7z", StringComparison.Ordinal)
-            || lower.EndsWith(".zip", StringComparison.Ordinal)
-            || lower.EndsWith(".rar", StringComparison.Ordinal)
-            || lower.EndsWith(".tar", StringComparison.Ordinal)
-            || lower.EndsWith(".tar.gz", StringComparison.Ordinal)
-            || lower.EndsWith(".tgz", StringComparison.Ordinal);
-    }
+    public static bool IsSupportedArchive(string path) => ArchiveFormats.IsSupported(path);
 
     [RelayCommand(CanExecute = nameof(CanNewFolder))]
     private async Task NewFolderAsync()
