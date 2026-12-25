@@ -660,8 +660,16 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         var extractAll = new Button { Content = "Extract all…", MinWidth = 104 };
         var addFiles = new Button { Content = "Add files…", MinWidth = 96 };
         var addFolder = new Button { Content = "Add folder…", MinWidth = 104 };
-        var update = new Button { Content = "Update…", MinWidth = 88 };
         var delete = new Button { Content = "Delete", MinWidth = 88 };
+        if (!ArchiveFormats.CanEdit(archivePath))
+        {
+            foreach (var button in new[] { addFiles, addFolder, delete })
+            {
+                button.IsEnabled = false;
+                ToolTip.SetTip(button, $"{Path.GetFileName(archivePath)} can only be extracted. Only .7z and .zip archives can be changed.");
+                ToolTip.SetShowOnDisabled(button, true);
+            }
+        }
         var close = new Button { Content = "Close", IsCancel = true, IsDefault = true, MinWidth = 88 };
         var list = new ListBox { SelectionMode = SelectionMode.Multiple };
         var entries = new ObservableCollection<ArchiveEntry>();
@@ -763,9 +771,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
             var selected = (list.SelectedItems ?? Array.Empty<object>())
                 .Cast<ArchiveEntry>().Select(entry => entry.Path).ToArray();
             if (selected.Length == 0) return;
-            var destination = await PromptArchiveDestinationAsync(Path.Combine(
-                Path.GetDirectoryName(archivePath) ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                Path.GetFileNameWithoutExtension(archivePath)));
+            var destination = await PromptArchiveDestinationAsync(ArchiveFormats.WithoutExtension(archivePath));
             if (string.IsNullOrWhiteSpace(destination)) return;
             try
             {
@@ -776,9 +782,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         };
         extractAll.Click += async (_, _) =>
         {
-            var destination = await PromptArchiveDestinationAsync(Path.Combine(
-                Path.GetDirectoryName(archivePath) ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                Path.GetFileNameWithoutExtension(archivePath)));
+            var destination = await PromptArchiveDestinationAsync(ArchiveFormats.WithoutExtension(archivePath));
             if (string.IsNullOrWhiteSpace(destination)) return;
             try
             {
@@ -816,7 +820,6 @@ public sealed class ExplorerDialogService : IExplorerDialogService
 
         addFiles.Click += async (_, _) => await AddSourcesAsync(false);
         addFolder.Click += async (_, _) => await AddSourcesAsync(true);
-        update.Click += async (_, _) => await AddSourcesAsync(false);
         delete.Click += async (_, _) =>
         {
             var selected = (list.SelectedItems ?? Array.Empty<object>())
@@ -866,7 +869,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
                             Spacing = 6,
                             MinWidth = 140,
                             Margin = new Thickness(10, 0, 0, 0),
-                            Children = { extract, extractAll, addFiles, addFolder, update, delete }
+                            Children = { extract, extractAll, addFiles, addFolder, delete }
                         }
                     }
                 }
