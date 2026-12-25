@@ -389,7 +389,7 @@ public sealed class WindowRegistryService
         if (window.DataContext is not MainWindowViewModel vm) return;
         PropertyChangedEventHandler handler = (_, args) =>
         {
-            if (args.PropertyName == nameof(MainWindowViewModel.HasBusyTab))
+            if (args.PropertyName is nameof(MainWindowViewModel.HasBusyTab) or nameof(MainWindowViewModel.HasRunningOperation))
                 Changed?.Invoke(this, EventArgs.Empty);
         };
         vm.PropertyChanged += handler;

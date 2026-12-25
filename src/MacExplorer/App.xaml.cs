@@ -56,6 +56,8 @@ public partial class App : Application
             MacApplicationIconHelper.TrySetApplicationIcon();
             var vm = provider.GetRequiredService<MainWindowViewModel>();
             desktop.MainWindow = new MainWindow(vm);
+            var quit = new QuitConfirmation(() => Windows.Windows, () => desktop.TryShutdown());
+            desktop.ShutdownRequested += quit.OnShutdownRequested;
         }
 
         base.OnFrameworkInitializationCompleted();
