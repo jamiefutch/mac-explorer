@@ -73,7 +73,7 @@ The current source includes:
 - **Address Bar**: Clicking a pane's address field selects its full path for quick replacement in every tab.
 - **iCloud Drive Integration**: On macOS, an iCloud Drive Quick access item when the local `CloudDocs` folder exists; it browses through the active pane like any other folder and relies on macOS for sync/download behavior.
 - **External Drives**: The Quick access sidebar shows external drives, disk images, and network shares that are mounted at launch, each with its name and free space, and updates within about two seconds when one is attached or ejected. Right-click a drive (or select it and press `Shift+F10`) and choose **Eject** to eject it; if it cannot be ejected, for example because an app is using it, a message explains why. Panes showing a removed drive open the nearest available parent folder.
-- **View Presentations**: Details, List, and Icons presentations with folder-first sorting. Details uses a `DataGrid` with named columns and resizable/sortable headers. Icons view renders image thumbnail previews for supported graphic formats and file-icon fallbacks for other files.
+- **View Presentations**: Details, List, and Icons presentations with folder-first sorting for every column and direction; items with equal values are ordered by name. Details uses a `DataGrid` with named columns and resizable/sortable headers. Icons view renders image thumbnail previews for supported graphic formats and file-icon fallbacks for other files.
 - **Dual-Pane Browsing**: An optional second folder pane with independent path, history, selection, and active-pane command routing, separable by a splitter.
 - **Multi-Tab Workspace**: Multiple tabs, each retaining independent left/right browser pane states, plus new, close, and switch-tab commands.
 - **Folder Navigation & History**: Folder navigation with history committed after successful loading, refresh selection retention by path, and busy-state command availability. Directory enumeration accepts cancellation tokens.
@@ -109,7 +109,7 @@ The current source includes:
   - `IsDualPaneVisible` (`true` or `false`)
   - `ShowDotFiles` (`true` or `false`)
   - `ShowStatusMessages` (`true` or `false`)
-  - `LiveRefreshEnabled` (`true` or `false`; watches the active folder and refreshes after debounced filesystem changes)
+  - `LiveRefreshEnabled` (`true` or `false`; watches the active folder and refreshes after debounced filesystem changes; search results stay as they are until the search is cleared or repeated)
   - `RestoreSession`, `ShowGitStatus`, `ShowFolderSizes`, and `IsPreviewVisible` (`true` or `false`)
 
 The test project includes filesystem and headless UI coverage. Native macOS interactions and accessibility require interactive verification.
@@ -216,7 +216,7 @@ Run the command above for the current results. No coverage percentage is claimed
 
 ## 7-Zip archives
 
-Mac Explorer opens supported archives (`.7z`, `.zip`, `.rar`, `.tar`, `.tar.gz`, and `.tgz`) in an in-app archive browser. The browser supports extraction, archive creation, adding files or folders, updating entries, deleting entries, search, and browsing archive folders.
+Mac Explorer opens supported archives (`.7z`, `.zip`, `.rar`, `.tar`, `.tar.gz`, and `.tgz`) in an in-app archive browser. The browser supports extraction, archive creation, search, and browsing archive folders. Files can be added to and deleted from `.7z` and `.zip` archives only. A `.tar.gz` or `.tgz` is first unpacked to a temporary `.tar`, which needs free space on the startup disk for its uncompressed size.
 
 Archive operations require 7-Zip. Mac Explorer searches `PATH` and common macOS Homebrew locations (`/opt/homebrew/bin` and `/usr/local/bin`). If 7-Zip is missing, the archive browser offers installation with Homebrew. If Homebrew is unavailable, the dialog provides the manual install commands. The application does not use elevation or global package installation.
 
