@@ -805,13 +805,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     public IReadOnlyList<FileSystemObject> SelectionInDisplayOrder()
     {
         var selected = SelectedItems.ToHashSet();
-        var items = Files.Where(selected.Contains);
-        if (typeof(FileSystemObject).GetProperty(SortColumn) is not { } column || SortColumn == ExplorerColumnCatalog.Name)
-        {
-            var names = new FolderNameComparer();
-            return (SortDescending ? items.OrderByDescending(item => item, names) : items.OrderBy(item => item, names)).ToArray();
-        }
-        return (SortDescending ? items.OrderByDescending(column.GetValue) : items.OrderBy(column.GetValue)).ToArray();
+        return Files.Where(selected.Contains).OrderBy(item => item, new FoldersFirstComparer(SortColumn, SortDescending)).ToArray();
     }
 
     /// <summary>Record whatever completed as one undo step, even when the work fails or is cancelled part-way.</summary>
