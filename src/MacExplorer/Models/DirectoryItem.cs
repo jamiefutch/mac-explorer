@@ -79,38 +79,6 @@ public class DirectoryItem : FileSystemObject
     public bool HasSubdirectories { get; private set; }
     public bool IsRoot { get; private set; }
 
-    private int CalculateChildCount()
-    {
-        try
-        {
-            if (string.IsNullOrEmpty(Path) || !Directory.Exists(Path))
-                return 0;
-
-            var files = Directory.GetFiles(Path);
-            var directories = Directory.GetDirectories(Path);
-            return files.Length + directories.Length;
-        }
-        catch
-        {
-            return 0;
-        }
-    }
-
-    private bool HasSubfolders()
-    {
-        try
-        {
-            if (string.IsNullOrEmpty(Path) || !Directory.Exists(Path))
-                return false;
-
-            return Directory.GetDirectories(Path).Length > 0;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     private bool IsRootDirectory(string path)
     {
         if (string.IsNullOrEmpty(path))
