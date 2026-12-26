@@ -108,6 +108,8 @@ public partial class FolderPaneView : UserControl
     private readonly ListBox _icons;
     private readonly Border _activeIndicator;
     private readonly Border _paneBorder;
+    private readonly StackPanel _busyOverlay;
+    private readonly DispatcherTimer _busyDelay = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly Dictionary<ContextMenu, Action> _menuRefreshers = new();
     private Control? _dropTarget;
     private DragVolumeCache _dragVolumes = new(new VolumeLocator());
@@ -137,6 +139,12 @@ public partial class FolderPaneView : UserControl
         _icons = this.FindControl<ListBox>("Icons")!;
         _activeIndicator = this.FindControl<Border>("ActiveIndicator")!;
         _paneBorder = this.FindControl<Border>("PaneBorder")!;
+        _busyOverlay = this.FindControl<StackPanel>("BusyOverlay")!;
+        _busyDelay.Tick += (_, _) =>
+        {
+            _busyDelay.Stop();
+            _busyOverlay.IsVisible = _browser?.ShowBusyMessage == true;
+        };
         _details.Columns[0].CustomSortComparer = _nameComparer;
         _details.SelectionChanged += (_, _) => SelectionChanged(_details);
         _list.SelectionChanged += (_, _) => SelectionChanged(_list);
@@ -322,6 +330,9 @@ public partial class FolderPaneView : UserControl
         _selectionSource = browser?.SelectedItems;
         if (_browser is not null) _browser.PropertyChanged += BrowserPropertyChanged;
         if (_selectionSource is not null) _selectionSource.CollectionChanged += BrowserSelectionChanged;
+        _busyDelay.Stop();
+        _busyOverlay.IsVisible = false;
+        UpdateBusyOverlay();
         ReplaceItemsSource();
         _menuRefreshers.Clear();
         foreach (var host in new Control[] { _details, _list, _icons })
@@ -331,6 +342,7 @@ public partial class FolderPaneView : UserControl
     private void BrowserPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(FileBrowserViewModel.Files)) ReplaceItemsSource();
+        if (e.PropertyName == nameof(FileBrowserViewModel.ShowBusyMessage)) Dispatcher.UIThread.Post(UpdateBusyOverlay);
         if (e.PropertyName == nameof(FileBrowserViewModel.SelectedItems))
         {
             if (_selectionSource is not null) _selectionSource.CollectionChanged -= BrowserSelectionChanged;
@@ -338,6 +350,16 @@ public partial class FolderPaneView : UserControl
             if (_selectionSource is not null) _selectionSource.CollectionChanged += BrowserSelectionChanged;
             SyncFromBrowser();
         }
+    }
+
+    private void UpdateBusyOverlay()
+    {
+        if (_browser?.ShowBusyMessage != true)
+        {
+            _busyDelay.Stop();
+            _busyOverlay.IsVisible = false;
+        }
+        else if (!_busyOverlay.IsVisible && !_busyDelay.IsEnabled) _busyDelay.Start();
     }
 
     private void ReplaceItemsSource()

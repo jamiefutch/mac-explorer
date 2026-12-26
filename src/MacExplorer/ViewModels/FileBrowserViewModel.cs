@@ -104,6 +104,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             ? "No matching items. Try another search."
             : "This folder is empty.";
     public string BusyMessage => IsSearching ? "Searching this folder…" : "Loading folder…";
+    public bool ShowBusyMessage => IsSearching || (IsWorking && !HasRunningOperation);
     public bool IsBusy => IsWorking || IsSearching;
     public bool HasRunningOperation
     {
@@ -111,7 +112,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         private set
         {
             if (value) _operationFailed = false;
-            SetProperty(ref field, value);
+            if (SetProperty(ref field, value)) OnPropertyChanged(nameof(ShowBusyMessage));
         }
     }
     public bool IsCopying => HasRunningOperation && _copying;
@@ -251,7 +252,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     {
         foreach (var property in new[] { nameof(IsBusy), nameof(CanGoBack), nameof(CanGoForward), nameof(CanGoUp),
             nameof(CanOperateOnSelection), nameof(CanRename), nameof(CanPaste), nameof(CanCancelSearch), nameof(CanUndo),
-            nameof(CanRedo), nameof(ShowEmptyState), nameof(EmptyStateMessage), nameof(BusyMessage), nameof(CanCancelOperation) })
+            nameof(CanRedo), nameof(ShowEmptyState), nameof(EmptyStateMessage), nameof(BusyMessage), nameof(ShowBusyMessage), nameof(CanCancelOperation) })
             OnPropertyChanged(property);
         NavigateToCommand.NotifyCanExecuteChanged();
         GoBackCommand.NotifyCanExecuteChanged();
