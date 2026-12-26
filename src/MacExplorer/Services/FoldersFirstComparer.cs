@@ -26,6 +26,7 @@ public sealed class FoldersFirstComparer(string column, bool descending) : IComp
         ExplorerColumnCatalog.DateCreated => left.DateCreated.CompareTo(right.DateCreated),
         ExplorerColumnCatalog.DateAccessed => left.DateAccessed.CompareTo(right.DateAccessed),
         ExplorerColumnCatalog.Path => NaturalOrder.Instance.Compare(left.Path, right.Path),
+        ExplorerColumnCatalog.Location => NaturalOrder.Instance.Compare(left.Location, right.Location),
         ExplorerColumnCatalog.Extension => CompareText(left.Extension, right.Extension),
         ExplorerColumnCatalog.Attributes => left.Attributes.CompareTo(right.Attributes),
         _ => NaturalOrder.Instance.Compare(left.Name, right.Name)

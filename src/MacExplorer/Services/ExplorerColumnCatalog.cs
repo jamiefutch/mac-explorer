@@ -16,6 +16,8 @@ public static class ExplorerColumnCatalog
     public const string Path = "Path";
     public const string Extension = "Extension";
     public const string Attributes = "Attributes";
+    /// <summary>Shown only with search results, so it cannot be chosen or saved.</summary>
+    public const string Location = "Location";
 
     public static IReadOnlyList<(string Id, string Header)> All { get; } = new[]
     {

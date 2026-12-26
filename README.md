@@ -89,6 +89,7 @@ This list describes the source code on this branch. The [release notes](https://
   - `size:>10mb` or `size:<500kb`
   - `modified:today`, `week`, `month` or `year`, or a date: `modified:2026-01-31`, `modified:>2026-01-31`, `modified:<2026-01-31`
   - `content:"some text"` looks inside text files up to 64 MB.
+  - Details shows a **Location** column with the results: the folder of each item, relative to the searched folder. List and Icons show the full path in the tooltip. **Show in Enclosing Folder** in the context menu opens the folder and selects the item.
   - **Save** keeps a search in Quick Access. Right-click it there to remove it.
 - **Folder Filter**: `⌘F` narrows the current folder as you type, without searching subfolders. On macOS, `tag:red` filters by Finder tag.
 - **Preview Pane**: Shows text files (the first 256 KB), common image formats, and basic details of the selected item.

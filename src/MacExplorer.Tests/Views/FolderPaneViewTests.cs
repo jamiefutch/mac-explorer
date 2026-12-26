@@ -248,7 +248,7 @@ public class FolderPaneViewTests
             window.UpdateLayout();
             Dispatcher.UIThread.RunJobs();
             var details = pane.FindControl<DataGrid>("Details")!;
-            Assert.Equal(new[] { "Name", "Date modified", "Type", "Size", "Date created", "Date accessed", "Path", "Extension", "Attributes" },
+            Assert.Equal(new[] { "Name", "Location", "Date modified", "Type", "Size", "Date created", "Date accessed", "Path", "Extension", "Attributes" },
                 details.Columns.Select(c => c.Header?.ToString()));
             Assert.Equal(new[] { "Name", "Date modified", "Type", "Size" },
                 details.Columns.Where(c => c.IsVisible).Select(c => c.Header?.ToString()));

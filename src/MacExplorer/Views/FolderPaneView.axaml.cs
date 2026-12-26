@@ -226,14 +226,23 @@ public partial class FolderPaneView : UserControl
         return true;
     }
 
+    private HashSet<string> _visibleColumns = new(ExplorerColumnCatalog.Defaults, StringComparer.Ordinal);
+
     public void ApplyVisibleColumns(IEnumerable<string> visibleColumns)
     {
-        var visible = new HashSet<string>(visibleColumns, StringComparer.Ordinal);
+        _visibleColumns = new HashSet<string>(visibleColumns, StringComparer.Ordinal);
+        UpdateColumnVisibility();
+    }
+
+    private void UpdateColumnVisibility()
+    {
         foreach (var column in _details.Columns)
-        {
-            var id = ExplorerColumnCatalog.All.FirstOrDefault(candidate => candidate.Header == column.Header.ToString()).Id;
-            column.IsVisible = id is not null && (id == ExplorerColumnCatalog.Name || visible.Contains(id));
-        }
+            column.IsVisible = column.SortMemberPath switch
+            {
+                ExplorerColumnCatalog.Name => true,
+                ExplorerColumnCatalog.Location => _browser?.IsShowingSearchResults == true,
+                var id => _visibleColumns.Contains(id)
+            };
     }
 
     private void OnDetailsDoubleTapped(object? sender, RoutedEventArgs e)
@@ -262,7 +271,7 @@ public partial class FolderPaneView : UserControl
         var fontFamily = header.FontFamily;
         var measure = new TextBlock { FontFamily = fontFamily, FontSize = fontSize };
         var widest = MeasureText(measure, column.Header?.ToString() ?? string.Empty);
-        var id = ExplorerColumnCatalog.All.FirstOrDefault(candidate => candidate.Header == column.Header?.ToString()).Id;
+        var id = column.SortMemberPath;
         if (id is null) return Math.Max(column.MinWidth, widest + 24);
 
         if (_details.ItemsSource is IEnumerable listedItems)
@@ -277,6 +286,7 @@ public partial class FolderPaneView : UserControl
                 ExplorerColumnCatalog.DateCreated => item.DateCreated.ToString("g"),
                 ExplorerColumnCatalog.DateAccessed => item.DateAccessed.ToString("g"),
                 ExplorerColumnCatalog.Path => item.Path,
+                ExplorerColumnCatalog.Location => item.Location,
                 ExplorerColumnCatalog.Extension => item.Extension,
                 ExplorerColumnCatalog.Attributes => item.Attributes.ToString(),
                 _ => string.Empty
@@ -328,10 +338,13 @@ public partial class FolderPaneView : UserControl
     {
         if (ReferenceEquals(browser, _browser)) return;
         if (_browser is not null) _browser.PropertyChanged -= BrowserPropertyChanged;
+        if (_browser is not null) _browser.ItemRevealed -= OnItemRevealed;
         if (_selectionSource is not null) _selectionSource.CollectionChanged -= BrowserSelectionChanged;
         _browser = browser;
         _selectionSource = browser?.SelectedItems;
         if (_browser is not null) _browser.PropertyChanged += BrowserPropertyChanged;
+        if (_browser is not null) _browser.ItemRevealed += OnItemRevealed;
+        UpdateColumnVisibility();
         if (_selectionSource is not null) _selectionSource.CollectionChanged += BrowserSelectionChanged;
         _busyDelay.Stop();
         _busyOverlay.IsVisible = false;
@@ -345,6 +358,7 @@ public partial class FolderPaneView : UserControl
     private void BrowserPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(FileBrowserViewModel.CurrentPath)) _typeAhead.Clear();
+        if (e.PropertyName == nameof(FileBrowserViewModel.IsShowingSearchResults)) UpdateColumnVisibility();
         if (e.PropertyName == nameof(FileBrowserViewModel.Files)) ReplaceItemsSource();
         if (e.PropertyName == nameof(FileBrowserViewModel.ShowBusyMessage)) Dispatcher.UIThread.Post(UpdateBusyOverlay);
         if (e.PropertyName == nameof(FileBrowserViewModel.SelectedItems))
@@ -355,6 +369,15 @@ public partial class FolderPaneView : UserControl
             SyncFromBrowser();
         }
     }
+
+    private void OnItemRevealed(object? sender, FileSystemObject item) => Dispatcher.UIThread.Post(() =>
+    {
+        SyncFromBrowser();
+        if (_browser?.Files.Contains(item) != true) return;
+        _anchorIndex = _targetIndex = GetDisplayItems().IndexOf(item);
+        ScrollItemIntoView(item);
+        VisibleView.Focus();
+    });
 
     private void UpdateBusyOverlay()
     {
@@ -1016,6 +1039,10 @@ public partial class FolderPaneView : UserControl
             ArchiveExtractRequested?.Invoke(this, EventArgs.Empty)), IsArchive);
         AddWhen(ActionItem(browser, "Create Archive…", null, "IconFile", "CanOperateOnSelection", () =>
             ArchiveCreateRequested?.Invoke(this, EventArgs.Empty)), HasSelection);
+        AddWhen(ActionItem(browser, "Show in Enclosing Folder", null, "IconFolder", "CanRename", async () =>
+        {
+            if (browser.SelectedFile is { } result) await browser.ShowInEnclosingFolderAsync(result.Path);
+        }), () => browser is { IsShowingSearchResults: true, SelectedFile: not null });
         AddForSelection(Requested(ExternalAppService.Platform switch
         {
             HostPlatform.MacOS => "Reveal in Finder", HostPlatform.Windows => "Show in File Explorer", _ => "Open Containing Folder"

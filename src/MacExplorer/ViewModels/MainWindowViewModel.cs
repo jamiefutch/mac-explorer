@@ -592,6 +592,7 @@ public partial class MainWindowViewModel : ViewModelBase
                 UpdateCommands();
             if (args.PropertyName == nameof(FileBrowserViewModel.CurrentPath)) _locations.AddRecentFolder(browser.CurrentPath);
             if (args.PropertyName is nameof(FileBrowserViewModel.SortColumn) or nameof(FileBrowserViewModel.SortDescending)
+                && browser.SortColumn != ExplorerColumnCatalog.Location
                 && (_locations.SortColumn, _locations.SortDescending) != (browser.SortColumn, browser.SortDescending))
             {
                 (_locations.SortColumn, _locations.SortDescending) = (browser.SortColumn, browser.SortDescending);
