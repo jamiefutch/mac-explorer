@@ -80,7 +80,7 @@ public class ArchiveServiceTests
     }
 
     [Fact]
-    public async Task CreateDeleteAndUpdateBuildMutationArguments()
+    public async Task CreateAddAndDeleteBuildMutationArguments()
     {
         using var directory = new TemporaryDirectory();
         var archive = directory.File("fixture.7z");
@@ -95,13 +95,41 @@ public class ArchiveServiceTests
         await service.AddAsync(archive, new[] { source }, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal("a", runner.Arguments![0]);
 
-        await service.UpdateAsync(archive, new[] { source }, cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal("u", runner.Arguments![0]);
-
         File.WriteAllBytes(archive, new byte[] { 1 });
         await service.DeleteAsync(archive, new[] { "folder/report.txt" }, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal("d", runner.Arguments![0]);
         Assert.Contains("folder/report.txt", runner.Arguments!);
+    }
+
+    [Theory]
+    [InlineData("a.7z", true, true)]
+    [InlineData("a.ZIP", true, true)]
+    [InlineData("a.rar", true, false)]
+    [InlineData("a.tar", true, false)]
+    [InlineData("a.tar.gz", true, false)]
+    [InlineData("a.tgz", true, false)]
+    [InlineData("a.txt", false, false)]
+    public async Task OnlyFormatsThatCanBeWrittenAreEdited(string name, bool supported, bool editable)
+    {
+        Assert.Equal(supported, ArchiveFormats.IsSupported(name));
+        Assert.Equal(editable, ArchiveFormats.CanEdit(name));
+        using var directory = new TemporaryDirectory();
+        var archive = directory.File(name);
+        File.WriteAllBytes(archive, new byte[] { 1 });
+        var runner = new RecordingRunner();
+        var service = CreateService(directory, runner);
+        Task Add() => service.AddAsync(archive, new[] { archive }, cancellationToken: TestContext.Current.CancellationToken);
+        Task Delete() => service.DeleteAsync(archive, new[] { "x" }, cancellationToken: TestContext.Current.CancellationToken);
+
+        if (editable)
+        {
+            await Add();
+            await Delete();
+            return;
+        }
+        await Assert.ThrowsAsync<NotSupportedException>(Add);
+        await Assert.ThrowsAsync<NotSupportedException>(Delete);
+        Assert.Null(runner.Arguments);
     }
 
     [Fact]

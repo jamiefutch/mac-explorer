@@ -35,8 +35,6 @@ public interface IArchiveService
         IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default);
     Task DeleteAsync(string archivePath, IReadOnlyList<string> entryPaths,
         IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default);
-    Task UpdateAsync(string archivePath, IReadOnlyList<string> sourcePaths,
-        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default);
     Task<ArchiveInstallResult> InstallAsync(IProgress<string>? progress = null, CancellationToken cancellationToken = default);
 }
 

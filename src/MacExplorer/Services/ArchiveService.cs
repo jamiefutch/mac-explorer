@@ -87,20 +87,20 @@ public sealed class ArchiveService : IArchiveService
 
     public Task CreateAsync(string archivePath, IReadOnlyList<string> sourcePaths, ArchiveFormat format,
         IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default) =>
-        AddCoreAsync(archivePath, sourcePaths, format, "a", progress, cancellationToken);
+        AddCoreAsync(archivePath, sourcePaths, format, progress, cancellationToken);
 
     public Task AddAsync(string archivePath, IReadOnlyList<string> sourcePaths,
-        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default) =>
-        AddCoreAsync(archivePath, sourcePaths, null, "a", progress, cancellationToken);
-
-    public Task UpdateAsync(string archivePath, IReadOnlyList<string> sourcePaths,
-        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default) =>
-        AddCoreAsync(archivePath, sourcePaths, null, "u", progress, cancellationToken);
+        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default)
+    {
+        RequireEditable(archivePath);
+        return AddCoreAsync(archivePath, sourcePaths, null, progress, cancellationToken);
+    }
 
     public async Task DeleteAsync(string archivePath, IReadOnlyList<string> entryPaths,
         IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         RequireAvailable();
+        RequireEditable(archivePath);
         var fullArchive = PathSafety.FullPath(archivePath);
         RequireExistingFile(fullArchive);
         ValidateEntryPaths(entryPaths);
@@ -113,7 +113,7 @@ public sealed class ArchiveService : IArchiveService
     }
 
     private async Task AddCoreAsync(string archivePath, IReadOnlyList<string> sourcePaths, ArchiveFormat? format,
-        string operation, IProgress<ArchiveProgress>? progress, CancellationToken cancellationToken)
+        IProgress<ArchiveProgress>? progress, CancellationToken cancellationToken)
     {
         RequireAvailable();
         if (sourcePaths.Count == 0) throw new ArgumentException("Select at least one file or folder.", nameof(sourcePaths));
@@ -129,12 +129,12 @@ public sealed class ArchiveService : IArchiveService
             _ => fullArchive
         };
 
-        var arguments = new List<string> { operation, "-y", $"-t{(target.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? "zip" : "7z")}", "--", target };
+        var arguments = new List<string> { "a", "-y", $"-t{(target.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? "zip" : "7z")}", "--", target };
         arguments.AddRange(sourcePaths.Select(PathSafety.FullPath));
 
-        progress?.Report(new ArchiveProgress(0, sourcePaths.Count, operation == "u" ? "Updating archive…" : "Creating archive…"));
+        progress?.Report(new ArchiveProgress(0, sourcePaths.Count, format is null ? "Updating archive…" : "Creating archive…"));
         var result = await _runner.RunAsync(ExecutablePath!, arguments, null, cancellationToken);
-        ThrowForFailure(operation == "u" ? "Could not update archive" : "Could not create archive", result);
+        ThrowForFailure(format is null ? "Could not update archive" : "Could not create archive", result);
         progress?.Report(new ArchiveProgress(sourcePaths.Count, sourcePaths.Count, "Archive updated"));
     }
 
@@ -166,6 +166,11 @@ public sealed class ArchiveService : IArchiveService
     {
         if (!IsAvailable)
             throw new InvalidOperationException(DetectionMessage ?? "7-Zip is not available.");
+    }
+
+    private static void RequireEditable(string path)
+    {
+        if (!ArchiveFormats.CanEdit(path)) throw new NotSupportedException("Only .7z and .zip archives can be changed.");
     }
 
     private static void RequireExistingFile(string path)

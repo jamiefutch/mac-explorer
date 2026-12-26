@@ -1133,16 +1133,7 @@ public partial class MainWindowViewModel : ViewModelBase
         }), [.. sources, options.ArchivePath]);
     }
 
-    public static bool IsSupportedArchive(string path)
-    {
-        var lower = path.ToLowerInvariant();
-        return lower.EndsWith(".7z", StringComparison.Ordinal)
-            || lower.EndsWith(".zip", StringComparison.Ordinal)
-            || lower.EndsWith(".rar", StringComparison.Ordinal)
-            || lower.EndsWith(".tar", StringComparison.Ordinal)
-            || lower.EndsWith(".tar.gz", StringComparison.Ordinal)
-            || lower.EndsWith(".tgz", StringComparison.Ordinal);
-    }
+    public static bool IsSupportedArchive(string path) => ArchiveFormats.IsSupported(path);
 
     [RelayCommand(CanExecute = nameof(CanNewFolder))]
     private async Task NewFolderAsync()
