@@ -15,7 +15,7 @@ using MacExplorer.Services;
 
 namespace MacExplorer.Dialogs;
 
-public sealed class ExplorerDialogService : IExplorerDialogService
+public sealed partial class ExplorerDialogService : IExplorerDialogService
 {
     private readonly Window _owner;
     private Action? _cancelOperations;
@@ -491,61 +491,6 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         // Cancelling the operation elsewhere, or closing the window, cancels rather than guessing.
         using var registration = cancellationToken.Register(() => Dispatcher.UIThread.Post(() => dialog.Close()));
         return await dialog.ShowDialog<PasteConflictAction?>(_owner) ?? PasteConflictAction.Cancel;
-    }
-
-    public async Task ShowPropertiesAsync(string path)
-    {
-        var fullPath = Path.GetFullPath(path);
-        FileSystemInfo item = Directory.Exists(fullPath)
-            ? new DirectoryInfo(fullPath)
-            : new FileInfo(fullPath);
-        item.Refresh();
-        if (!item.Exists) throw new FileNotFoundException("The selected item no longer exists.", fullPath);
-
-        var rows = new List<(string Label, string Value)>
-        {
-            ("Name", item.Name),
-            ("Type", item is DirectoryInfo folder ? MacPackages.IsPackage(folder) ? DirectoryItem.PackageType(folder.Extension) : "Folder" : string.IsNullOrEmpty(item.Extension) ? "File" : $"{item.Extension.TrimStart('.').ToUpperInvariant()} file"),
-            ("Location", Path.GetDirectoryName(fullPath) ?? Path.GetPathRoot(fullPath) ?? fullPath),
-            ("Size", item is FileInfo file ? FormatSize(file.Length) : "Not calculated for folders"),
-            ("Created", item.CreationTime.ToString("g")),
-            ("Modified", item.LastWriteTime.ToString("g")),
-            ("Accessed", item.LastAccessTime.ToString("g")),
-            ("Attributes", item.Attributes.ToString())
-        };
-        var dialog = Create("Properties");
-        dialog.Width = 560;
-        var fields = new Grid { ColumnDefinitions = new ColumnDefinitions("110,*"), RowSpacing = 8, ColumnSpacing = 12 };
-        var header = new SelectableTextBlock { Text = fullPath, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Opacity = 0.75 };
-        var texts = new List<SelectableTextBlock[]> { new[] { header } };
-        for (var index = 0; index < rows.Count; index++)
-        {
-            fields.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-            var label = new SelectableTextBlock { Text = rows[index].Label, FontWeight = Avalonia.Media.FontWeight.SemiBold };
-            Grid.SetColumn(label, 0);
-            Grid.SetRow(label, index);
-            fields.Children.Add(label);
-            var value = new SelectableTextBlock { Text = rows[index].Value, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
-            Grid.SetColumn(value, 1);
-            Grid.SetRow(value, index);
-            fields.Children.Add(value);
-            texts.Add(new[] { label, value });
-        }
-        TextSelectionGroup.Attach(dialog, texts.ToArray());
-
-        var close = new Button { Content = "Close", IsDefault = true, IsCancel = true, MinWidth = 88 };
-        close.Click += (_, _) => dialog.Close();
-        dialog.Content = new StackPanel
-        {
-            Margin = new Thickness(20), Spacing = 16,
-            Children =
-            {
-                header,
-                fields,
-                new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { close } }
-            }
-        };
-        await dialog.ShowDialog(_owner);
     }
 
     private static string FormatSize(long size) => size switch

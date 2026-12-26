@@ -25,7 +25,7 @@ public class FolderInsightTests
         File.WriteAllBytes(Path.Combine(root, "small"), new byte[20]);
         Directory.CreateSymbolicLink(Path.Combine(root, "link"), outside);
         Directory.CreateSymbolicLink(Path.Combine(deep, "loop"), root);
-        Assert.Equal(new FolderSize(320, 0), await FolderSizeService.MeasureAsync(root, token));
+        Assert.Equal(new FolderSize(320, 0, 4), await FolderSizeService.MeasureAsync(root, token));
         var usage = await FolderSizeService.MeasureChildrenAsync(root, null, token);
         Assert.Equal(new[] { ("deep", 300L), ("small", 20L) }, usage.Entries.Select(entry => (entry.Name, entry.Bytes)));
         Assert.Equal(320, usage.TotalBytes);
