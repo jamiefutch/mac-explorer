@@ -106,7 +106,13 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             ? "No matching items. Try another search."
             : "This folder is empty.";
     public string BusyMessage => IsSearching ? "Searching this folder…" : "Loading folder…";
-    public bool ShowBusyMessage => IsSearching || (IsWorking && !HasRunningOperation);
+    public bool ShowBusyMessage => (IsSearching && !HasPartialResults) || (IsWorking && !HasRunningOperation);
+    /// <summary>The running search has already shown matches.</summary>
+    public bool HasPartialResults
+    {
+        get;
+        private set { if (SetProperty(ref field, value)) OnPropertyChanged(nameof(ShowBusyMessage)); }
+    }
     public bool IsBusy => IsWorking || IsSearching;
     public bool HasRunningOperation
     {
@@ -585,7 +591,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     internal void ReleaseVolume(string root)
     {
         _releasedVolumes.Add(root);
-        if (IsSearching && Overlaps([CurrentPath], root)) CancelSearch();
+        if (IsSearching && Overlaps([CurrentPath], root)) ClearSearch();
         if (IsShowingReleasedVolume) _annotationCts?.Cancel();
         UpdateWatcher();
     }
@@ -1080,6 +1086,16 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     [RelayCommand(CanExecute = nameof(CanCancelSearch))]
     private void CancelSearch()
     {
+        if (!IsSearching || !HasPartialResults) { ClearSearch(); return; }
+        StopSearch();
+        _searchService.ClearCache(CurrentPath);
+        _ = AnnotateAsync();
+        RunInBackground(UpdateClipboardAsync, "Clipboard refresh");
+        StatusMessage = $"Search stopped. {_unfiltered.Count} found so far; the results are incomplete.";
+        NotifyAvailability();
+    }
+    private void ClearSearch()
+    {
         StopSearch();
         _searchService.ClearCache(CurrentPath);
         SetQuerySilently(string.Empty);
@@ -1100,6 +1116,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         _searchCts?.Cancel();
         _searchCts?.Dispose();
         _searchCts = null;
+        HasPartialResults = false;
         IsSearching = false;
     }
     private void SetQuerySilently(string query)
@@ -1135,17 +1152,45 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         const string searching = "Searching…";
         var followsOperation = HasRunningOperation;
         StatusMessage = searching;
-        bool MayReport() => !followsOperation || StatusMessage.Length == 0 || StatusMessage == searching;
+        bool MayReport() => !followsOperation || StatusMessage.Length == 0 || StatusMessage.StartsWith(searching, StringComparison.Ordinal);
+        var shown = new List<FileSystemObject>();
+        var finished = false;
+        void Show(IReadOnlyList<object> batch)
+        {
+            if (finished || generation != _searchGeneration || !IsSearching || !PathSafety.Comparer.Equals(path, CurrentPath) || query != SearchQuery) return;
+            var first = shown.Count == 0;
+            var items = batch.OfType<FileSystemObject>().ToList();
+            foreach (var item in items) item.Location = RelativeLocation(path, item.Path);
+            shown.AddRange(items);
+            if (first)
+            {
+                IsShowingSearchResults = true;
+                HasPartialResults = true;
+                ReplaceFiles(shown);
+            }
+            else foreach (var item in items.Where(IsShown)) Files.Add(item);
+            if (MayReport()) StatusMessage = $"{searching} {shown.Count} found";
+        }
+        var progress = Avalonia.Application.Current is null ? null : new SearchBatches(batch => Dispatcher.UIThread.Post(() => Show(batch)));
         try
         {
             if (debounce) await Task.Delay(300, token);
-            var results = await _searchService.SearchAsync(query, path, token);
+            var results = await _searchService.SearchAsync(query, path, token, progress);
             token.ThrowIfCancellationRequested();
             if (generation != _searchGeneration || !PathSafety.Comparer.Equals(path, CurrentPath) || query != SearchQuery) return;
             var items = results.OfType<FileSystemObject>().ToList();
-            foreach (var item in items) item.Location = RelativeLocation(path, item.Path);
-            IsShowingSearchResults = true;
-            await ReplaceFilesBatchedAsync(items, null, token);
+            if (shown.Count > 0)
+            {
+                Show(items.GetRange(shown.Count, items.Count - shown.Count));
+                RunInBackground(UpdateClipboardAsync, "Clipboard refresh");
+            }
+            else
+            {
+                foreach (var item in items) item.Location = RelativeLocation(path, item.Path);
+                IsShowingSearchResults = true;
+                await ReplaceFilesBatchedAsync(items, null, token);
+            }
+            finished = true;
             _ = AnnotateAsync();
             var warnings = (results as SearchResults)?.Warnings.Count ?? 0;
             if (MayReport()) StatusMessage = $"Found {Files.Count} items" + (warnings > 0 ? $"; {warnings} folders could not be read. {(results as SearchResults)!.Warnings[0]}" : "");
@@ -1158,10 +1203,15 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         }
         finally
         {
-            if (generation == _searchGeneration) { IsSearching = false; _searchCts = null; }
+            if (generation == _searchGeneration) { IsSearching = false; HasPartialResults = false; _searchCts = null; }
             cts.Dispose();
         }
     }
+    private sealed class SearchBatches(Action<IReadOnlyList<object>> show) : IProgress<IReadOnlyList<object>>
+    {
+        public void Report(IReadOnlyList<object> value) => show(value);
+    }
+
     private static string RelativeLocation(string root, string path) =>
         Path.GetDirectoryName(path) is { } folder && Path.GetRelativePath(root, folder) is var relative && relative != "." ? relative : string.Empty;
 

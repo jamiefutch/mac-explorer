@@ -36,7 +36,7 @@ public class BusyOverlayTests
         var load = new TaskCompletionSource<IEnumerable<object>>();
         var search = new TaskCompletionSource<IEnumerable<object>>();
         f.FileSystem.Setup(x => x.GetFileSystemObjectsAsync(f.Root, It.IsAny<CancellationToken>())).Returns(load.Task);
-        f.Search.Setup(x => x.SearchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(search.Task);
+        f.Search.Setup(x => x.SearchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<IReadOnlyList<object>>?>())).Returns(search.Task);
         var browser = f.Browser();
         var pane = new FolderPaneView { DataContext = browser };
         var window = new Window { Width = 900, Height = 500, Content = pane };

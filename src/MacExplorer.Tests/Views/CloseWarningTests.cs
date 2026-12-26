@@ -162,7 +162,7 @@ public class CloseWarningTests
         var browser = setup.ViewModel.LeftBrowser;
         if (searching)
         {
-            setup.Fixture.Search.Setup(x => x.SearchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            setup.Fixture.Search.Setup(x => x.SearchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<IReadOnlyList<object>>?>()))
                 .Returns(pending.Task);
             browser.SearchQuery = "report";
         }
@@ -650,7 +650,7 @@ public class CloseWarningTests
         await delete;
         await WaitAsync(() => !browser.IsBusy);
         await SettleAsync();
-        setup.Fixture.Search.Verify(x => x.SearchAsync("report", It.IsAny<string>(), It.IsAny<CancellationToken>()));
+        setup.Fixture.Search.Verify(x => x.SearchAsync("report", It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<IReadOnlyList<object>>?>()));
         Assert.Equal("Moved 1 item(s) to Trash", browser.StatusMessage);
     }
 
@@ -662,7 +662,7 @@ public class CloseWarningTests
         using var setup = await Setup.CreateAsync();
         var browser = setup.ViewModel.LeftBrowser;
         var results = new TaskCompletionSource<IEnumerable<object>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        setup.Fixture.Search.Setup(x => x.SearchAsync("report", It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(results.Task);
+        setup.Fixture.Search.Setup(x => x.SearchAsync("report", It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<IReadOnlyList<object>>?>())).Returns(results.Task);
         browser.SearchQuery = "report";
         await WaitAsync(() => setup.Fixture.Search.Invocations.Any(call => call.Method.Name == "SearchAsync"));
         browser.StatusMessage = string.Empty;
@@ -686,7 +686,7 @@ public class CloseWarningTests
         var release = await setup.StartAsync(operation);
         var started = false;
         var results = new TaskCompletionSource<IEnumerable<object>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        setup.Fixture.Search.Setup(x => x.SearchAsync("report", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+        setup.Fixture.Search.Setup(x => x.SearchAsync("report", It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<IReadOnlyList<object>>?>()))
             .Returns(() => { started = true; return results.Task; });
         browser.SearchQuery = "report";
         Assert.False(browser.IsSearching);
@@ -1046,8 +1046,8 @@ public class CloseWarningTests
         public Func<CancellationToken> HoldSearch(FileBrowserViewModel browser)
         {
             var latest = CancellationToken.None;
-            Fixture.Search.Setup(x => x.SearchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .Returns((string _, string _, CancellationToken token) =>
+            Fixture.Search.Setup(x => x.SearchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<IReadOnlyList<object>>?>()))
+                .Returns((string _, string _, CancellationToken token, IProgress<IReadOnlyList<object>>? found) =>
                 {
                     latest = token;
                     return new TaskCompletionSource<IEnumerable<object>>().Task.WaitAsync(token);

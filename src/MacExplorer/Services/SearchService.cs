@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.ExceptionServices;
@@ -25,6 +26,7 @@ public class SearchService : ISearchService
     public const int MaxResults = 10_000;
     public const int MaxIndexEntries = 4_000_000;
     private const int MaxCachedRoots = 4;
+    private static readonly TimeSpan ReportInterval = TimeSpan.FromMilliseconds(100);
     private static readonly TimeSpan IndexLifetime = TimeSpan.FromSeconds(15);
     private readonly IFileSystemService _fileSystemService;
     private readonly object _gate = new();
@@ -35,13 +37,15 @@ public class SearchService : ISearchService
         _fileSystemService = fileSystemService;
     }
 
-    public Task<IEnumerable<object>> SearchAsync(string query, string searchPath, CancellationToken cancellationToken = default)
+    public Task<IEnumerable<object>> SearchAsync(string query, string searchPath, CancellationToken cancellationToken = default,
+        IProgress<IReadOnlyList<object>>? found = null)
     {
         if (string.IsNullOrWhiteSpace(query)) return Task.FromResult<IEnumerable<object>>(Array.Empty<object>());
-        return Task.Run<IEnumerable<object>>(() => SearchCoreAsync(query, searchPath, cancellationToken), cancellationToken);
+        return Task.Run<IEnumerable<object>>(() => SearchCoreAsync(query, searchPath, found, cancellationToken), cancellationToken);
     }
 
-    private async Task<IEnumerable<object>> SearchCoreAsync(string query, string searchPath, CancellationToken cancellationToken)
+    private async Task<IEnumerable<object>> SearchCoreAsync(string query, string searchPath,
+        IProgress<IReadOnlyList<object>>? found, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var root = PathSafety.FullPath(searchPath);
@@ -52,6 +56,15 @@ public class SearchService : ISearchService
         var warnings = new List<string>();
         var cursor = 0;
         var truncated = false;
+        var reported = 0;
+        var sinceReport = Stopwatch.StartNew();
+        void ReportFound()
+        {
+            if (found is null || reported == results.Count || reported > 0 && sinceReport.Elapsed < ReportInterval) return;
+            found.Report(results.GetRange(reported, results.Count - reported));
+            reported = results.Count;
+            sinceReport.Restart();
+        }
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -81,6 +94,7 @@ public class SearchService : ISearchService
                 cancellationToken.ThrowIfCancellationRequested();
                 if (parsed.MatchesFile(match.Path, match.IsDirectory, cancellationToken))
                     results.Add(CreateObject(match.Path, match.IsDirectory));
+                ReportFound();
                 if (results.Count < MaxResults) continue;
                 truncated = true;
                 break;
@@ -96,6 +110,13 @@ public class SearchService : ISearchService
                 if (error is not null) ExceptionDispatchInfo.Capture(error).Throw();
                 warnings.AddRange(index.WarningsSnapshot());
                 break;
+            }
+            while (found is not null && reported < results.Count && !changed.IsCompleted)
+            {
+                var wait = ReportInterval - sinceReport.Elapsed;
+                if (wait > TimeSpan.Zero) await Task.WhenAny(changed, Task.Delay(wait, cancellationToken)).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                ReportFound();
             }
             await changed.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
