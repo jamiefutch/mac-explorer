@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Usage: ./scripts/package.sh [osx-arm64|osx-x64] [--pkg-only|--dmg-only]
+# Usage: ./scripts/package.sh [osx-arm64|osx-x64] [--pkg-only|--dmg-only] [--release]
 #
-# Set MACOS_SIGN_IDENTITY to sign with a Developer ID, and MACOS_NOTARY_PROFILE
-# to notarize as well. Without an identity the bundle gets an ad-hoc signature.
+# Signing is configured with environment variables:
+#   MACOS_SIGN_IDENTITY       Developer ID Application identity for the app and the DMG
+#   MACOS_INSTALLER_IDENTITY  Developer ID Installer identity for the PKG
+#   MACOS_NOTARY_PROFILE      notarytool keychain profile
+# Without them the bundle gets an ad-hoc signature for local use. --release
+# requires all of them and stops if anything cannot be signed or notarized.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -11,6 +15,7 @@ source "$SCRIPT_DIR/lib/macos.sh"
 
 RID=""
 FORMAT="both"
+RELEASE=false
 for arg in "$@"; do
   case "$arg" in
     osx-arm64|osx-x64)
@@ -21,8 +26,9 @@ for arg in "$@"; do
       [ "$FORMAT" = both ] || { echo "Error: Specify only one package format." >&2; exit 2; }
       FORMAT="${arg#--}"
       ;;
+    --release) RELEASE=true ;;
     --help|-h)
-      echo "Usage: $0 [osx-arm64|osx-x64] [--pkg-only|--dmg-only]"
+      echo "Usage: $0 [osx-arm64|osx-x64] [--pkg-only|--dmg-only] [--release]"
       exit 0
       ;;
     *) echo "Error: Unknown argument '$arg'." >&2; exit 2 ;;
@@ -30,9 +36,29 @@ for arg in "$@"; do
 done
 RID="${RID:-osx-arm64}"
 
+SIGN_IDENTITY="${MACOS_SIGN_IDENTITY:--}"
+INSTALLER_IDENTITY="${MACOS_INSTALLER_IDENTITY:-}"
+NOTARY_PROFILE="${MACOS_NOTARY_PROFILE:-}"
+if [ "$RELEASE" = true ]; then
+  [ "$SIGN_IDENTITY" != - ] || { echo "Error: --release needs MACOS_SIGN_IDENTITY." >&2; exit 1; }
+  [ "$FORMAT" = dmg-only ] || [ -n "$INSTALLER_IDENTITY" ] || { echo "Error: --release needs MACOS_INSTALLER_IDENTITY." >&2; exit 1; }
+  [ -n "$NOTARY_PROFILE" ] || { echo "Error: --release needs MACOS_NOTARY_PROFILE." >&2; exit 1; }
+fi
+if [ -n "$NOTARY_PROFILE" ] && [ "$SIGN_IDENTITY" = - ]; then
+  echo "Error: MACOS_NOTARY_PROFILE needs MACOS_SIGN_IDENTITY." >&2
+  exit 1
+fi
+if [ -n "$NOTARY_PROFILE" ] && [ "$FORMAT" != dmg-only ] && [ -z "$INSTALLER_IDENTITY" ]; then
+  echo "Error: Notarizing the PKG needs MACOS_INSTALLER_IDENTITY. Use --dmg-only to leave it out." >&2
+  exit 1
+fi
+
 for tool in dotnet codesign ditto; do require_tool "$tool"; done
 if [ "$FORMAT" != dmg-only ]; then require_tool pkgbuild; fi
 if [ "$FORMAT" != pkg-only ]; then require_tool create-dmg; require_tool hdiutil; fi
+if [ "$SIGN_IDENTITY" != - ]; then require_identity "$SIGN_IDENTITY"; fi
+if [ -n "$INSTALLER_IDENTITY" ]; then require_identity "$INSTALLER_IDENTITY"; fi
+if [ -n "$NOTARY_PROFILE" ]; then require_tool xcrun; fi
 APP_PROJECT="$PROJECT_ROOT/src/MacExplorer/MacExplorer.csproj"
 ASSETS="$PROJECT_ROOT/src/MacExplorer/Assets"
 [ -f "$APP_PROJECT" ] || { echo "Error: Missing project $APP_PROJECT." >&2; exit 1; }
@@ -135,9 +161,26 @@ fi
 find "$BUNDLE" \( -name .DS_Store -o -name '._*' \) -type f -delete
 bundle_version "$BUNDLE" >/dev/null
 
-if [ -n "${MACOS_SIGN_IDENTITY:-}" ] && [ "$MACOS_SIGN_IDENTITY" != "-" ]; then
-  echo "Signing with identity: $MACOS_SIGN_IDENTITY"
+notarize() {
+  echo "Notarizing $(basename "$1")..."
+  xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait
+}
+
+staple() {
+  xcrun stapler staple "$1"
+  xcrun stapler validate "$1"
+}
+
+SIGN_OPTIONS=(--force --sign "$SIGN_IDENTITY")
+if [ "$SIGN_IDENTITY" = - ]; then
+  echo "Signing (ad-hoc)..."
+  APP_SIGN_OPTIONS=("${SIGN_OPTIONS[@]}")
+else
+  echo "Signing with identity: $SIGN_IDENTITY"
+  SIGN_OPTIONS+=(--options runtime --timestamp)
   ENTITLEMENTS="$WORK_DIR/MacExplorer.entitlements"
+  # .NET compiles code at run time. Bundled libraries carry the same signature,
+  # so library validation stays on.
   cat > "$ENTITLEMENTS" <<'ENTITLEMENTS_PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -147,24 +190,20 @@ if [ -n "${MACOS_SIGN_IDENTITY:-}" ] && [ "$MACOS_SIGN_IDENTITY" != "-" ]; then
   <true/>
   <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
   <true/>
-  <key>com.apple.security.cs.disable-library-validation</key>
-  <true/>
 </dict>
 </plist>
 ENTITLEMENTS_PLIST
-  codesign --force --deep --options runtime --entitlements "$ENTITLEMENTS" --sign "$MACOS_SIGN_IDENTITY" "$BUNDLE"
-else
-  echo "Signing (ad-hoc)..."
-  codesign --force --deep --sign - "$BUNDLE"
+  APP_SIGN_OPTIONS=("${SIGN_OPTIONS[@]}" --entitlements "$ENTITLEMENTS")
 fi
+# Inner files first, then the bundle, which also signs the main executable.
+find "$MACOS_DIR" -type f ! -path "$MACOS_DIR/MacExplorer" -print0 | xargs -0 codesign "${SIGN_OPTIONS[@]}"
+codesign "${APP_SIGN_OPTIONS[@]}" "$BUNDLE"
 codesign --verify --deep --strict --verbose=2 "$BUNDLE"
 
-if [ -n "${MACOS_SIGN_IDENTITY:-}" ] && [ "$MACOS_SIGN_IDENTITY" != "-" ] && [ -n "${MACOS_NOTARY_PROFILE:-}" ]; then
-  echo "Notarizing app bundle..."
-  ditto -c -k --keepParent "$BUNDLE" "$WORK_DIR/notarize.zip"
-  xcrun notarytool submit "$WORK_DIR/notarize.zip" --keychain-profile "$MACOS_NOTARY_PROFILE" --wait
-  xcrun stapler staple "$BUNDLE"
-  xcrun stapler validate "$BUNDLE"
+if [ -n "$NOTARY_PROFILE" ]; then
+  ditto -c -k --keepParent "$BUNDLE" "$WORK_DIR/MacExplorer.zip"
+  notarize "$WORK_DIR/MacExplorer.zip"
+  staple "$BUNDLE"
 fi
 
 if [ "$FORMAT" != dmg-only ]; then
@@ -191,7 +230,10 @@ PREINSTALL
     printf '\nregister_application "${3%%/}/Applications/MacExplorer.app"\n'
   } > "$PKG_SCRIPTS/postinstall"
   chmod +x "$PKG_SCRIPTS/preinstall" "$PKG_SCRIPTS/postinstall"
+  PKG_OPTIONS=()
+  if [ -n "$INSTALLER_IDENTITY" ]; then PKG_OPTIONS=(--sign "$INSTALLER_IDENTITY" --timestamp); fi
   pkgbuild \
+    ${PKG_OPTIONS[@]+"${PKG_OPTIONS[@]}"} \
     --root "$PKG_ROOT" \
     --scripts "$PKG_SCRIPTS" \
     --identifier "$BUNDLE_ID" \
@@ -199,6 +241,11 @@ PREINSTALL
     --install-location "/" \
     "$WORK_DIR/$PKG_NAME"
   [ -s "$WORK_DIR/$PKG_NAME" ] || { echo "Error: PKG was not created." >&2; exit 1; }
+  if [ -n "$NOTARY_PROFILE" ]; then
+    notarize "$WORK_DIR/$PKG_NAME"
+    staple "$WORK_DIR/$PKG_NAME"
+    spctl -a -vv --type install "$WORK_DIR/$PKG_NAME"
+  fi
 fi
 
 if [ "$FORMAT" != pkg-only ]; then
@@ -215,6 +262,11 @@ if [ "$FORMAT" != pkg-only ]; then
     "$WORK_DIR/$DMG_NAME" \
     "$STAGING_DIR"
   [ -s "$WORK_DIR/$DMG_NAME" ] || { echo "Error: DMG was not created." >&2; exit 1; }
+  if [ "$SIGN_IDENTITY" != - ]; then codesign --force --timestamp --sign "$SIGN_IDENTITY" "$WORK_DIR/$DMG_NAME"; fi
+  if [ -n "$NOTARY_PROFILE" ]; then
+    notarize "$WORK_DIR/$DMG_NAME"
+    staple "$WORK_DIR/$DMG_NAME"
+  fi
 fi
 
 # Publish only after every requested format has been generated.
@@ -233,4 +285,5 @@ if [ "$FORMAT" != pkg-only ]; then mv "$WORK_DIR/$DMG_NAME" "$ARTIFACTS/$DMG_NAM
 echo "Packaged Mac Explorer $VERSION for $RID:"
 if [ "$FORMAT" != dmg-only ]; then echo "  PKG: $ARTIFACTS/$PKG_NAME"; fi
 if [ "$FORMAT" != pkg-only ]; then echo "  DMG: $ARTIFACTS/$DMG_NAME"; fi
+if [ -z "$NOTARY_PROFILE" ]; then echo "These files are not notarized. Do not publish them as a signed release."; fi
 echo "Install with: ./scripts/install.sh $RID --reuse"

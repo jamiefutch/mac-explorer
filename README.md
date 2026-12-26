@@ -121,7 +121,7 @@ The test project includes filesystem and headless UI coverage. Native macOS inte
 - On macOS, the sidebar lists browsable volumes mounted directly in `/Volumes`; on Linux, mounts under `/media` and `/run/media`; on Windows, ready drives other than the system drive.
 - Ejecting is never forced and is refused while Mac Explorer is still changing files on the drive. On macOS it ejects every volume on that disk; internal drives are refused, and network shares are unmounted instead. Free space for macOS network shares is the last value macOS recorded, so it can be out of date. On Linux, the drive is unmounted with `umount`, which may need permission. Drives cannot be ejected on Windows.
 - Search is scoped to the active folder, not Spotlight/global indexed search.
-- Drag-and-drop (internal moves/copies plus external file drops) and live filesystem watching are implemented; non-iCloud cloud-provider integration, and performance/accessibility guarantees are not completed features. Signed/notarized packaging is scripted but requires a Developer ID identity and notary profile (see Packaging).
+- Drag-and-drop (internal moves/copies plus external file drops) and live filesystem watching are implemented; non-iCloud cloud-provider integration, and performance/accessibility guarantees are not completed features. Signed and notarized packaging is scripted but needs Developer ID certificates (see Packaging).
 
 ## Build and test
 
@@ -195,17 +195,24 @@ The [install script](scripts/install.sh):
 
 ### Signing and notarization
 
-For distribution outside the App Store, export a Developer ID Application identity and a `notarytool` keychain profile, then run:
+Packages for other people need an Apple Developer Program membership, a **Developer ID Application** certificate for the app and the disk image, and a **Developer ID Installer** certificate for the `.pkg`. Install both certificates in the login keychain, then store the notary credentials once. The command asks for an app-specific password:
 
 ```bash
-xcrun notarytool store-credentials "macexplorer-notary" \
-  --apple-id "<apple-id>" --team-id "<team-id>" --password "<app-specific-password>"
-MACOS_SIGN_IDENTITY="Developer ID Application: <Name> (<TEAMID>)" \
-MACOS_NOTARY_PROFILE="macexplorer-notary" \
-  ./scripts/package.sh osx-arm64
+xcrun notarytool store-credentials "macexplorer-notary" --apple-id "<apple-id>" --team-id "<team-id>"
 ```
 
-The script signs the app with the hardened runtime, submits a zip to Apple's notary service, staples the ticket, and verifies the bundle. Without those variables it keeps the local ad-hoc signature. Application logs are written to `~/Library/Application Support/MacExplorer/logs/`.
+Then build each release package:
+
+```bash
+export MACOS_SIGN_IDENTITY="Developer ID Application: <Name> (<TEAMID>)"
+export MACOS_INSTALLER_IDENTITY="Developer ID Installer: <Name> (<TEAMID>)"
+export MACOS_NOTARY_PROFILE="macexplorer-notary"
+./scripts/package.sh osx-arm64 --release
+```
+
+The app, the `.pkg` and the `.dmg` are signed, notarized and stapled. With `--release`, a missing setting or a failed step stops the script and publishes nothing. Without it, and without these variables, the script uses an ad-hoc signature for local use. Never commit certificates or passwords.
+
+Application logs are written to `~/Library/Application Support/MacExplorer/logs/`.
 
 ## Regression coverage
 

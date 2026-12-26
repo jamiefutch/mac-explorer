@@ -18,6 +18,7 @@ fixture() {
   CASE="$TEST_ROOT/case $COUNT"
   ROOT="$CASE/repo with spaces"
   export HOME="$CASE/home"
+  unset MACOS_SIGN_IDENTITY MACOS_INSTALLER_IDENTITY MACOS_NOTARY_PROFILE
   export TEST_LOG="$CASE/commands" TEST_CASE="$CASE"
   export BASH_ENV="$CASE/bash-env"
   export FAIL_TOOL="" EMPTY_TOOL="" BUILD_MARKER="new" FAIL_MOVE="" MOCK_PROCESS="" STUBBORN=""
@@ -61,7 +62,10 @@ case "$tool" in
     chmod +x "$output/MacExplorer"
     printf '%s\n' "$BUILD_MARKER" > "$output/marker"
     ;;
-  ditto) mkdir -p "$2"; /bin/cp -R "$1/." "$2/" ;;
+  ditto)
+    if [ "$1" = -c ]; then touch "${@: -1}"; exit 0; fi
+    mkdir -p "$2"; /bin/cp -R "$1/." "$2/"
+    ;;
   pkgbuild)
     scripts=""
     while [ "$#" -gt 1 ]; do
@@ -88,11 +92,12 @@ case "$tool" in
   xattr)
     if [ "${1:-}" != -dr ]; then printf 'com.apple.quarantine\n'; fi
     ;;
-  codesign|hdiutil|installer|lsregister|sleep) ;;
+  security) printf '  1) ABC "Developer ID Application: Test"\n  2) DEF "Developer ID Installer: Test"\n' ;;
+  codesign|hdiutil|installer|lsregister|sleep|xcrun|spctl) ;;
 esac
 MOCK
   chmod +x "$CASE/bin/mock"
-  for tool in dotnet ditto pkgbuild create-dmg codesign hdiutil installer sudo mv xattr lsregister sleep; do
+  for tool in dotnet ditto pkgbuild create-dmg codesign hdiutil installer sudo mv xattr lsregister sleep security xcrun spctl; do
     ln -s mock "$CASE/bin/$tool"
   done
   # A successful process listing with no matching processes must be distinct from ps failure.
@@ -267,6 +272,38 @@ for tool in dotnet codesign pkgbuild create-dmg; do
   [ ! -f "$ROOT/artifacts/MacExplorer-2.3.4-arm64.pkg" ] || fail "Failed package was published"
   passed "$tool failure preserves prior artifacts and exits nonzero"
 done
+
+for missing in MACOS_SIGN_IDENTITY MACOS_INSTALLER_IDENTITY MACOS_NOTARY_PROFILE; do
+  fixture
+  export MACOS_SIGN_IDENTITY="Developer ID Application: Test" MACOS_INSTALLER_IDENTITY="Developer ID Installer: Test" MACOS_NOTARY_PROFILE=notary
+  unset "$missing"
+  run_bad package.sh --release
+  [ ! -s "$TEST_LOG" ] || fail "Incomplete release settings invoked tools"
+  passed "--release without $missing is rejected before side effects"
+done
+
+fixture
+export MACOS_SIGN_IDENTITY="Developer ID Application: Someone else"
+run_bad package.sh --pkg-only
+assert_contains "$CASE/output" "was not found in the keychain"
+if grep -q dotnet "$TEST_LOG"; then fail "An unknown identity started a build"; fi
+passed "an unknown identity is rejected before building"
+
+fixture
+export MACOS_SIGN_IDENTITY="Developer ID Application: Test" MACOS_INSTALLER_IDENTITY="Developer ID Installer: Test" MACOS_NOTARY_PROFILE=notary
+run_ok package.sh --release
+assert_contains "$TEST_LOG" "codesign --force --sign Developer ID Application: Test --options runtime"
+assert_contains "$TEST_LOG" "pkgbuild --sign Developer ID Installer: Test"
+[ "$(grep -c 'notarytool submit' "$TEST_LOG")" = 3 ] || fail "App, PKG and DMG must be notarized"
+[ "$(grep -c 'stapler validate' "$TEST_LOG")" = 3 ] || fail "App, PKG and DMG must be stapled"
+if grep -q 'codesign --force.*--deep' "$TEST_LOG"; then fail "Signed with --deep"; fi
+passed "--release signs, notarizes and staples the app, PKG and DMG"
+
+fixture
+export MACOS_SIGN_IDENTITY="Developer ID Application: Test" MACOS_INSTALLER_IDENTITY="Developer ID Installer: Test" MACOS_NOTARY_PROFILE=notary FAIL_TOOL=xcrun
+run_bad package.sh --release
+[ ! -f "$ROOT/artifacts/MacExplorer-2.3.4-arm64.pkg" ] || fail "An unnotarized package was published"
+passed "a notarization failure publishes nothing"
 
 fixture
 printf '<Project/>\n' > "$ROOT/src/MacExplorer/MacExplorer.csproj"
