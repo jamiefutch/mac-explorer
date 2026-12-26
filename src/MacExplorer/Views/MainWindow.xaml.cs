@@ -86,6 +86,7 @@ public partial class MainWindow : Window
         // sidebar activation handler must also observe already-handled key events.
         this.FindControl<ListBox>("SidebarList")?.AddHandler(KeyDownEvent, OnSidebarKeyDown, RoutingStrategies.Bubble, handledEventsToo: true);
         ConfigureQuickAccess();
+        InitializeLayout();
         AddHandler(GotFocusEvent, (_, _) => UpdateMenuState(), RoutingStrategies.Bubble);
         Activated += OnWindowActivated;
         CreateNativeMenus();
@@ -118,7 +119,12 @@ public partial class MainWindow : Window
         }
     }
 
-    public MainWindow(MainWindowViewModel viewModel) : this() => DataContext = viewModel;
+    public MainWindow(MainWindowViewModel viewModel) : this()
+    {
+        DataContext = viewModel;
+        RestoreLayout();
+    }
+
     private MainWindowViewModel? ViewModel => DataContext as MainWindowViewModel;
 
     private void ConfigureViewModel()
@@ -137,7 +143,6 @@ public partial class MainWindow : Window
         SubscribeBrowsers(vm);
         Title = vm.Title;
         UpdateFolderColumns();
-        ApplyVisibleColumns();
         UpdateMenuState();
     }
 
@@ -163,7 +168,12 @@ public partial class MainWindow : Window
 
     private void OnWindowClosing(object? sender, WindowClosingEventArgs e)
     {
-        if (e.Cancel || !HasRunningOperation) return;
+        if (e.Cancel) return;
+        if (!HasRunningOperation)
+        {
+            SaveLayout();
+            return;
+        }
         e.Cancel = true;
         Dispatcher.UIThread.Post(async () => await RunGuardedAsync(ConfirmAndCloseAsync));
     }
@@ -181,7 +191,6 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName == nameof(MainWindowViewModel.Title)) Title = vm.Title;
             if (e.PropertyName == nameof(MainWindowViewModel.IsDualPaneVisible)) UpdateFolderColumns();
-            if (e.PropertyName == nameof(MainWindowViewModel.VisibleColumns)) ApplyVisibleColumns();
             if (e.PropertyName == nameof(MainWindowViewModel.ActiveTab))
             {
                 SubscribeBrowsers(vm);
@@ -224,15 +233,10 @@ public partial class MainWindow : Window
     private void UpdateFolderColumns()
     {
         // Grid.ColumnDefinitions is a CLR collection, not an Avalonia bindable property.
-        if (this.FindControl<Grid>("FolderGrid") is { } grid && ViewModel is { } vm)
-            grid.ColumnDefinitions = vm.FolderColumns;
-    }
-
-    private void ApplyVisibleColumns()
-    {
-        if (ViewModel is not { } vm) return;
-        this.FindControl<FolderPaneView>("LeftPane")?.ApplyVisibleColumns(vm.VisibleColumns);
-        this.FindControl<FolderPaneView>("RightPane")?.ApplyVisibleColumns(vm.VisibleColumns);
+        if (this.FindControl<Grid>("FolderGrid") is not { } grid || ViewModel is not { } vm) return;
+        CapturePaneSplit();
+        grid.ColumnDefinitions = vm.FolderColumns;
+        ApplyPaneSplit();
     }
 
     private async void OnOpened(object? sender, EventArgs e)
@@ -713,6 +717,8 @@ public partial class MainWindow : Window
             return Task.CompletedTask;
         }));
         view.Items.Add(new NativeMenuItem("Columns") { Menu = columns });
+        view.Items.Add(MenuItem("Use as Default", () => { ViewModel?.UseViewAsDefault(); return Task.CompletedTask; }, () => ViewModel?.HasOwnView == true));
+        view.Items.Add(MenuItem("Reset This Folder", () => { ViewModel?.ResetFolderView(); return Task.CompletedTask; }, () => ViewModel?.HasOwnView == true));
         view.Items.Add(new NativeMenuItemSeparator());
         _dualPaneMenu = MenuItem("Dual Pane", async () => { if (ViewModel is { } vm) await ExplorerShortcuts.ExecuteAsync(vm.ToggleDualPaneCommand); });
         _dualPaneMenu.ToggleType = MenuItemToggleType.CheckBox;
@@ -849,12 +855,17 @@ public partial class MainWindow : Window
     private string FullScreenMenuLabel() =>
         WindowState == WindowState.FullScreen ? "Exit Full Screen" : "Enter Full Screen";
 
-    private void OnWindowPositionChanged(object? sender, PixelPointEventArgs e) => UpdateMenuState();
+    private void OnWindowPositionChanged(object? sender, PixelPointEventArgs e)
+    {
+        UpdateMenuState();
+        ScheduleLayoutSave();
+    }
 
     private void OnWindowPropertyChanged(object? sender, Avalonia.AvaloniaPropertyChangedEventArgs e)
     {
-        if (e.Property == WindowStateProperty || e.Property == ClientSizeProperty)
-            UpdateMenuState();
+        if (e.Property != WindowStateProperty && e.Property != ClientSizeProperty) return;
+        UpdateMenuState();
+        ScheduleLayoutSave();
     }
 
     private void OnWindowRegistryChanged(object? sender, EventArgs e)

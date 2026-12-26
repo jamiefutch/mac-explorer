@@ -64,7 +64,16 @@ public sealed class ExplorerLocations
         if (RecentFolders.Count > MaxRecentFolders) RecentFolders.RemoveRange(MaxRecentFolders, RecentFolders.Count - MaxRecentFolders);
     }
     public event EventHandler? QuickAccessPathsChanged;
-    public event EventHandler? VisibleColumnsChanged;
+    /// <summary>The general view or the view of a folder changed.</summary>
+    public event EventHandler? ViewsChanged;
+    /// <summary>Folders with their own view, last changed first.</summary>
+    public List<FolderView> FolderViews { get; set; } = new();
+    public const int MaxFolderViews = 500;
+    public WindowLayout? Window { get; set; }
+    public double? SidebarWidth { get; set; }
+    /// <summary>The left pane's share of the width with two panes.</summary>
+    public double? PaneSplit { get; set; }
+    public List<ColumnLayout> ColumnLayout { get; set; } = new();
 
     public bool AddQuickAccessPath(string path)
     {
@@ -103,10 +112,47 @@ public sealed class ExplorerLocations
         return true;
     }
 
-    public void SetVisibleColumns(IEnumerable<string> columns)
+    private FolderView GeneralView => new()
     {
-        VisibleColumns = ExplorerColumnCatalog.Normalize(columns);
-        VisibleColumnsChanged?.Invoke(this, EventArgs.Empty);
+        ViewModeIndex = Math.Clamp(ViewModeIndex, 0, 2), SortColumn = SortColumn, SortDescending = SortDescending,
+        VisibleColumns = ExplorerColumnCatalog.Normalize(VisibleColumns ?? ExplorerColumnCatalog.Defaults)
+    };
+
+    public bool HasOwnView(string path) => FindView(path) is not null;
+    public FolderView ViewFor(string path) => FindView(path) ?? GeneralView;
+    private FolderView? FindView(string path) => path.Length == 0 ? null
+        : FolderViews.Find(view => PathSafety.Comparer.Equals(view.Path, path));
+
+    /// <summary>Remember the view of one folder. Without a path it becomes the general view.</summary>
+    public void SetView(FolderView view)
+    {
+        view.VisibleColumns = ExplorerColumnCatalog.Normalize(view.VisibleColumns);
+        if (view.Path.Length == 0) SetGeneralView(view);
+        else
+        {
+            FolderViews.RemoveAll(existing => PathSafety.Comparer.Equals(existing.Path, view.Path));
+            if (!view.LooksLike(GeneralView)) FolderViews.Insert(0, view);
+            if (FolderViews.Count > MaxFolderViews) FolderViews.RemoveRange(MaxFolderViews, FolderViews.Count - MaxFolderViews);
+        }
+        ViewsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void UseViewAsDefault(string path)
+    {
+        SetGeneralView(ViewFor(path));
+        ResetView(path);
+    }
+
+    public void ResetView(string path)
+    {
+        FolderViews.RemoveAll(existing => PathSafety.Comparer.Equals(existing.Path, path));
+        ViewsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void SetGeneralView(FolderView view)
+    {
+        (ViewModeIndex, SortColumn, SortDescending) = (view.ViewModeIndex, view.SortColumn, view.SortDescending);
+        VisibleColumns = view.VisibleColumns.ToList();
     }
 
     /// <summary>Create platform-known folder defaults for paths not configured by the user.</summary>
@@ -162,7 +208,12 @@ public sealed class ExplorerLocations
         SortDescending = SortDescending,
         RecentFolders = (RecentFolders ?? new()).Where(path => !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path)).Take(MaxRecentFolders).ToList(),
         QuickAccessPaths = (QuickAccessPaths ?? new List<string>()).Where(path => !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path)).Select(path => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path))).Distinct(PathSafety.Comparer).ToList(),
-        VisibleColumns = VisibleColumns is null ? null : ExplorerColumnCatalog.Normalize(VisibleColumns)
+        VisibleColumns = VisibleColumns is null ? null : ExplorerColumnCatalog.Normalize(VisibleColumns),
+        FolderViews = (FolderViews ?? new()).Where(FolderView.IsValid).DistinctBy(view => view.Path, PathSafety.Comparer).Take(MaxFolderViews).ToList(),
+        Window = Window,
+        SidebarWidth = SidebarWidth is >= 140 and <= 340 ? SidebarWidth : null,
+        PaneSplit = PaneSplit is >= 0.1 and <= 0.9 ? PaneSplit : null,
+        ColumnLayout = MacExplorer.Services.ColumnLayout.Valid(ColumnLayout)
     };
 
     private static string GetPath(Environment.SpecialFolder folder, string fallback)
