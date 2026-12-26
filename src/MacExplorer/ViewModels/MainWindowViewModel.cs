@@ -193,6 +193,7 @@ public partial class MainWindowViewModel : ViewModelBase
         }
         catch (Exception ex) { LeftBrowser.StatusMessage = ex.Message; _initialized = false; }
         SynchronizeChrome();
+        _ready.TrySetResult();
     }
 
     private async Task RestoreTabsAsync()
@@ -335,9 +336,9 @@ public partial class MainWindowViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanCreateTab))]
     private Task NewTabAsync() => OpenTabAsync(null);
 
-    private async Task OpenTabAsync(string? folder)
+    private async Task<ExplorerTabViewModel?> OpenTabAsync(string? folder)
     {
-        if (_browserFactory is null) return;
+        if (_browserFactory is null) return null;
         var sourceTab = ActiveTab;
         var leftPath = folder ?? (string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath)
             ? _locations.HomePath : ActiveBrowser.CurrentPath);
@@ -353,14 +354,16 @@ public partial class MainWindowViewModel : ViewModelBase
             {
                 RemoveTab(tab);
                 ActiveBrowser.StatusMessage = left.StatusMessage;
-                return;
+                return null;
             }
             ActivateTab(tab);
+            return tab;
         }
         catch (Exception ex)
         {
             RemoveTab(tab);
             ActiveBrowser.StatusMessage = $"Could not open new tab: {ex.Message}";
+            return null;
         }
     }
 

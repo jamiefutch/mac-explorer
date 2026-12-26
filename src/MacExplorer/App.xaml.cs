@@ -58,6 +58,15 @@ public partial class App : Application
             desktop.MainWindow = new MainWindow(vm);
             var quit = new QuitConfirmation(() => Windows.Windows, () => desktop.TryShutdown());
             desktop.ShutdownRequested += quit.OnShutdownRequested;
+            var requests = new OpenRequestService(async paths =>
+            {
+                // Without a window the app is quitting.
+                if (Windows.ActiveWindow is not { } window) return;
+                if (window.IsVisible) Windows.Activate(window);
+                if (window.DataContext is MainWindowViewModel model) await model.OpenPathsAsync(paths);
+            });
+            if (this.TryGetFeature<IActivatableLifetime>() is { } activation) activation.Activated += requests.OnActivated;
+            _ = requests.OpenStartPathsAsync(Program.StartPaths);
         }
 
         base.OnFrameworkInitializationCompleted();

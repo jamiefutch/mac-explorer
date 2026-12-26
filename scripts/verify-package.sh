@@ -41,7 +41,8 @@ cleanup() {
   rm -rf "$TEST_HOME"
 }
 trap cleanup EXIT
-HOME="$TEST_HOME" "$EXECUTABLE" > "$TEST_HOME/output.log" 2>&1 &
+mkdir "$TEST_HOME/first folder" "$TEST_HOME/second folder"
+HOME="$TEST_HOME" "$EXECUTABLE" "$TEST_HOME/first folder" > "$TEST_HOME/output.log" 2>&1 &
 APP_PID=$!
 for _ in {1..10}; do
   sleep 1
@@ -54,4 +55,12 @@ for _ in {1..10}; do
     fail "The application closed during the first seconds."
   fi
 done
+opened() { grep -Fc "Opened $TEST_HOME/$1 folder" "$TEST_HOME/output.log" || true; }
+[ "$(opened first)" = 1 ] || { cat "$TEST_HOME/output.log" >&2; fail "The folder on the command line was opened $(opened first) times."; }
+# Elsewhere macOS could start a second copy, which would use the real settings.
+if [ "${CI:-}" = true ]; then
+  open -a "$BUNDLE" "$TEST_HOME/second folder"
+  sleep 5
+  [ "$(opened second)" = 1 ] || { cat "$TEST_HOME/output.log" >&2; fail "The folder from macOS was opened $(opened second) times."; }
+fi
 echo "Verified Mac Explorer $EXPECTED for $RID."
