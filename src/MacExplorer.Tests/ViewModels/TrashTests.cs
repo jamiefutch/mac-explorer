@@ -187,9 +187,9 @@ public sealed class TrashTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() => browser.EmptyTrashAsync([target]));
     }
 
-    private MainWindowViewModel Window(FileBrowserViewModel left, FileBrowserViewModel right, IExternalAppService? apps = null) =>
+    private MainWindowViewModel Window(FileBrowserViewModel left, FileBrowserViewModel right) =>
         new(left, new SidebarViewModel(new ExplorerLocations(), trash: _trash), new DualPaneService(), left, right,
-            dialogs: _dialogs.Object, locations: new ExplorerLocations(), externalApps: apps);
+            dialogs: _dialogs.Object, locations: new ExplorerLocations());
 
     [Theory]
     [InlineData(false)]
@@ -223,15 +223,13 @@ public sealed class TrashTests : IDisposable
     {
         if (OperatingSystem.IsWindows() || Environment.UserName == "root") return;
         var left = await OpenAsync(_temp.Path);
-        var apps = new Mock<IExternalAppService>();
-        var vm = Window(left, await OpenAsync(_temp.Path), apps.Object);
-        _dialogs.Setup(x => x.ExplainTrashAccessAsync()).ReturnsAsync(TrashAccessChoice.OpenSettings);
+        var vm = Window(left, await OpenAsync(_temp.Path));
         File.SetUnixFileMode(_trashPath, UnixFileMode.None);
         try
         {
             await vm.ActivateSidebarItemCommand.ExecuteAsync(vm.SidebarViewModel.Items.Single(item => item.ItemType == SidebarItemType.Trash));
-            apps.Verify(x => x.OpenFullDiskAccessSettings(), Times.Once);
-            Assert.Equal(_temp.Path, left.CurrentPath);
+            Assert.True(left.IsTrash);
+            Assert.NotNull(left.AccessProblem);
         }
         finally { File.SetUnixFileMode(_trashPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
     }

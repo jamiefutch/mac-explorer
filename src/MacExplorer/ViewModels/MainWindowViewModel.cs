@@ -778,13 +778,7 @@ public partial class MainWindowViewModel : ViewModelBase
     [RelayCommand]
     private async Task ActivateSidebarItemAsync(SidebarItem? item)
     {
-        if (item is { ItemType: SidebarItemType.Trash })
-        {
-            try { await OpenTrashAsync(ActiveBrowser, item.Path); }
-            finally { SynchronizeSidebarSelection(); }
-            return;
-        }
-        if (item is not { ItemType: SidebarItemType.Folder or SidebarItemType.Cloud or SidebarItemType.Drive or SidebarItemType.Search, Path.Length: > 0 }) return;
+        if (item is not { ItemType: SidebarItemType.Folder or SidebarItemType.Cloud or SidebarItemType.Drive or SidebarItemType.Search or SidebarItemType.Trash, Path.Length: > 0 }) return;
         var browser = ActiveBrowser;
         try
         {

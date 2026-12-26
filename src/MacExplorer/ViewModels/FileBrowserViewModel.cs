@@ -97,7 +97,14 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     public DirectoryItem? SelectedDirectory => SelectedFile as DirectoryItem;
     public int SelectedItemCount => SelectedItems.Count;
     public bool IsEmpty => Files.Count == 0;
-    public bool ShowEmptyState => !IsBusy && IsEmpty;
+    public bool ShowEmptyState => !IsBusy && IsEmpty && AccessProblem is null;
+    /// <summary>Set while <see cref="CurrentPath"/> is a folder that may not be listed.</summary>
+    public AccessProblem? AccessProblem
+    {
+        get;
+        private set { if (SetProperty(ref field, value)) OnPropertyChanged(nameof(ShowEmptyState)); }
+    }
+    internal Func<string, AccessProblem> DescribeAccess { get; set; } = FolderAccess.Describe;
     public string EmptyStateMessage => string.IsNullOrWhiteSpace(CurrentPath)
         ? "Choose a folder to get started."
         : FilterText.Length > 0 && _unfiltered.Count > 0
@@ -456,7 +463,15 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         try
         {
             var target = PathSafety.FullPath(path);
-            var loaded = await FetchAsync(target, cancellationToken);
+            AccessProblem? problem = null;
+            List<FileSystemObject> loaded;
+            try { loaded = await FetchAsync(target, cancellationToken); }
+            catch (UnauthorizedAccessException ex)
+            {
+                Serilog.Log.Warning(ex, "No access to folder {Path}", target);
+                problem = await Task.Run(() => DescribeAccess(target), cancellationToken);
+                loaded = [];
+            }
             var same = PathSafety.Comparer.Equals(target, CurrentPath);
             if (!same)
             {
@@ -470,6 +485,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             else if (historyDirection > 0) _history.GoForward();
             else _history.NavigateTo(target);
             CurrentPath = target;
+            AccessProblem = problem;
             _listing = loaded;
             _listingIsStale = false;
             _ = AnnotateAsync();
@@ -510,6 +526,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         try
         {
             _listing = await FetchAsync(CurrentPath, cancellationToken);
+            AccessProblem = null;
             IsShowingSearchResults = false;
             await ReplaceFilesBatchedAsync(_listing, _preferredSelection, cancellationToken);
             _preferredSelection = null;
@@ -519,6 +536,13 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return;
+        }
+        catch (UnauthorizedAccessException) when (AccessProblem is not null)
+        {
+            var path = CurrentPath;
+            // Set again so that a screen reader hears the answer to Try Again.
+            AccessProblem = null;
+            AccessProblem = await Task.Run(() => DescribeAccess(path), cancellationToken);
         }
         catch (Exception ex)
         {
@@ -549,6 +573,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             {
                 var loaded = await FetchAsync(parent, cancellationToken);
                 CurrentPath = parent;
+                AccessProblem = null;
                 _history.NavigateTo(parent);
                 _listing = loaded;
                 ReplaceFiles(loaded, Array.Empty<string>());
@@ -561,6 +586,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             }
         }
         CurrentPath = string.Empty;
+        AccessProblem = null;
         return false;
     }
 

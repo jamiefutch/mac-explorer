@@ -42,11 +42,7 @@ public partial class FileBrowserViewModel
         foreach (var folder in await Task.Run(_trash!.Folders, cancellationToken))
         {
             try { items.AddRange(await FetchFolderAsync(folder, cancellationToken)); }
-            catch (UnauthorizedAccessException) when (_trash.IsTrash(folder))
-            {
-                throw new UnauthorizedAccessException("macOS protects the Trash. Allow Mac Explorer under Full Disk Access in System Settings, then open the Trash again.");
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && !_trash.IsTrash(folder))
+            catch (Exception ex) when (ex is (IOException or UnauthorizedAccessException) && !_trash.IsTrash(folder))
             {
                 Serilog.Log.Warning(ex, "Unable to list the Trash of a drive {Path}", folder);
             }
