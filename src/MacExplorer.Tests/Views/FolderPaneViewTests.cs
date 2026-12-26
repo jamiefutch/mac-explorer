@@ -115,12 +115,9 @@ public class FolderPaneViewTests
         Assert.True(File.Exists(imagePath));
         using var directThumbnail = new Bitmap(imagePath);
         var textPath = directory.File("notes.txt");
-        var converter = new FileThumbnailConverter();
-
-        using var thumbnail = converter.Convert(imagePath, typeof(Bitmap), null, CultureInfo.InvariantCulture) as Bitmap;
+        using var thumbnail = ThumbnailService.Decode(imagePath);
 
         Assert.NotNull(thumbnail);
-        Assert.Null(converter.Convert(textPath, typeof(Bitmap), null, CultureInfo.InvariantCulture));
         Assert.True(new FileItem(imagePath).HasImagePreview);
         Assert.False(new FileItem(textPath).HasImagePreview);
     }
@@ -149,6 +146,11 @@ public class FolderPaneViewTests
             Dispatcher.UIThread.RunJobs();
 
             var icons = pane.FindControl<ListBox>("Icons")!;
+            for (var attempt = 0; attempt < 500 && !icons.GetVisualDescendants().OfType<Image>().Any(image => image.IsVisible); attempt++)
+            {
+                await Task.Delay(20);
+                Dispatcher.UIThread.RunJobs();
+            }
             var thumbnail = icons.GetVisualDescendants().OfType<Image>().Single(image => image.IsVisible);
 
             Assert.IsType<Bitmap>(thumbnail.Source);

@@ -11,8 +11,6 @@
   <UserControl.Resources>
     <ResourceDictionary>
       <converters:ExplorerIconConverter x:Key="ItemIcon" />
-      <converters:FileThumbnailConverter x:Key="FileThumbnail" />
-      <converters:BooleanNegationConverter x:Key="BooleanNegation" />
       <converters:CutOpacityConverter x:Key="CutOpacity" />
       <DataTemplate x:Key="ItemMarks" x:DataType="models:FileSystemObject">
         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" IsVisible="{Binding HasMarks}">
@@ -172,10 +170,10 @@
                 <Grid Width="96" Height="92" HorizontalAlignment="Center">
                   <Path Classes="fileIcon" Classes.folder="{Binding OpensAsFolder}" Data="{Binding ., Converter={StaticResource ItemIcon}}" Width="56" Height="64"
                         HorizontalAlignment="Center" VerticalAlignment="Center"
-                        IsVisible="{Binding HasImagePreview, Converter={StaticResource BooleanNegation}}" />
-                  <Image Source="{Binding Path, Converter={StaticResource FileThumbnail}}" Stretch="Uniform"
+                        IsVisible="{Binding !#Thumbnail.HasThumbnail}" />
+                  <controls:ThumbnailImage x:Name="Thumbnail" Item="{Binding .}" Stretch="Uniform"
                          MaxWidth="92" MaxHeight="88" HorizontalAlignment="Center" VerticalAlignment="Center"
-                         IsVisible="{Binding HasImagePreview}" />
+                         IsVisible="{Binding #Thumbnail.HasThumbnail}" />
                   <ContentControl Content="{Binding .}" ContentTemplate="{StaticResource ItemMarks}" HorizontalAlignment="Right"
                                   VerticalAlignment="Top" Focusable="False" />
                 </Grid>

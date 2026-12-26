@@ -46,12 +46,24 @@ public static class ItemProperties
 
     public static (UnixFileMode Mode, uint User, uint Group)? ReadStatus(string path)
     {
+        if (ReadRecord(path) is not { } record) return null;
+        return ((UnixFileMode)(BinaryPrimitives.ReadUInt16LittleEndian(record.AsSpan(4)) & 0xFFF),
+            BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(16)), BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(20)));
+    }
+
+    /// <summary>True for a cloud file that is not downloaded. Reading it would start the download.</summary>
+    public static bool IsOnlyInCloud(string path)
+    {
+        const uint dataless = 0x40000000;
+        return ReadRecord(path) is { } record && (BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(116)) & dataless) != 0;
+    }
+
+    private static byte[]? ReadRecord(string path)
+    {
         if (!OperatingSystem.IsMacOS()) return null;
         var record = new byte[256];
         var result = RuntimeInformation.ProcessArchitecture == Architecture.X64 ? LStatX64(path, record) : LStatArm64(path, record);
-        if (result != 0) return null;
-        return ((UnixFileMode)(BinaryPrimitives.ReadUInt16LittleEndian(record.AsSpan(4)) & 0xFFF),
-            BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(16)), BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(20)));
+        return result == 0 ? record : null;
     }
 
     public static string UserName(uint id) => ReadName(GetPwUid, id);
