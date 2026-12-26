@@ -149,9 +149,9 @@ dotnet test src/MacExplorer.Tests/MacExplorer.Tests.csproj --configuration Relea
 
 ## Packaging and installation (macOS)
 
-The repository provides build and packaging scripts for macOS application bundles, native installer packages (`.pkg`), and disk images (`.dmg`). Packaging requires macOS developer tools; DMG creation also requires `create-dmg` on `PATH`. The script may skip DMG creation if it fails:
+The scripts build a macOS application bundle, a native installer package (`.pkg`) and a disk image (`.dmg`). They need macOS with the .NET SDK, `codesign` and `ditto`. The package also needs `pkgbuild`, and the disk image needs `create-dmg` (for example `brew install create-dmg`).
 
-### 1. Package the Application
+### 1. Package the application
 
 ```bash
 # Package for Apple Silicon (osx-arm64, default)
@@ -162,32 +162,36 @@ The repository provides build and packaging scripts for macOS application bundle
 ```
 
 The [package script](scripts/package.sh):
-- Publishes a self-contained Release build (`dotnet publish`)
-- Strips debug symbols (`.pdb`) to slim the bundle
-- Assembles a standard macOS application bundle (`MacExplorer.app`) with `Info.plist` and high-resolution icons (`MacExplorer.icns`)
-- Signs the bundle: uses `MACOS_SIGN_IDENTITY` with hardened runtime and optional notarization when `MACOS_NOTARY_PROFILE` is set, otherwise falls back to ad-hoc signing for local use; this does not provide Developer ID notarization
-- Creates a native macOS installer package (`artifacts/MacExplorer-<version>-<arch>.pkg`) with pre/post-install lifecycle scripts to gracefully quit running instances and update in-place
-- Assembles a drag-and-drop DMG installer (`artifacts/MacExplorer-<version>-<arch>.dmg`) with an `/Applications` symlink
+- Publishes a self-contained Release build and assembles `MacExplorer.app`, with the version from the project file
+- Signs the bundle with `MACOS_SIGN_IDENTITY` when it is set, otherwise with an ad-hoc signature for local use
+- Creates `artifacts/MacExplorer-<version>-<arch>.pkg`, which quits a running installed copy and replaces it
+- Creates `artifacts/MacExplorer-<version>-<arch>.dmg` for drag-and-drop installation
 
-### 2. Install or Update
+Use `--pkg-only` or `--dmg-only` for a single format. A missing tool or a failed step stops the script with an error and leaves earlier artifacts as they were. Do not run it twice at the same time for the same processor.
+
+### 2. Install or update
 
 ```bash
-# Direct install / atomic update to /Applications
+# Build and install to /Applications
 ./scripts/install.sh osx-arm64
 
 # Install to ~/Applications for non-admin users
 ./scripts/install.sh osx-arm64 --user
 
-# Or install via the macOS installer package subsystem (.pkg)
-sudo ./scripts/install.sh osx-arm64 --pkg
+# Install with the macOS installer package (.pkg)
+./scripts/install.sh osx-arm64 --pkg
+
+# Install the bundle from the last package.sh run without building again
+./scripts/install.sh osx-arm64 --reuse
 ```
 
 The [install script](scripts/install.sh):
-- Checks for running instances of MacExplorer and safely terminates them before updating
-- Compares installed version with the target version
-- Performs an atomic directory swap into the target Applications directory
-- Clears quarantine extended attributes (`com.apple.quarantine`)
-- Refreshes LaunchServices registration (`lsregister`) so macOS recognizes the updated bundle
+- Checks and copies the new version first, then quits only the installed copy that it replaces
+- Puts the previous version back if the replacement fails
+- Removes a second copy from the other Applications folder, so that one installation remains; settings and themes are kept
+- Clears the quarantine attribute and registers the app with LaunchServices
+
+`bash scripts/tests/workflow.sh` tests both scripts in temporary folders with simulated system commands. It does not touch installed applications.
 
 ### Signing and notarization
 

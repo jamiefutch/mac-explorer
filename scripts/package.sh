@@ -1,92 +1,94 @@
-#!/bin/bash
-
-# Mac Explorer Packaging Script
-# Builds a release .app bundle and wraps it in a DMG installer
-# with an "Applications" alias so users can drag-and-drop to install.
+#!/usr/bin/env bash
+# Usage: ./scripts/package.sh [osx-arm64|osx-x64] [--pkg-only|--dmg-only]
 #
-# Usage: ./scripts/package.sh [osx-arm64|osx-x64] [--pkg-only] [--dmg-only]
+# Set MACOS_SIGN_IDENTITY to sign with a Developer ID, and MACOS_NOTARY_PROFILE
+# to notarize as well. Without an identity the bundle gets an ad-hoc signature.
+set -euo pipefail
 
-set -e
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+source "$SCRIPT_DIR/lib/macos.sh"
+
+RID=""
+FORMAT="both"
+for arg in "$@"; do
+  case "$arg" in
+    osx-arm64|osx-x64)
+      [ -z "$RID" ] || { echo "Error: Specify only one architecture." >&2; exit 2; }
+      RID="$arg"
+      ;;
+    --pkg-only|--dmg-only)
+      [ "$FORMAT" = both ] || { echo "Error: Specify only one package format." >&2; exit 2; }
+      FORMAT="${arg#--}"
+      ;;
+    --help|-h)
+      echo "Usage: $0 [osx-arm64|osx-x64] [--pkg-only|--dmg-only]"
+      exit 0
+      ;;
+    *) echo "Error: Unknown argument '$arg'." >&2; exit 2 ;;
+  esac
+done
+RID="${RID:-osx-arm64}"
+
+for tool in dotnet codesign ditto; do require_tool "$tool"; done
+if [ "$FORMAT" != dmg-only ]; then require_tool pkgbuild; fi
+if [ "$FORMAT" != pkg-only ]; then require_tool create-dmg; require_tool hdiutil; fi
+APP_PROJECT="$PROJECT_ROOT/src/MacExplorer/MacExplorer.csproj"
+ASSETS="$PROJECT_ROOT/src/MacExplorer/Assets"
+[ -f "$APP_PROJECT" ] || { echo "Error: Missing project $APP_PROJECT." >&2; exit 1; }
+[ -f "$ASSETS/MacExplorer.icns" ] || { echo "Error: Missing icon $ASSETS/MacExplorer.icns." >&2; exit 1; }
 
 export DOTNET_CLI_HOME="${DOTNET_CLI_HOME:-$HOME}"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
 export AVALONIA_TELEMETRY_OPTOUT=1
 export AVALONIA_DISABLE_TELEMETRY=1
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-cd "$PROJECT_ROOT"
-
-PKG_ONLY=false
-DMG_ONLY=false
-RID=""
-
-for arg in "$@"; do
-  case "$arg" in
-    --pkg-only)
-      PKG_ONLY=true
-      ;;
-    --dmg-only)
-      DMG_ONLY=true
-      ;;
-    osx-arm64|osx-x64)
-      RID="$arg"
-      ;;
-    *)
-      if [ -z "$RID" ]; then
-        RID="$arg"
-      fi
-      ;;
-  esac
-done
-
-RID="${RID:-osx-arm64}"
-# Single source of truth for the app version: the csproj <Version> element.
-APP_CSPROJ="src/MacExplorer/MacExplorer.csproj"
-VERSION="$(grep -o '<Version>[^<]*</Version>' "$APP_CSPROJ" | head -n1 | sed -e 's|<Version>||' -e 's|</Version>||' | tr -d '[:space:]')"
-if [ -z "$VERSION" ]; then
-  echo "Error: Could not determine <Version> from $APP_CSPROJ" >&2
-  exit 1
-fi
+VERSION="$(project_version "$APP_PROJECT")"
 BUNDLE_ID="com.macexplorer.app"
-RAW_DIR="artifacts/publish/$RID/raw"
-PUBLISH_DIR="artifacts/publish/$RID"
-STAGING_DIR="artifacts/dmg-staging"
-PKG_STAGING="artifacts/pkg-staging"
 APP_NAME="MacExplorer.app"
-DMG_NAME="MacExplorer-$VERSION-$(echo "$RID" | sed 's/osx-//').dmg"
-PKG_NAME="MacExplorer-$VERSION-$(echo "$RID" | sed 's/osx-//').pkg"
-ICON="src/MacExplorer/Assets/MacExplorer.icns"
-ASSETS_CAR="src/MacExplorer/Assets/Assets.car"
+ARTIFACTS="$PROJECT_ROOT/artifacts"
+PUBLISH_DIR="$ARTIFACTS/publish/$RID"
+mkdir -p "$PUBLISH_DIR"
+# Everything is generated here first, so a failure leaves earlier artifacts alone.
+WORK_DIR="$(mktemp -d "$PUBLISH_DIR/.package.XXXXXX")"
+BACKUP="$WORK_DIR/previous.app"
+BACKED_UP=false
+COMMITTED=false
+cleanup() {
+  local status=$?
+  trap - EXIT
+  if [ "$BACKED_UP" = true ] && [ "$COMMITTED" = false ]; then
+    if [ -e "$PUBLISH_DIR/$APP_NAME" ] || ! mv "$BACKUP" "$PUBLISH_DIR/$APP_NAME"; then
+      echo "Error: Bundle rollback failed; previous bundle retained at $BACKUP." >&2
+      exit 1
+    fi
+  fi
+  rm -rf "$WORK_DIR"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+RAW_DIR="$WORK_DIR/raw"
+DMG_NAME="MacExplorer-$VERSION-${RID#osx-}.dmg"
+PKG_NAME="MacExplorer-$VERSION-${RID#osx-}.pkg"
 
 echo "Packaging Mac Explorer $VERSION for $RID..."
-
-# Clean previous outputs
-rm -rf "$PUBLISH_DIR" "$STAGING_DIR" "$PKG_STAGING"
-mkdir -p "$RAW_DIR" "$STAGING_DIR" artifacts
-
-# Publish self-contained release
-echo "Publishing..."
-dotnet publish src/MacExplorer/MacExplorer.csproj \
+dotnet publish "$APP_PROJECT" \
   --configuration Release \
   --runtime "$RID" \
   --self-contained true \
   --output "$RAW_DIR"
 
-# Assemble the .app bundle
 echo "Assembling $APP_NAME..."
-BUNDLE="$PUBLISH_DIR/$APP_NAME"
+BUNDLE="$WORK_DIR/$APP_NAME"
 MACOS_DIR="$BUNDLE/Contents/MacOS"
 RES_DIR="$BUNDLE/Contents/Resources"
 mkdir -p "$MACOS_DIR" "$RES_DIR"
+ditto "$RAW_DIR" "$MACOS_DIR"
+find "$MACOS_DIR" -name '*.pdb' -type f -delete
 cp "$PROJECT_ROOT/THIRD-PARTY-NOTICES.md" "$RES_DIR/"
 cp -R "$PROJECT_ROOT/third-party-licenses" "$RES_DIR/"
-
-# Everything in the publish output goes beside the executable (standard for
-# self-contained .NET bundles); strip symbols to slim the bundle.
-cp -R "$RAW_DIR/"* "$MACOS_DIR/"
-rm -f "$MACOS_DIR"/*.pdb
-rm -rf "$RAW_DIR"
 
 cat > "$BUNDLE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -119,28 +121,23 @@ cat > "$BUNDLE/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-if [ ! -f "$ASSETS_CAR" ] && [ -x "$SCRIPT_DIR/build-icons.sh" ] && command -v actool >/dev/null 2>&1; then
+if [ ! -f "$ASSETS/Assets.car" ] && [ -x "$SCRIPT_DIR/build-icons.sh" ] && command -v actool >/dev/null 2>&1; then
   echo "Generating macOS icon assets..."
-  "$SCRIPT_DIR/build-icons.sh" || echo "Warning: build-icons.sh failed; continuing with existing .icns."
+  "$SCRIPT_DIR/build-icons.sh" || echo "Warning: build-icons.sh failed; continuing with MacExplorer.icns." >&2
 fi
-
-cp "$ICON" "$RES_DIR/MacExplorer.icns"
-if [ -f "$ASSETS_CAR" ]; then
-  cp "$ASSETS_CAR" "$RES_DIR/Assets.car"
+cp "$ASSETS/MacExplorer.icns" "$RES_DIR/MacExplorer.icns"
+if [ -f "$ASSETS/Assets.car" ]; then
+  cp "$ASSETS/Assets.car" "$RES_DIR/Assets.car"
 else
-  echo "Note: $ASSETS_CAR not found; bundle will fall back to MacExplorer.icns."
+  echo "Note: Assets.car not found; the bundle uses MacExplorer.icns."
 fi
 
-# Clean up any metadata/AppleDouble files before signing
-find "$BUNDLE" -name ".DS_Store" -delete 2>/dev/null || true
-find "$BUNDLE" -name "._*" -delete 2>/dev/null || true
+find "$BUNDLE" \( -name .DS_Store -o -name '._*' \) -type f -delete
+bundle_version "$BUNDLE" >/dev/null
 
-# Signing: use a Developer ID identity when MACOS_SIGN_IDENTITY is set,
-# otherwise fall back to ad-hoc signing (required on Apple Silicon locally).
-# For notarization also set MACOS_NOTARY_PROFILE to a notarytool keychain profile.
 if [ -n "${MACOS_SIGN_IDENTITY:-}" ] && [ "$MACOS_SIGN_IDENTITY" != "-" ]; then
   echo "Signing with identity: $MACOS_SIGN_IDENTITY"
-  ENTITLEMENTS="$PUBLISH_DIR/MacExplorer.entitlements"
+  ENTITLEMENTS="$WORK_DIR/MacExplorer.entitlements"
   cat > "$ENTITLEMENTS" <<'ENTITLEMENTS_PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -156,134 +153,84 @@ if [ -n "${MACOS_SIGN_IDENTITY:-}" ] && [ "$MACOS_SIGN_IDENTITY" != "-" ]; then
 </plist>
 ENTITLEMENTS_PLIST
   codesign --force --deep --options runtime --entitlements "$ENTITLEMENTS" --sign "$MACOS_SIGN_IDENTITY" "$BUNDLE"
-  codesign --verify --deep --strict --verbose=2 "$BUNDLE"
-
-  if [ -n "${MACOS_NOTARY_PROFILE:-}" ]; then
-    echo "Notarizing app bundle..."
-    NOTARY_ZIP="$PUBLISH_DIR/MacExplorer-notarize.zip"
-    rm -f "$NOTARY_ZIP"
-    ditto -c -k --keepParent "$BUNDLE" "$NOTARY_ZIP"
-    xcrun notarytool submit "$NOTARY_ZIP" --keychain-profile "$MACOS_NOTARY_PROFILE" --wait
-    xcrun stapler staple "$BUNDLE"
-    xcrun stapler validate "$BUNDLE"
-    spctl -a -vv --type execute "$BUNDLE" || true
-    rm -f "$NOTARY_ZIP"
-  else
-    echo "Note: MACOS_NOTARY_PROFILE not set; skipping notarization."
-  fi
 else
   echo "Signing (ad-hoc)..."
   codesign --force --deep --sign - "$BUNDLE"
-  codesign --verify --deep --strict --verbose=2 "$BUNDLE"
+fi
+codesign --verify --deep --strict --verbose=2 "$BUNDLE"
+
+if [ -n "${MACOS_SIGN_IDENTITY:-}" ] && [ "$MACOS_SIGN_IDENTITY" != "-" ] && [ -n "${MACOS_NOTARY_PROFILE:-}" ]; then
+  echo "Notarizing app bundle..."
+  ditto -c -k --keepParent "$BUNDLE" "$WORK_DIR/notarize.zip"
+  xcrun notarytool submit "$WORK_DIR/notarize.zip" --keychain-profile "$MACOS_NOTARY_PROFILE" --wait
+  xcrun stapler staple "$BUNDLE"
+  xcrun stapler validate "$BUNDLE"
 fi
 
-# Build native macOS installer package (.pkg) that installs or updates in-place
-if [ "$DMG_ONLY" != true ]; then
+if [ "$FORMAT" != dmg-only ]; then
   echo "Creating PKG installer..."
-  PKG_ROOT="$PKG_STAGING/root"
-  PKG_SCRIPTS="$PKG_STAGING/scripts"
-
-  rm -rf "$PKG_STAGING"
+  PKG_ROOT="$WORK_DIR/pkg-root"
+  PKG_SCRIPTS="$WORK_DIR/pkg-scripts"
   mkdir -p "$PKG_ROOT/Applications" "$PKG_SCRIPTS"
-  cp -R "$BUNDLE" "$PKG_ROOT/Applications/"
-
-  # Preinstall script: gracefully quit any running instance and remove existing
-  # MacExplorer bundles before the new one is installed, so upgrades are clean
-  # and no duplicate copies remain in user Applications folders.
-  cat > "$PKG_SCRIPTS/preinstall" <<'PREINSTALL'
-#!/bin/bash
-if pgrep -x "MacExplorer" >/dev/null 2>&1; then
-  echo "Closing running MacExplorer instance for upgrade..."
-  pkill -x "MacExplorer" 2>/dev/null || true
-  for i in {1..10}; do
-    if ! pgrep -x "MacExplorer" >/dev/null 2>&1; then
-      break
-    fi
-    sleep 0.5
-  done
-  if pgrep -x "MacExplorer" >/dev/null 2>&1; then
-    pkill -9 -x "MacExplorer" 2>/dev/null || true
-  fi
-fi
-
-LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-remove_bundle() {
-  target="$1"
-  if [ -e "$target" ] || [ -L "$target" ]; then
-    echo "Removing existing installation: $target"
-    "$LSREGISTER" -u "$target" 2>/dev/null || true
-    rm -rf "$target" 2>/dev/null || true
-  fi
-}
-
-remove_bundle "/Applications/MacExplorer.app"
-for user_home in /Users/*; do
-  [ -d "$user_home" ] || continue
-  remove_bundle "$user_home/Applications/MacExplorer.app"
+  ditto "$BUNDLE" "$PKG_ROOT/Applications/$APP_NAME"
+  # Installer passes the target volume as the third argument.
+  {
+    printf '#!/usr/bin/env bash\nset -euo pipefail\n'
+    cat "$SCRIPT_DIR/lib/macos.sh"
+    cat <<'PREINSTALL'
+volume="${3%/}"
+for application in "$volume/Applications/MacExplorer.app" "$volume"/Users/*/Applications/MacExplorer.app; do
+  stop_application "$application"
+  remove_application "$application"
 done
-exit 0
 PREINSTALL
-  chmod +x "$PKG_SCRIPTS/preinstall"
-
-  # Postinstall script: clear quarantine and register with LaunchServices
-  cat > "$PKG_SCRIPTS/postinstall" <<'POSTINSTALL'
-#!/bin/bash
-TARGET="/Applications/MacExplorer.app"
-if [ -d "$TARGET" ]; then
-  xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null || true
-  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$TARGET" 2>/dev/null || true
-fi
-exit 0
-POSTINSTALL
-  chmod +x "$PKG_SCRIPTS/postinstall"
-
-  rm -f "artifacts/$PKG_NAME"
+  } > "$PKG_SCRIPTS/preinstall"
+  {
+    printf '#!/usr/bin/env bash\nset -euo pipefail\n'
+    cat "$SCRIPT_DIR/lib/macos.sh"
+    printf '\nregister_application "${3%%/}/Applications/MacExplorer.app"\n'
+  } > "$PKG_SCRIPTS/postinstall"
+  chmod +x "$PKG_SCRIPTS/preinstall" "$PKG_SCRIPTS/postinstall"
   pkgbuild \
     --root "$PKG_ROOT" \
     --scripts "$PKG_SCRIPTS" \
     --identifier "$BUNDLE_ID" \
     --version "$VERSION" \
     --install-location "/" \
-    "artifacts/$PKG_NAME" 2> >(grep -v "write: Permission denied" >&2)
-
-  rm -rf "$PKG_STAGING"
+    "$WORK_DIR/$PKG_NAME"
+  [ -s "$WORK_DIR/$PKG_NAME" ] || { echo "Error: PKG was not created." >&2; exit 1; }
 fi
 
-DMG_CREATED=false
-if [ "$PKG_ONLY" != true ]; then
-  # Stage the DMG contents. create-dmg adds the /Applications drop-link itself
-  # via --app-drop-link, so no symlink is pre-created here.
-  cp -R "$BUNDLE" "$STAGING_DIR/"
-
-  # Create the DMG
+if [ "$FORMAT" != pkg-only ]; then
+  STAGING_DIR="$WORK_DIR/dmg-staging"
+  mkdir -p "$STAGING_DIR"
+  ditto "$BUNDLE" "$STAGING_DIR/$APP_NAME"
   echo "Creating DMG..."
-  rm -f "artifacts/$DMG_NAME"
-  if create-dmg \
+  create-dmg \
     --volname "Mac Explorer" \
     --window-size 640 400 \
     --icon "$APP_NAME" 170 190 \
     --app-drop-link 470 190 \
     --hide-extension "$APP_NAME" \
-    "artifacts/$DMG_NAME" \
-    "$STAGING_DIR" 2>/dev/null; then
-    DMG_CREATED=true
-  else
-    echo "Note: create-dmg skipped or restricted (hdiutil virtual disk operations require unsandboxed execution)."
-    rm -f artifacts/rw.*.dmg
+    "$WORK_DIR/$DMG_NAME" \
+    "$STAGING_DIR"
+  [ -s "$WORK_DIR/$DMG_NAME" ] || { echo "Error: DMG was not created." >&2; exit 1; }
+fi
+
+# Publish only after every requested format has been generated.
+if [ -e "$PUBLISH_DIR/$APP_NAME" ]; then
+  BACKED_UP=true
+  if ! mv "$PUBLISH_DIR/$APP_NAME" "$BACKUP"; then
+    BACKED_UP=false
+    exit 1
   fi
+fi
+mv "$BUNDLE" "$PUBLISH_DIR/$APP_NAME"
+COMMITTED=true
+if [ "$FORMAT" != dmg-only ]; then mv "$WORK_DIR/$PKG_NAME" "$ARTIFACTS/$PKG_NAME"; fi
+if [ "$FORMAT" != pkg-only ]; then mv "$WORK_DIR/$DMG_NAME" "$ARTIFACTS/$DMG_NAME"; fi
 
-  rm -rf "$STAGING_DIR"
-fi
-
-echo ""
-echo "Done! Packaged Mac Explorer $VERSION for $RID:"
-if [ "$DMG_ONLY" != true ] && [ -f "artifacts/$PKG_NAME" ]; then
-  echo "  - PKG installer (installs/updates in-place): artifacts/$PKG_NAME"
-fi
-if [ "$PKG_ONLY" != true ] && [ "$DMG_CREATED" = true ]; then
-  echo "  - DMG installer (drag-and-drop):           artifacts/$DMG_NAME"
-fi
-echo ""
-echo "To install or update:"
-echo "  - Open artifacts/$PKG_NAME to install or upgrade via macOS Installer"
-echo "  - Or run: ./scripts/install.sh $RID"
+echo "Packaged Mac Explorer $VERSION for $RID:"
+if [ "$FORMAT" != dmg-only ]; then echo "  PKG: $ARTIFACTS/$PKG_NAME"; fi
+if [ "$FORMAT" != pkg-only ]; then echo "  DMG: $ARTIFACTS/$DMG_NAME"; fi
+echo "Install with: ./scripts/install.sh $RID --reuse"
