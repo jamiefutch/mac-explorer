@@ -93,6 +93,7 @@ public partial class App : Application
 
     private void ConfigureServices(IServiceCollection services)
     {
+        if (TrashService.CreateDefault() is { } trash) services.AddSingleton(trash);
         services.AddSingleton<IFileSystemService, FileSystemService>();
         services.AddSingleton<SettingsService>();
         services.AddSingleton<WindowRegistryService>();

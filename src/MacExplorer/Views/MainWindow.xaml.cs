@@ -320,6 +320,16 @@ public partial class MainWindow : Window
         OnPaneActivated(sender, e);
         await ExecuteCommandAsync(ViewModel?.DeleteCommand);
     }
+    private async void OnPanePutBackRequested(object? sender, EventArgs e)
+    {
+        OnPaneActivated(sender, e);
+        await RunGuardedAsync(() => ExecuteCommandAsync(ViewModel?.PutBackCommand));
+    }
+    private async void OnPaneEmptyTrashRequested(object? sender, EventArgs e)
+    {
+        OnPaneActivated(sender, e);
+        await ExecuteCommandAsync(ViewModel?.EmptyTrashCommand);
+    }
     private async void OnPanePropertiesRequested(object? sender, EventArgs e)
     {
         OnPaneActivated(sender, e);
@@ -364,13 +374,20 @@ public partial class MainWindow : Window
             }
             catch (Exception ex) { if (ViewModel is { } vm) vm.ActiveBrowser.StatusMessage = $"Could not add shortcut: {ex.Message}"; }
         };
+        var emptyTrash = new MenuItem { Header = "Empty Trash…" };
+        emptyTrash.Click += async (_, _) => await ExecuteCommandAsync(ViewModel?.EmptyTrashCommand);
+        var finder = new MenuItem { Header = "Open in Finder" };
+        finder.Click += (_, _) => ViewModel?.OpenTrashInFinder(_sidebarContextItem);
         remove.Click += (_, _) => ViewModel?.RemoveQuickAccessItem(_sidebarContextItem);
         menu.Items.Add(eject);
+        menu.Items.Add(emptyTrash);
+        menu.Items.Add(finder);
         menu.Items.Add(add);
         menu.Items.Add(remove);
         menu.Opening += (_, _) =>
         {
             eject.IsVisible = ViewModel?.CanEject(_sidebarContextItem) == true;
+            emptyTrash.IsVisible = finder.IsVisible = _sidebarContextItem?.ItemType == SidebarItemType.Trash;
             remove.IsVisible = _sidebarContextItem?.IsUserAdded == true;
         };
         sidebar.ContextMenu = menu;

@@ -690,7 +690,7 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         // A drive precedes a shortcut the user added for the same path, so the drive is selected.
         SelectedSidebarItem = _sidebarViewModel.Items.FirstOrDefault(item =>
-            item.ItemType is (SidebarItemType.Folder or SidebarItemType.Cloud or SidebarItemType.Drive) && !string.IsNullOrWhiteSpace(item.Path)
+            item.ItemType is (SidebarItemType.Folder or SidebarItemType.Cloud or SidebarItemType.Drive or SidebarItemType.Trash) && !string.IsNullOrWhiteSpace(item.Path)
             && !string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath)
             && PathSafety.Comparer.Equals(PathSafety.FullPath(item.Path), ActiveBrowser.CurrentPath));
     }
@@ -778,6 +778,12 @@ public partial class MainWindowViewModel : ViewModelBase
     [RelayCommand]
     private async Task ActivateSidebarItemAsync(SidebarItem? item)
     {
+        if (item is { ItemType: SidebarItemType.Trash })
+        {
+            try { await OpenTrashAsync(ActiveBrowser, item.Path); }
+            finally { SynchronizeSidebarSelection(); }
+            return;
+        }
         if (item is not { ItemType: SidebarItemType.Folder or SidebarItemType.Cloud or SidebarItemType.Drive or SidebarItemType.Search, Path.Length: > 0 }) return;
         var browser = ActiveBrowser;
         try
@@ -984,8 +990,8 @@ public partial class MainWindowViewModel : ViewModelBase
     }
 
     private bool CanOpen() => !_dialogBusy && !ActiveBrowser.IsBusy && ActiveBrowser.SelectedItems.Count == 1;
-    private bool CanNewFolder() => _dialogs is not null && !_dialogBusy && !ActiveBrowser.IsBusy && !string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath);
-    private bool CanRename() => _dialogs is not null && !_dialogBusy && ActiveBrowser.CanOperateOnSelection;
+    private bool CanNewFolder() => _dialogs is not null && !_dialogBusy && ActiveBrowser.CanCreate;
+    private bool CanRename() => CanDelete() && !ActiveBrowser.IsInTrash;
     private bool CanDelete() => _dialogs is not null && !_dialogBusy && ActiveBrowser.CanOperateOnSelection;
     private bool CanProperties() => _dialogs is not null && !_dialogBusy && !ActiveBrowser.IsBusy && ActiveBrowser.SelectedItems.Count > 0;
     private void UpdateCommands()
@@ -1005,11 +1011,12 @@ public partial class MainWindowViewModel : ViewModelBase
         OpenTerminalCommand.NotifyCanExecuteChanged();
         DiskUsageCommand.NotifyCanExecuteChanged();
         OpenWithCommand.NotifyCanExecuteChanged();
+        EmptyTrashCommand.NotifyCanExecuteChanged();
     }
 
     public bool CanOpenWithOtherApp => _externalApps.CanOpenWith;
     private bool HasSingleSelection => !_dialogBusy && !ActiveBrowser.IsBusy && ActiveBrowser.SelectedItems.Count == 1;
-    private bool CanDuplicate => !_dialogBusy && ActiveBrowser.CanOperateOnSelection;
+    private bool CanDuplicate => !_dialogBusy && ActiveBrowser.CanOperateOnSelection && !ActiveBrowser.IsInTrash;
     private bool CanOpenInNewTab => HasSingleSelection && CanCreateTab() && ActiveBrowser.SelectedItems[0].OpensAsFolder;
     private bool CanOpenWith => HasSingleSelection && CanOpenWithOtherApp && _dialogs is not null && !ActiveBrowser.SelectedItems[0].OpensAsFolder;
     private bool CanOpenTerminal => !string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath);
@@ -1058,7 +1065,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private FileBrowserViewModel OtherBrowser => IsLeftActive ? RightBrowser : LeftBrowser;
     public bool CanTransferToOtherPane => IsDualPaneVisible && !_dialogBusy && ActiveBrowser.CanOperateOnSelection
-        && !OtherBrowser.IsBusy && !string.IsNullOrWhiteSpace(OtherBrowser.CurrentPath)
+        && !OtherBrowser.IsBusy && !OtherBrowser.IsInTrash && !string.IsNullOrWhiteSpace(OtherBrowser.CurrentPath)
         && !PathSafety.Comparer.Equals(OtherBrowser.CurrentPath, ActiveBrowser.CurrentPath);
 
     [RelayCommand(CanExecute = nameof(CanTransferToOtherPane))]
@@ -1177,7 +1184,7 @@ public partial class MainWindowViewModel : ViewModelBase
             newName => browser.RenameItemAsync(path, newName)));
     }
 
-    [RelayCommand(CanExecute = nameof(CanDelete))]
+    [RelayCommand(CanExecute = nameof(CanRename))]
     private async Task DeleteAsync()
     {
         var browser = ActiveBrowser;

@@ -16,6 +16,8 @@ public interface IExternalAppService
     void OpenTerminal(string folder);
     /// <param name="application">The chosen app; null lets the operating system ask.</param>
     void OpenWith(string path, string? application);
+    void OpenInFinder(string folder) { }
+    void OpenFullDiskAccessSettings() { }
 }
 
 public sealed class ExternalAppService : IExternalAppService
@@ -28,6 +30,10 @@ public sealed class ExternalAppService : IExternalAppService
     public void OpenTerminal(string folder) => Start(TerminalCommand(Platform, Path.GetFullPath(folder)));
     public void OpenWith(string path, string? application) =>
         Start(OpenWithCommand(Platform, Path.GetFullPath(path), application));
+
+    public void OpenInFinder(string folder) => Start(new("/usr/bin/open", ["-a", "Finder", Path.GetFullPath(folder)]));
+    public void OpenFullDiskAccessSettings() =>
+        Start(new("/usr/bin/open", ["x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"]));
 
     // Absolute paths are passed as separate arguments, so no name is ever read as an option or by a shell.
     internal static ExternalCommand RevealCommand(HostPlatform platform, string path) => platform switch
