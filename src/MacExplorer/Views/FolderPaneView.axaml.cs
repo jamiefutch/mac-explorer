@@ -109,6 +109,8 @@ public partial class FolderPaneView : UserControl
     private readonly Border _activeIndicator;
     private readonly Border _paneBorder;
     private readonly StackPanel _busyOverlay;
+    private TypeAhead _typeAhead = new(TimeProvider.System);
+    internal TimeProvider TypeAheadClock { set => _typeAhead = new TypeAhead(value); }
     private readonly DispatcherTimer _busyDelay = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly Dictionary<ContextMenu, Action> _menuRefreshers = new();
     private Control? _dropTarget;
@@ -146,6 +148,7 @@ public partial class FolderPaneView : UserControl
         };
         foreach (var column in _details.Columns) column.CustomSortComparer = new ColumnSortComparer(column.SortMemberPath);
         _details.Sorting += OnSorting;
+        foreach (var view in new Control[] { _details, _list, _icons }) view.AddHandler(TextInputEvent, OnTypeAhead, RoutingStrategies.Tunnel);
         _details.SelectionChanged += (_, _) => SelectionChanged(_details);
         _list.SelectionChanged += (_, _) => SelectionChanged(_list);
         _icons.SelectionChanged += (_, _) => SelectionChanged(_icons);
@@ -341,6 +344,7 @@ public partial class FolderPaneView : UserControl
 
     private void BrowserPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(FileBrowserViewModel.CurrentPath)) _typeAhead.Clear();
         if (e.PropertyName == nameof(FileBrowserViewModel.Files)) ReplaceItemsSource();
         if (e.PropertyName == nameof(FileBrowserViewModel.ShowBusyMessage)) Dispatcher.UIThread.Post(UpdateBusyOverlay);
         if (e.PropertyName == nameof(FileBrowserViewModel.SelectedItems))
@@ -605,7 +609,8 @@ public partial class FolderPaneView : UserControl
         }
 
         // Space key: toggle selection of current item
-        if (e.KeyModifiers == KeyModifiers.None && e.Key == Key.Space)
+        if (e.Key == Key.Escape) _typeAhead.Clear();
+        if (e.KeyModifiers == KeyModifiers.None && e.Key == Key.Space && !_typeAhead.IsActive)
         {
             if (_targetIndex >= 0 && _targetIndex < items.Count)
             {
@@ -629,61 +634,25 @@ public partial class FolderPaneView : UserControl
                 return;
             }
         }
+    }
 
-        // Jump-to-Letter / Type-to-Select (Requirement 1: press 'a' and it highlights the next item that starts with 'a')
-        if (e.KeyModifiers == KeyModifiers.None || e.KeyModifiers == KeyModifiers.Shift)
-        {
-            char? ch = null;
-            if (e.Key >= Key.A && e.Key <= Key.Z)
-                ch = (char)('a' + (e.Key - Key.A));
-            else if (e.Key >= Key.D0 && e.Key <= Key.D9)
-                ch = (char)('0' + (e.Key - Key.D0));
-            else if (e.Key >= Key.NumPad0 && e.Key <= Key.NumPad9)
-                ch = (char)('0' + (e.Key - Key.NumPad0));
-
-            if (ch.HasValue)
-            {
-                var cur = VisibleSelection.Cast<FileSystemObject>().FirstOrDefault();
-                int currentIndex = cur is not null ? items.IndexOf(cur) : -1;
-                int targetIndex = -1;
-
-                // Search from currentIndex + 1 to end
-                for (int i = currentIndex + 1; i < items.Count; i++)
-                {
-                    if (items[i].Name.StartsWith(ch.Value.ToString(), StringComparison.CurrentCultureIgnoreCase))
-                    {
-                        targetIndex = i;
-                        break;
-                    }
-                }
-
-                // If not found, wrap around from 0 to currentIndex
-                if (targetIndex < 0)
-                {
-                    for (int i = 0; i <= currentIndex && i < items.Count; i++)
-                    {
-                        if (items[i].Name.StartsWith(ch.Value.ToString(), StringComparison.CurrentCultureIgnoreCase))
-                        {
-                            targetIndex = i;
-                            break;
-                        }
-                    }
-                }
-
-                if (targetIndex >= 0)
-                {
-                    _anchorIndex = targetIndex;
-                    _targetIndex = targetIndex;
-                    SelectSingle(items[targetIndex]);
-                    e.Handled = true;
-                    return;
-                }
-            }
-        }
+    private void OnTypeAhead(object? sender, TextInputEventArgs e)
+    {
+        if (e.Handled || e.Source is TextBox || string.IsNullOrEmpty(e.Text) || e.Text.Any(char.IsControl)) return;
+        if (string.IsNullOrWhiteSpace(e.Text) && !_typeAhead.IsActive) return;
+        var items = GetDisplayItems();
+        var current = VisibleSelection.Cast<FileSystemObject>().FirstOrDefault();
+        var target = _typeAhead.Find(e.Text, items.Select(item => item.Name).ToArray(), current is null ? -1 : items.IndexOf(current));
+        e.Handled = true;
+        if (target < 0) return;
+        _anchorIndex = target;
+        _targetIndex = target;
+        SelectSingle(items[target]);
     }
 
     private void OnPanePointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        _typeAhead.Clear();
         Activate();
         if (!IsKeyboardFocusWithin) VisibleView.Focus();
         var point = e.GetCurrentPoint(this);
