@@ -767,7 +767,10 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             Dispatcher.UIThread.Post(() => RunInBackground(() => RefreshIfAffectedAsync(args.AffectedDirectories), "Undo/redo refresh"));
     }
 
-    public Task RenameItemAsync(string sourcePath, string newName)
+    /// <summary>Set by the pane that shows this folder. Returns false when it cannot edit the name in place.</summary>
+    public Func<FileSystemObject, bool>? InlineRename { get; set; }
+
+    public Task RenameItemAsync(string sourcePath, string newName, bool select = true)
     {
         var source = PathSafety.FullPath(sourcePath);
         PathSafety.EnsureNotRoot(source);
@@ -781,7 +784,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             {
                 OperationType = "rename", SourcePath = source, DestinationPath = target, Timestamp = DateTime.UtcNow
             });
-        }, new[] { target });
+        }, select ? new[] { target } : null);
     }
     public Task CreateFolderInAsync(string parentPath, string name)
     {

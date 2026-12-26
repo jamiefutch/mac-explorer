@@ -1170,7 +1170,7 @@ public partial class MainWindowViewModel : ViewModelBase
             return;
         }
         var selected = browser.SelectedItems.SingleOrDefault();
-        if (selected is null) return;
+        if (selected is null || browser.InlineRename?.Invoke(selected) == true) return;
         var path = selected.Path;
         var name = selected.Name;
         await WithDialogAsync(browser, () => _dialogs!.EditNameAsync("Rename", name, "Rename",

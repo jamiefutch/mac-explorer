@@ -398,7 +398,8 @@ public class CloseWarningTests
         await SettleAsync();
 
         Assert.Equal((0, 0, 0), (quits, idle.ClosedCount, renaming.ClosedCount));
-        Assert.Contains("The disk is locked.", Texts(renaming.Window.OwnedWindows.Single()));
+        Assert.Contains("The disk is locked.", batch ? Texts(renaming.Window.OwnedWindows.Single())
+            : [renaming.Window.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Name == "RenameError" && text.IsEffectivelyVisible).Text!]);
 
         Request(quit, cancelled: false);
     }
@@ -410,9 +411,12 @@ public class CloseWarningTests
     {
         using var setup = await Setup.CreateAsync();
         var rename = await setup.StartRenameAsync(batch);
-        var dialog = setup.Window.OwnedWindows.Single();
-        dialog.Close();
-        Assert.Contains(dialog, setup.Window.OwnedWindows);
+        if (batch)
+        {
+            var dialog = setup.Window.OwnedWindows.Single();
+            dialog.Close();
+            Assert.Contains(dialog, setup.Window.OwnedWindows);
+        }
 
         setup.Window.Close();
         await WaitAsync(() => setup.Questions.Length == 1);
@@ -986,10 +990,16 @@ public class CloseWarningTests
             ViewModel.LeftBrowser.SetSelectedItems(ViewModel.LeftBrowser.Files.Take(batch ? 2 : 1).ToArray());
             ViewModel.RenameCommand.Execute(null);
             await SettleAsync();
+            if (!batch)
+            {
+                Window.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "RenameBox" && box.IsFocused).Text = "new.txt";
+                Window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                await WaitAsync(() => ViewModel.HasRunningOperation);
+                return pending;
+            }
             var dialog = Window.OwnedWindows.Single();
-            var input = dialog.GetVisualDescendants().OfType<TextBox>()
-                .First(box => !batch || box.PlaceholderText == "Add before name");
-            input.Text = batch ? "new-" : "new.txt";
+            var input = dialog.GetVisualDescendants().OfType<TextBox>().First(box => box.PlaceholderText == "Add before name");
+            input.Text = "new-";
             await SettleAsync();
             Click(dialog, "Rename");
             await WaitAsync(() => ViewModel.HasRunningOperation);

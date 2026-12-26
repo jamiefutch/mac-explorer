@@ -171,6 +171,7 @@ public partial class FolderPaneView : UserControl
         _details.AddHandler(DoubleTappedEvent, OnDetailsDoubleTapped, RoutingStrategies.Bubble, true);
         DataContextChanged += (_, _) => AttachBrowser(DataContext as FileBrowserViewModel);
         if (OperatingSystem.IsMacOS()) this.FindControl<TextBox>("FilterTextBox")!.PlaceholderText = "Filter this folder, or type tag:red";
+        InitializeRename();
         UpdatePresentation();
     }
 
@@ -178,11 +179,14 @@ public partial class FolderPaneView : UserControl
     {
         base.OnAttachedToVisualTree(e);
         AttachBrowser(DataContext as FileBrowserViewModel);
+        if (e.RootVisual.FindAncestorOfType<Window>(true) is { } window) window.Activated += OnWindowActivated;
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         SetDropTarget(null);
+        CloseRename();
+        if (e.RootVisual.FindAncestorOfType<Window>(true) is { } window) window.Activated -= OnWindowActivated;
         AttachBrowser(null);
         base.OnDetachedFromVisualTree(e);
     }
@@ -313,6 +317,7 @@ public partial class FolderPaneView : UserControl
     {
         var hadFocus = _details.IsKeyboardFocusWithin || _list.IsKeyboardFocusWithin || _icons.IsKeyboardFocusWithin;
         var paths = SelectedPaths();
+        CloseRename();
         _syncing = true;
         _anchorIndex = -1;
         _targetIndex = -1;
@@ -343,11 +348,14 @@ public partial class FolderPaneView : UserControl
         if (ReferenceEquals(browser, _browser)) return;
         if (_browser is not null) _browser.PropertyChanged -= BrowserPropertyChanged;
         if (_browser is not null) _browser.ItemRevealed -= OnItemRevealed;
+        if (_browser is not null) _browser.InlineRename = null;
+        CloseRename();
         if (_selectionSource is not null) _selectionSource.CollectionChanged -= BrowserSelectionChanged;
         _browser = browser;
         _selectionSource = browser?.SelectedItems;
         if (_browser is not null) _browser.PropertyChanged += BrowserPropertyChanged;
         if (_browser is not null) _browser.ItemRevealed += OnItemRevealed;
+        if (_browser is not null) _browser.InlineRename = RequestRename;
         UpdateColumnVisibility();
         if (_selectionSource is not null) _selectionSource.CollectionChanged += BrowserSelectionChanged;
         _busyDelay.Stop();
@@ -410,6 +418,7 @@ public partial class FolderPaneView : UserControl
             _list.ItemsSource = _items;
             _icons.ItemsSource = _items;
             RestoreVisibleSelection(paths);
+            if (!_renameBusy && _renaming is { } renaming && _browser?.Files.Any(file => PathSafety.Comparer.Equals(file.Path, renaming.Path)) != true) CloseRename();
         }
         finally { _syncing = false; }
         if (hadFocus && !IsKeyboardFocusWithin) VisibleView.Focus();
@@ -537,6 +546,7 @@ public partial class FolderPaneView : UserControl
     private void OnPaneKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Handled) return;
+        _renameDelay.Stop();
         var top = TopLevel.GetTopLevel(this);
         var focused = top?.FocusManager?.GetFocusedElement() as Control;
         if (focused is TextBox or NumericUpDown or ComboBox
@@ -687,9 +697,11 @@ public partial class FolderPaneView : UserControl
     {
         _typeAhead.Clear();
         Activate();
-        if (!IsKeyboardFocusWithin) VisibleView.Focus();
-        var point = e.GetCurrentPoint(this);
+        if (e.Source is Visual source && _renameLayer.IsVisualAncestorOf(source)) return;
         var item = ItemAt(e.Source);
+        TrackRenameClick(e, item);
+        if (!IsKeyboardFocusWithin || IsRenaming) VisibleView.Focus();
+        var point = e.GetCurrentPoint(this);
         _pendingSingleSelection = null;
 
         if (point.Properties.IsLeftButtonPressed)
@@ -784,6 +796,7 @@ public partial class FolderPaneView : UserControl
 
     private void OnPanePointerReleased(object? sender, PointerReleasedEventArgs e)
     {
+        StartRenameDelay(e);
         var pending = _pendingSingleSelection;
         _pendingSingleSelection = null;
         _dragCandidate = null;
