@@ -58,16 +58,15 @@ On macOS, Control aliases are also recognized for the primary-modifier shortcuts
 
 
 
-## Current release
+## Download
 
-Version 1.0.4 packages are available for Apple Silicon and Intel Macs:
+Packages are attached to [the latest release](https://github.com/jamiefutch/mac-explorer/releases/latest). If it has no package for your processor (Apple Silicon is `arm64`, Intel is `x64`), [build one yourself](#packaging-and-installation-macos).
 
-- Apple Silicon: `artifacts/MacExplorer-1.0.4-arm64.pkg` and `artifacts/MacExplorer-1.0.4-arm64.dmg`
-- Intel: `artifacts/MacExplorer-1.0.4-x64.pkg` and `artifacts/MacExplorer-1.0.4-x64.dmg`
+The packages are not notarized yet, so macOS can refuse to open them the first time. If it does, open **System Settings → Privacy & Security** and choose **Open Anyway**.
 
 ## Features
 
-The current source includes:
+This list describes the source code on this branch. The [release notes](https://github.com/jamiefutch/mac-explorer/releases) say what each published version contains.
 
 - **Navigation & Chrome**: A navigation/address/search row, Quick access sidebar, compact command bar, breadcrumbs with clickable segments, and status area.
 - **Address Bar**: Clicking a pane's address field selects its full path for quick replacement in every tab.
@@ -118,7 +117,7 @@ The test project includes filesystem and headless UI coverage. Native macOS inte
 
 - Trash undo depends on the platform returning the actual Trash destination; where it does not, the move succeeds but is not undoable. Permanent deletion still requires confirmation and is irreversible.
 - System file-clipboard interoperability and native Trash behavior require interactive macOS verification. External file lists are treated as copies because Avalonia does not expose a portable cut marker. Windows Recycle Bin moves do not currently expose a restore path to app-level Undo. Partial directory copies may leave partial destinations and are reported as failures.
-- Recursive copy refuses symbolic links; self/descendant destinations and filesystem-root mutations are guarded.
+- Symbolic links are copied as links: the copy points to the same target, and the target's contents are not copied. A folder cannot be copied or moved into itself, and a drive's root folder cannot be changed.
 - On macOS, the sidebar lists browsable volumes mounted directly in `/Volumes`; on Linux, mounts under `/media` and `/run/media`; on Windows, ready drives other than the system drive.
 - Ejecting is never forced and is refused while Mac Explorer is still changing files on the drive. On macOS it ejects every volume on that disk; internal drives are refused, and network shares are unmounted instead. Free space for macOS network shares is the last value macOS recorded, so it can be out of date. On Linux, the drive is unmounted with `umount`, which may need permission. Drives cannot be ejected on Windows.
 - Search is scoped to the active folder, not Spotlight/global indexed search.
