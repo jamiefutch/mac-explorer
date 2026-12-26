@@ -78,8 +78,7 @@ public class FileSystemService : IFileSystemService
         foreach (var entry in directory.EnumerateFileSystemInfos())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var isDirectory = (entry.Attributes & FileAttributes.Directory) != 0;
-            FileSystemObject item = isDirectory ? new DirectoryItem(entry.FullName) : new FileItem(entry.FullName);
+            FileSystemObject item = entry is DirectoryInfo folder ? new DirectoryItem(folder) : new FileItem((FileInfo)entry);
             items.Add((item, item.OpensAsFolder, items.Count));
         }
 

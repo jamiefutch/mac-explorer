@@ -16,6 +16,14 @@ public class FileItem : FileSystemObject
         LoadFileInfo();
     }
 
+    public FileItem(FileInfo info)
+    {
+        Path = info.FullName;
+        IsFile = true;
+        IsFolder = false;
+        LoadFileInfo(info);
+    }
+
     public FileItem(string name, string path, long size, string type, DateTime dateModified, DateTime dateCreated, DateTime dateAccessed, FileAttributes attributes)
     {
         Name = name;
@@ -31,7 +39,7 @@ public class FileItem : FileSystemObject
         LoadFileInfo();
     }
 
-    private void LoadFileInfo()
+    private void LoadFileInfo(FileInfo? listed = null)
     {
         // Set default values first
         if (string.IsNullOrEmpty(Path))
@@ -49,7 +57,8 @@ public class FileItem : FileSystemObject
 
         try
         {
-            if (!File.Exists(Path))
+            var fileInfo = listed ?? new FileInfo(Path);
+            if (!fileInfo.Exists)
             {
                 // File doesn't exist - use defaults
                 Name = System.IO.Path.GetFileName(Path);
@@ -58,8 +67,6 @@ public class FileItem : FileSystemObject
                 Icon = "file_generic";
                 return;
             }
-
-            var fileInfo = new FileInfo(Path);
 
             Name = fileInfo.Name;
             Size = fileInfo.Length;

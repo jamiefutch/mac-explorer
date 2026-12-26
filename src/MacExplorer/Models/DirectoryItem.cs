@@ -8,15 +8,19 @@ namespace MacExplorer.Models;
 /// </summary>
 public class DirectoryItem : FileSystemObject
 {
-    public DirectoryItem(string path)
+    public DirectoryItem(string path) : this(path, new DirectoryInfo(path)) { }
+
+    public DirectoryItem(DirectoryInfo info) : this(info.FullName, info) { }
+
+    private DirectoryItem(string path, DirectoryInfo info)
     {
         Path = path;
         IsFolder = true;
         IsFile = false;
         Type = "Folder";
         Icon = "folder";
-        Name = new DirectoryInfo(path).Name;
-        LoadDirectoryInfo();
+        Name = info.Name;
+        LoadDirectoryInfo(info);
     }
 
     public DirectoryItem(string name, string path, DateTime dateModified, DateTime dateCreated, DateTime dateAccessed, FileAttributes attributes)
@@ -32,17 +36,16 @@ public class DirectoryItem : FileSystemObject
         LoadDirectoryInfo();
     }
 
-    private void LoadDirectoryInfo()
+    private void LoadDirectoryInfo(DirectoryInfo? listed = null)
     {
         try
         {
             if (string.IsNullOrEmpty(Path))
                 return;
 
-            if (!Directory.Exists(Path))
+            var directoryInfo = listed ?? new DirectoryInfo(Path);
+            if (!directoryInfo.Exists)
                 return;
-
-            var directoryInfo = new DirectoryInfo(Path);
 
             Name = directoryInfo.Name;
             DateModified = directoryInfo.LastWriteTime;
