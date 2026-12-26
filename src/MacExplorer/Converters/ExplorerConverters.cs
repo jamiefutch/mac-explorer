@@ -45,42 +45,6 @@ public sealed class ExplorerIconConverter : IValueConverter
         throw new NotSupportedException();
 }
 
-public sealed class FileThumbnailConverter : IValueConverter
-{
-    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        if (value is not string path || !File.Exists(path))
-            return null;
-
-        var extension = System.IO.Path.GetExtension(path).ToLowerInvariant();
-        if (extension is not (".jpg" or ".jpeg" or ".png" or ".gif" or ".bmp"))
-            return null;
-
-        try
-        {
-            return new Bitmap(path);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
-            or ArgumentException or InvalidOperationException or NotSupportedException)
-        {
-            Log.Warning(exception, "Unable to load file thumbnail for {FilePath}", path);
-            return null;
-        }
-    }
-
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        throw new NotSupportedException();
-}
-
-public sealed class BooleanNegationConverter : IValueConverter
-{
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value is not true;
-
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value is not true;
-}
-
 public sealed class CutOpacityConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
