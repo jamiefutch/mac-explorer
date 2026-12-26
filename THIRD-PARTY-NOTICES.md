@@ -55,7 +55,6 @@ Mac Explorer uses the following third-party software. Package information below 
 | SkiaSharp.NativeAssets.Win32 | 3.119.4 | [MIT](https://licenses.nuget.org/MIT) | © Microsoft Corporation. All rights reserved. |
 | SkiaSharp | 3.119.4 | [MIT](https://licenses.nuget.org/MIT) | © Microsoft Corporation. All rights reserved. |
 | System.Diagnostics.EventLog | 6.0.0 | [MIT](https://licenses.nuget.org/MIT) | © Microsoft Corporation. All rights reserved. |
-| System.Reactive | 6.0.1 | [MIT](https://licenses.nuget.org/MIT) | Copyright (c) .NET Foundation and Contributors. |
 | Tmds.DBus.Protocol | 0.94.1 | [MIT](https://licenses.nuget.org/MIT) | Tom Deseyn |
 | xunit.analyzers | 1.27.0 | [Apache-2.0](https://licenses.nuget.org/Apache-2.0) | Copyright (C) .NET Foundation |
 | xunit.runner.visualstudio | 3.1.5 | [Apache-2.0](https://licenses.nuget.org/Apache-2.0) | Copyright (C) .NET Foundation |
