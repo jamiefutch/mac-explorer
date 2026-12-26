@@ -60,6 +60,7 @@ public partial class FileBrowserViewModel
     /// </summary>
     private void SetUnfiltered(IReadOnlyCollection<FileSystemObject> items)
     {
+        if (!ReferenceEquals(_unfiltered, items)) RunInBackground(RefreshFreeSpaceAsync, "Free space");
         _unfiltered = items;
         if (_annotations is null || ReferenceEquals(items, _annotated)) return;
         var known = new Dictionary<string, FileSystemObject>(PathSafety.Comparer);
@@ -110,8 +111,10 @@ public partial class FileBrowserViewModel
             if (!enabled) folder.MeasuredSize = null;
             folder.IsMeasuring = enabled && folder.MeasuredSize is null;
         }
+        InvalidateSummary();
         if (!enabled) return;
         var changed = false;
+        var sinceSummary = System.Diagnostics.Stopwatch.StartNew();
         foreach (var folder in folders)
         {
             FolderSize? size = null;
@@ -126,7 +129,11 @@ public partial class FileBrowserViewModel
             changed |= size != folder.MeasuredSize;
             folder.MeasuredSize = size;
             folder.IsMeasuring = false;
+            if (sinceSummary.ElapsedMilliseconds < 250) continue;
+            InvalidateSummary();
+            sinceSummary.Restart();
         }
+        InvalidateSummary();
         // The view sorts when it receives the items; do that once instead of moving rows for every folder.
         if (SortColumn == ExplorerColumnCatalog.Size && changed) OnPropertyChanged(nameof(Files));
     }

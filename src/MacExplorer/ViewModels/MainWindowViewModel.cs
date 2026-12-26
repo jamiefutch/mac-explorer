@@ -69,8 +69,8 @@ public partial class MainWindowViewModel : ViewModelBase
     public ObservableCollection<FileSystemObject> SelectedFiles => ActiveBrowser.SelectedItems;
     public ObservableCollection<BreadcrumbItem> Breadcrumbs { get; } = new();
     public IReadOnlyDictionary<string, string> ShortcutHints => ExplorerShortcuts.Hints;
-    public string SelectionSummary => ActiveBrowser.SelectedItemCount == 0
-        ? string.Empty : $"{ActiveBrowser.SelectedItemCount} selected";
+    public string SelectionSummary => ActiveBrowser.SelectionSummary;
+    public string FreeSpaceText => ActiveBrowser.FreeSpaceText;
     public bool IsEmpty => ActiveBrowser.Files.Count == 0;
     public bool CanCreateNewWindow => _browserFactory is not null;
     public bool CanMoveActiveTabToNewWindow =>
@@ -602,7 +602,9 @@ public partial class MainWindowViewModel : ViewModelBase
             if (args.PropertyName == nameof(FileBrowserViewModel.SelectedFile)) UpdatePreview();
             if (args.PropertyName == nameof(FileBrowserViewModel.CurrentPath)) SynchronizeChrome();
             if (args.PropertyName == nameof(FileBrowserViewModel.SelectedItems)) OnPropertyChanged(nameof(SelectedFiles));
+            if (args.PropertyName == nameof(FileBrowserViewModel.FreeSpaceText)) { OnPropertyChanged(nameof(FreeSpaceText)); return; }
             OnPropertyChanged(nameof(SelectionSummary));
+            if (args.PropertyName == nameof(FileBrowserViewModel.SelectionSummary)) return;
             OnPropertyChanged(nameof(IsEmpty));
             UpdateCommands();
         };
@@ -614,7 +616,7 @@ public partial class MainWindowViewModel : ViewModelBase
         };
         NotifyCollectionChangedEventHandler selectionChanged = (_, _) =>
         {
-            if (browser != ActiveBrowser) return;
+            if (browser != ActiveBrowser || browser.IsChangingSelection) return;
             OnPropertyChanged(nameof(SelectionSummary));
             UpdateCommands();
         };
@@ -625,6 +627,7 @@ public partial class MainWindowViewModel : ViewModelBase
                 foreach (var peer in Tabs.SelectMany(tab => new[] { tab.LeftBrowser, tab.RightBrowser })
                              .Where(peer => peer != browser).ToArray())
                     await peer.RefreshIfAffectedAsync(args.AffectedDirectories);
+                await Task.WhenAll(AllBrowsers().Select(peer => peer.RefreshFreeSpaceAsync()));
             }
             catch (Exception ex) { browser.StatusMessage = $"Could not refresh folders: {ex.Message}"; }
         };
@@ -672,6 +675,7 @@ public partial class MainWindowViewModel : ViewModelBase
             }
         }
         OnPropertyChanged(nameof(SelectionSummary));
+        OnPropertyChanged(nameof(FreeSpaceText));
         OnPropertyChanged(nameof(IsEmpty));
         UpdateCommands();
     }
