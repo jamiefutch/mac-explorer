@@ -191,6 +191,8 @@ The [install script](scripts/install.sh):
 - Removes a second copy from the other Applications folder, so that one installation remains; settings and themes are kept
 - Clears the quarantine attribute and registers the app with LaunchServices
 
+`./scripts/verify-package.sh osx-arm64` checks the created files and starts the app for a few seconds with an empty home folder. CI packages and verifies both processors on `master`, on tags and when started by hand, and keeps the files for five days.
+
 `bash scripts/tests/workflow.sh` tests both scripts in temporary folders with simulated system commands. It does not touch installed applications.
 
 ### Signing and notarization

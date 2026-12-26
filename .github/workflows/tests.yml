@@ -29,6 +29,8 @@ jobs:
           global-json-file: global.json
       - name: Build
         run: dotnet build src/MacExplorer.Tests/MacExplorer.Tests.csproj -c Release -nologo -v q
+      - name: Test scripts
+        run: bash scripts/tests/workflow.sh
       - name: Test
         run: |
           set +e
@@ -38,3 +40,36 @@ jobs:
           # Show each failure on the run page.
           grep -E '^ +Failed ' -A9 tests.log | awk '/^ +Failed /{if(t)print "::error::" t; t=$0; next}{t=t "%0A" $0}END{if(t)print "::error::" t}'
           exit $result
+
+  package:
+    needs: macos
+    if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            rid: osx-arm64
+          - os: macos-15-intel
+            rid: osx-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Install create-dmg
+        run: brew install create-dmg
+      - name: Package
+        run: ./scripts/package.sh ${{ matrix.rid }}
+      - name: Verify
+        run: ./scripts/verify-package.sh ${{ matrix.rid }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MacExplorer-${{ matrix.rid }}
+          path: |
+            artifacts/*.pkg
+            artifacts/*.dmg
+          if-no-files-found: error
+          retention-days: 5
