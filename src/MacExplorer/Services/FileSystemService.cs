@@ -165,7 +165,8 @@ public class FileSystemService : IFileSystemService
             createdFolders.Add(destination);
         }
         var folder = new DirectoryInfo(source);
-        foreach (var item in folder.EnumerateFiles().Concat<FileSystemInfo>(folder.EnumerateDirectories()))
+        var companions = new AttributeCompanions(source);
+        foreach (var item in folder.EnumerateFiles().Where(file => !companions.Contains(file)).Concat<FileSystemInfo>(folder.EnumerateDirectories()))
             CopyContents(item.FullName, Path.Combine(destination, item.Name), overwrite, root, createdFolders);
         if (!created) return;
         try { FolderMetadata.Copy(source, destination, _copyFolderAttributes); }
