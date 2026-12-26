@@ -174,6 +174,7 @@ staple() {
 SIGN_OPTIONS=(--force --sign "$SIGN_IDENTITY")
 if [ "$SIGN_IDENTITY" = - ]; then
   echo "Signing (ad-hoc)..."
+  SIGN_OPTIONS+=(--timestamp=none)
   APP_SIGN_OPTIONS=("${SIGN_OPTIONS[@]}")
 else
   echo "Signing with identity: $SIGN_IDENTITY"
