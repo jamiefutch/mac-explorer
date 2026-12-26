@@ -68,7 +68,7 @@ The packages are not notarized yet, so macOS can refuse to open them the first t
 
 This list describes the source code on this branch. The [release notes](https://github.com/jamiefutch/mac-explorer/releases) say what each published version contains.
 
-- **Navigation & Chrome**: A navigation/address/search row, Quick access sidebar, compact command bar, breadcrumbs with clickable segments, and status area.
+- **Navigation & Chrome**: A navigation/address/search row, Quick access sidebar, compact command bar, breadcrumbs with clickable segments, and a status bar with the number of items, the size of the selection and the free disk space.
 - **Address Bar**: Clicking a pane's address field selects its full path for quick replacement in every tab.
 - **iCloud Drive Integration**: On macOS, an iCloud Drive Quick access item when the local `CloudDocs` folder exists; it browses through the active pane like any other folder and relies on macOS for sync/download behavior.
 - **External Drives**: The Quick access sidebar shows external drives, disk images, and network shares that are mounted at launch, each with its name and free space, and updates within about two seconds when one is attached or ejected. Right-click a drive (or select it and press `Shift+F10`) and choose **Eject** to eject it; if it cannot be ejected, for example because an app is using it, a message explains why. Panes showing a removed drive open the nearest available parent folder.
@@ -82,7 +82,7 @@ This list describes the source code on this branch. The [release notes](https://
   - **Windows Explorer-Style Multi-Selection**: `Shift + Arrow Up/Down` (and `Shift + Left/Right` in Icons view) smoothly expands and contracts range selection anchored to the initial item. `Ctrl/Cmd + Click` and `Cmd/Ctrl + A` provide standard multi-selection.
 - **Hidden Files & Status Message Toggles**:
   - **Show/Hide Hidden (Dot) Files**: Toggle hidden files and folders (`.`-prefixed and hidden-attribute entries) via toolbar button or keyboard shortcut (`⌘⇧.` on macOS / `Ctrl+H` on Windows).
-  - **Show/Hide Status Messages**: Toggle the bottom status bar and completed operation notification cards via toolbar button or keyboard shortcut (`⌘⇧M` on macOS / `Ctrl+Shift+M` on Windows).
+  - **Show/Hide Status Messages**: Toggle the bottom status bar and completed operation notification cards via toolbar button or keyboard shortcut (`⌘⇧M` on macOS / `Ctrl+Shift+M` on Windows). The size of the selection and the free disk space stay visible.
 - **Search**: Folder-scoped recursive search with cancellation and stale-result rejection. Unreadable descendant folders produce warnings; root failures are reported. Combine words with wildcards and filters:
   - `*.pdf` or `report-?.txt` match the whole name; plain words match part of it.
   - `type:image` (also `video`, `audio`, `document`, `archive`, `folder`, `file`, or an extension such as `type:md`)

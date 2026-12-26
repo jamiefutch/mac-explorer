@@ -181,6 +181,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(ShowEmptyState));
         OnPropertyChanged(nameof(EmptyStateMessage));
+        InvalidateSummary();
     }
     partial void OnIsShowingSearchResultsChanged(bool value)
     {
@@ -214,6 +215,8 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     {
         AddressText = value;
         GitBranch = string.Empty;
+        InvalidateSummary();
+        RunInBackground(RefreshFreeSpaceAsync, "Free space");
         UpdateWatcher();
         NotifyAvailability();
     }
@@ -259,6 +262,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(SelectedFile));
         OnPropertyChanged(nameof(SelectedDirectory));
         OnPropertyChanged(nameof(SelectedItemCount));
+        InvalidateSummary();
         NotifyAvailability();
     }
     private void NotifyAvailability()
@@ -1168,7 +1172,11 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
                 HasPartialResults = true;
                 ReplaceFiles(shown);
             }
-            else foreach (var item in items.Where(IsShown)) Files.Add(item);
+            else
+            {
+                foreach (var item in items.Where(IsShown)) Files.Add(item);
+                InvalidateSummary();
+            }
             if (MayReport()) StatusMessage = $"{searching} {shown.Count} found";
         }
         var progress = Avalonia.Application.Current is null ? null : new SearchBatches(batch => Dispatcher.UIThread.Post(() => Show(batch)));
