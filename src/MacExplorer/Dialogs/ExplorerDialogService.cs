@@ -668,10 +668,16 @@ public sealed class ExplorerDialogService : IExplorerDialogService
     public async Task ShowArchiveAsync(string archivePath, IArchiveService archive)
     {
         var dialog = Create($"Archive — {Path.GetFileName(archivePath)}");
+        dialog.SizeToContent = SizeToContent.Manual;
+        dialog.CanResize = true;
         dialog.Width = 820;
         dialog.Height = 560;
-        var status = new TextBlock { Text = archive.DetectionMessage ?? "Loading archive…", TextWrapping = Avalonia.Media.TextWrapping.Wrap };
-        var search = new TextBox { PlaceholderText = "Search archive", Width = 220 };
+        dialog.MinWidth = 560;
+        dialog.MinHeight = 360;
+        var status = new TextBlock { Text = archive.DetectionMessage ?? "Loading archive…", TextWrapping = Avalonia.Media.TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        var install = new Button { Content = "Install 7-Zip", MinWidth = 120, IsVisible = false };
+        install.Classes.Add("primary");
+        var search = new TextBox { PlaceholderText = "Search archive", Width = 220, HorizontalAlignment = HorizontalAlignment.Left };
         var up = new Button { Content = "Up", MinWidth = 64 };
         var extract = new Button { Content = "Extract…", MinWidth = 88 };
         var extractAll = new Button { Content = "Extract all…", MinWidth = 104 };
@@ -748,27 +754,10 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         {
             if (!archive.IsAvailable)
             {
-                var install = new Button { Content = "Install 7-Zip", MinWidth = 120 };
-                install.Classes.Add("primary");
-                var installRow = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 8,
-                    Children = { status, install }
-                };
-                install.Click += async (_, _) =>
-                {
-                    install.IsEnabled = false;
-                    status.Text = "Installing 7-Zip…";
-                    var result = await archive.InstallAsync(
-                        new Progress<string>(line => status.Text = line));
-                    status.Text = result.Message;
-                    if (result.Success) await LoadAsync();
-                };
-                var content = dialog.Content as StackPanel;
-                if (content is not null) content.Children.Insert(1, installRow);
+                install.IsVisible = true;
                 return;
             }
+            install.IsVisible = false;
             busy = true;
             status.Text = "Loading archive…";
             try
@@ -782,6 +771,16 @@ public sealed class ExplorerDialogService : IExplorerDialogService
             catch (Exception ex) { status.Text = ex.Message; }
             finally { busy = false; RefreshVisible(); }
         }
+
+        install.Click += async (_, _) =>
+        {
+            install.IsEnabled = false;
+            status.Text = "Installing 7-Zip…";
+            var result = await archive.InstallAsync(new Progress<string>(line => status.Text = line));
+            status.Text = result.Message;
+            install.IsEnabled = true;
+            if (result.Success) await LoadAsync();
+        };
 
         async Task ExtractAsync(string[]? selected)
         {
@@ -850,44 +849,24 @@ public sealed class ExplorerDialogService : IExplorerDialogService
             catch (Exception ex) { status.Text = ex.Message; }
         };
 
-        dialog.Content = new StackPanel
+        var actions = new StackPanel { Spacing = 6, MinWidth = 140, Children = { extract, extractAll, addFiles, addFolder, delete } };
+        Grid.SetColumn(up, 1);
+        Grid.SetRow(list, 1);
+        Grid.SetRow(actions, 1);
+        Grid.SetColumn(actions, 1);
+        Grid.SetColumn(install, 1);
+        Grid.SetColumn(close, 2);
+        var footer = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 8, Children = { status, install, close } };
+        Grid.SetRow(footer, 2);
+        Grid.SetColumnSpan(footer, 2);
+        dialog.Content = new Grid
         {
             Margin = new Thickness(16),
-            Spacing = 10,
-            Children =
-            {
-                new Grid
-                {
-                    ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-                    Children =
-                    {
-                        search,
-                        new StackPanel
-                        {
-                            Orientation = Orientation.Horizontal,
-                            Spacing = 6,
-                            Children = { up, close }
-                        }
-                    }
-                },
-                status,
-                new Grid
-                {
-                    ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-                    Children =
-                    {
-                        list,
-                        new StackPanel
-                        {
-                            Orientation = Orientation.Vertical,
-                            Spacing = 6,
-                            MinWidth = 140,
-                            Margin = new Thickness(10, 0, 0, 0),
-                            Children = { extract, extractAll, addFiles, addFolder, delete }
-                        }
-                    }
-                }
-            }
+            RowDefinitions = new RowDefinitions("Auto,*,Auto"),
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            RowSpacing = 10,
+            ColumnSpacing = 10,
+            Children = { search, up, list, actions, footer }
         };
         dialog.Opened += async (_, _) => await LoadAsync();
         _archiveDialog = dialog;
