@@ -165,4 +165,42 @@ public class ExFatCopyTests(ExFatVolumes volumes) : IClassFixture<ExFatVolumes>
         Assert.Equal("notes", File.ReadAllText(Path.Combine(folder, "notes.txt")));
         Assert.Equal("written by hand", File.ReadAllText(Path.Combine(folder, "._notes.txt")));
     }
+
+    [Fact]
+    public async Task AnUnexpectedErrorNumberStillMovesToAnotherDrive()
+    {
+        var source = Create(Work());
+        var moved = Path.Combine(Work(true), "moved");
+
+        await new FileSystemService((_, _) => throw new IOException("Unknown error: 203", 203)).MoveAsync(source, moved);
+
+        AssertComplete(moved);
+        Assert.False(Directory.Exists(source));
+    }
+
+    [Fact]
+    public async Task AnUnexpectedErrorNumberOnTheSameDriveIsReported()
+    {
+        var source = Create(Work());
+        var moved = Path.Combine(Work(), "moved");
+
+        await Assert.ThrowsAsync<IOException>(() => new FileSystemService((_, _) => throw new IOException("Unknown error: 203", 203)).MoveAsync(source, moved));
+
+        AssertComplete(source);
+        Assert.False(Directory.Exists(moved));
+    }
+
+    [Fact]
+    public async Task AnExistingFolderOnAnotherDriveIsNotMergedInto()
+    {
+        var source = Create(Work());
+        var target = Directory.CreateDirectory(Path.Combine(Work(true), "moved")).FullName;
+        File.WriteAllText(Path.Combine(target, "a.txt"), "existing");
+
+        await Assert.ThrowsAnyAsync<IOException>(() => new FileSystemService().MoveAsync(source, target));
+
+        AssertComplete(source);
+        Assert.Equal("existing", File.ReadAllText(Path.Combine(target, "a.txt")));
+        Assert.Single(Directory.GetFiles(target), path => !Path.GetFileName(path).StartsWith("._", StringComparison.Ordinal));
+    }
 }
