@@ -65,6 +65,8 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private ObservableCollection<FileSystemObject> _selectedItems = new();
     [ObservableProperty] private string _searchQuery = string.Empty;
     [ObservableProperty] private bool _isSearching;
+    [ObservableProperty] private bool _isShowingSearchResults;
+    private (string Column, bool Descending) _listingSort = (ExplorerColumnCatalog.Name, false);
     [ObservableProperty] private bool _isWorking;
     [ObservableProperty] private bool _showDotFiles;
     [ObservableProperty] private bool _showStatusMessages = true;
@@ -174,6 +176,11 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(ShowEmptyState));
         OnPropertyChanged(nameof(EmptyStateMessage));
     }
+    partial void OnIsShowingSearchResultsChanged(bool value)
+    {
+        if (value) _listingSort = (SortColumn, SortDescending);
+        else if (SortColumn == ExplorerColumnCatalog.Location) (SortColumn, SortDescending) = _listingSort;
+    }
     partial void OnIsSearchingChanged(bool value) => NotifyAvailability();
     partial void OnIsWorkingChanged(bool value)
     {
@@ -183,7 +190,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         // Yield so the operation that just finished can complete its own follow-up first.
         RunInBackground(async () => { await Task.Yield(); await LeaveRemovedVolumesAsync(); }, "Leaving removed drive");
     }
-    partial void OnShowDotFilesChanged(bool value) => ReplaceFiles(_listing);
+    partial void OnShowDotFilesChanged(bool value) => ReplaceFiles(_unfiltered);
     partial void OnFilterTextChanged(string value) => ReplaceFiles(_unfiltered);
     partial void OnIsFilterVisibleChanged(bool value) { if (!value) FilterText = string.Empty; }
     partial void OnShowStatusMessagesChanged(bool value)
@@ -435,6 +442,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
                 _unfiltered = Array.Empty<FileSystemObject>();
                 IsFilterVisible = false;
             }
+            IsShowingSearchResults = false;
             await ReplaceFilesBatchedAsync(loaded, same ? null : Array.Empty<string>(), cancellationToken);
             // Commit history only after a successful load. Failed Back/Forward does not lose its entry.
             if (historyDirection < 0) _history.GoBack();
@@ -448,12 +456,14 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            IsShowingSearchResults = false;
             ReplaceFiles(_listing);
             return;
         }
         catch (Exception ex)
         {
             Serilog.Log.Warning(ex, "Unable to open folder {Path}", path);
+            IsShowingSearchResults = false;
             ReplaceFiles(_listing);
             StatusMessage = $"Unable to open folder: {ex.Message}";
         }
@@ -479,6 +489,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         try
         {
             _listing = await FetchAsync(CurrentPath, cancellationToken);
+            IsShowingSearchResults = false;
             await ReplaceFilesBatchedAsync(_listing, _preferredSelection, cancellationToken);
             _preferredSelection = null;
             _ = AnnotateAsync();
@@ -506,6 +517,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     /// <summary>Clears the pane, then opens the closest listable ancestor of <paramref name="path"/>.</summary>
     private async Task<bool> OpenNearestParentAsync(string path, CancellationToken cancellationToken)
     {
+        IsShowingSearchResults = false;
         _listing.Clear();
         _preferredSelection = null;
         ReplaceFiles(_listing, Array.Empty<string>());
@@ -1075,6 +1087,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     }
     private void ShowListing()
     {
+        IsShowingSearchResults = false;
         ReplaceFiles(_listing);
         _ = AnnotateAsync();
         StatusMessage = string.Empty;
@@ -1129,7 +1142,10 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             var results = await _searchService.SearchAsync(query, path, token);
             token.ThrowIfCancellationRequested();
             if (generation != _searchGeneration || !PathSafety.Comparer.Equals(path, CurrentPath) || query != SearchQuery) return;
-            await ReplaceFilesBatchedAsync(results.OfType<FileSystemObject>(), null, token);
+            var items = results.OfType<FileSystemObject>().ToList();
+            foreach (var item in items) item.Location = RelativeLocation(path, item.Path);
+            IsShowingSearchResults = true;
+            await ReplaceFilesBatchedAsync(items, null, token);
             _ = AnnotateAsync();
             var warnings = (results as SearchResults)?.Warnings.Count ?? 0;
             if (MayReport()) StatusMessage = $"Found {Files.Count} items" + (warnings > 0 ? $"; {warnings} folders could not be read. {(results as SearchResults)!.Warnings[0]}" : "");
@@ -1146,6 +1162,30 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             cts.Dispose();
         }
     }
+    private static string RelativeLocation(string root, string path) =>
+        Path.GetDirectoryName(path) is { } folder && Path.GetRelativePath(root, folder) is var relative && relative != "." ? relative : string.Empty;
+
+    /// <summary>Raised when an item was selected by the program and should be scrolled into view.</summary>
+    public event EventHandler<FileSystemObject>? ItemRevealed;
+
+    /// <summary>Opens the folder that contains <paramref name="path"/> and selects the item.</summary>
+    public async Task<bool> ShowInEnclosingFolderAsync(string path)
+    {
+        var target = PathSafety.FullPath(path);
+        if (Path.GetDirectoryName(target) is not { } folder) return false;
+        await NavigateToAsync(folder);
+        if (!PathSafety.Comparer.Equals(CurrentPath, folder)) return false;
+        IsFilterVisible = false;
+        if (Files.FirstOrDefault(file => PathSafety.Comparer.Equals(file.Path, target)) is not { } item)
+        {
+            if (StatusMessage.Length == 0) StatusMessage = $"“{Path.GetFileName(target)}” is no longer in this folder or is hidden.";
+            return false;
+        }
+        SetSelectedItems([item]);
+        ItemRevealed?.Invoke(this, item);
+        return true;
+    }
+
     private async Task<List<FileSystemObject>> FetchAsync(string path, CancellationToken cancellationToken)
         => (await _fileSystemService.GetFileSystemObjectsAsync(path, cancellationToken))
             .OfType<FileSystemObject>().ToList();

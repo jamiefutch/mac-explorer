@@ -310,6 +310,10 @@ public abstract class FileSystemObject : INotifyPropertyChanged
         }
     }
 
+    /// <summary>The folder of a search result, relative to the searched folder. Empty for items directly in it.</summary>
+    public string Location { get; set; } = string.Empty;
+    public string NameHint => Location.Length == 0 ? Name : $"{Name}\n{Path}";
+
     public bool IsFolder { get; protected set; }
     public bool IsPackage { get; protected set; }
     public bool OpensAsFolder => IsFolder && !IsPackage;

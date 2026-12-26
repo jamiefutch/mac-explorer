@@ -108,9 +108,17 @@
                         Opacity="{Binding IsCut, Converter={StaticResource CutOpacity}}">
                     <Path Classes="fileIcon" Classes.folder="{Binding OpensAsFolder}" Data="{Binding ., Converter={StaticResource ItemIcon}}" />
                     <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" Margin="8,0,0,0"
-                               VerticalAlignment="Center" ToolTip.Tip="{Binding Name}" />
+                               VerticalAlignment="Center" ToolTip.Tip="{Binding NameHint}" />
                     <ContentControl Grid.Column="2" Content="{Binding .}" ContentTemplate="{StaticResource ItemMarks}" Margin="6,0,0,0" Focusable="False" />
                   </Grid>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+            <DataGridTemplateColumn Header="Location" SortMemberPath="Location" Width="200" MinWidth="100" IsVisible="False">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate x:DataType="models:FileSystemObject">
+                  <TextBlock Text="{Binding Location}" ToolTip.Tip="{Binding Path}" TextTrimming="CharacterEllipsis"
+                             VerticalAlignment="Center" Classes="fileMetadata" Margin="10,0" />
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
@@ -146,7 +154,7 @@
               <Grid ColumnDefinitions="18,*,Auto" Opacity="{Binding IsCut, Converter={StaticResource CutOpacity}}">
                 <Path Classes="fileIcon" Classes.folder="{Binding OpensAsFolder}" Data="{Binding ., Converter={StaticResource ItemIcon}}" />
                 <TextBlock Grid.Column="1" Text="{Binding Name}" Margin="8,0,0,0" VerticalAlignment="Center"
-                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding NameHint}" />
                 <ContentControl Grid.Column="2" Content="{Binding .}" ContentTemplate="{StaticResource ItemMarks}" Margin="6,0,0,0" Focusable="False" />
               </Grid>
             </DataTemplate>
@@ -171,7 +179,7 @@
                                   VerticalAlignment="Top" Focusable="False" />
                 </Grid>
                 <TextBlock Text="{Binding Name}" TextAlignment="Center" TextTrimming="CharacterEllipsis"
-                           MaxLines="2" TextWrapping="Wrap" ToolTip.Tip="{Binding Name}" />
+                           MaxLines="2" TextWrapping="Wrap" ToolTip.Tip="{Binding NameHint}" />
               </StackPanel>
             </DataTemplate>
           </ListBox.ItemTemplate>
