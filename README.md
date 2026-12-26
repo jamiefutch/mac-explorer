@@ -24,10 +24,10 @@ File operations target the focused folder pane rather than text editors. Address
 | Refresh | `⌘R` or `F5` | `F5` |
 | Copy / Cut / Paste | `⌘C` / `⌘X` / `⌘V` | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` |
 | Select all | `⌘A` | `Ctrl+A` |
-| Jump to item (type-ahead) | `A-Z`, `0-9` | `A-Z`, `0-9` |
+| Jump to item (type-ahead) | Type the start of its name | Type the start of its name |
 | Navigate items | `Up` / `Down` (or `Left` / `Right` in Icons) | `Up` / `Down` (or `Left` / `Right` in Icons) |
 | Range selection | `Shift + Up/Down` (`Shift + Left/Right`) | `Shift + Up/Down` (`Shift + Left/Right`) |
-| Toggle item selection | `Space` | `Space` |
+| Toggle item selection | `Space` (not while typing a name) | `Space` (not while typing a name) |
 | First / last item | `Home` / `End` | `Home` / `End` |
 | Filter the current folder | `⌘F` | `Ctrl+F` |
 | Go to a recent or Quick Access folder | `⌘P` | `Ctrl+P` |
@@ -78,7 +78,7 @@ The current source includes:
 - **Multi-Tab Workspace**: Multiple tabs, each retaining independent left/right browser pane states, plus new, close, and switch-tab commands.
 - **Folder Navigation & History**: Folder navigation with history committed after successful loading, refresh selection retention by path, and busy-state command availability. Directory enumeration accepts cancellation tokens.
 - **Keyboard Navigation & Type-to-Select**:
-  - **Type-ahead / Jump-to-letter**: Pressing alphanumeric keys (`A-Z`, `0-9`) immediately selects and scrolls to the next matching item starting with that character, cycling with wrap-around.
+  - **Type-ahead / Jump-to-letter**: Typing the start of a name selects and scrolls to it. Letters typed within a second of each other form a prefix, and any character works, including accented and non-Latin letters. Repeating one letter steps through the names that start with it.
   - **Full Keyboard Navigation**: Arrow keys (`Up`/`Down` across all presentations, `Left`/`Right` in Icons view), `Home`/`End` to jump to the first/last item, and `Space` to toggle item selection.
   - **Windows Explorer-Style Multi-Selection**: `Shift + Arrow Up/Down` (and `Shift + Left/Right` in Icons view) smoothly expands and contracts range selection anchored to the initial item. `Ctrl/Cmd + Click` and `Cmd/Ctrl + A` provide standard multi-selection.
 - **Hidden Files & Status Message Toggles**:

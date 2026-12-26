@@ -344,33 +344,24 @@ public class FolderPaneViewTests
             Dispatcher.UIThread.RunJobs();
 
             // Press 'a' -> should select first item starting with 'a' (apple)
-            window.KeyPressQwerty(PhysicalKey.A, RawInputModifiers.None);
-            window.KeyReleaseQwerty(PhysicalKey.A, RawInputModifiers.None);
-            Dispatcher.UIThread.RunJobs();
+            TypeAheadTests.Type(window, PhysicalKey.A, "a");
             Assert.Equal("apple.txt", browser.SelectedFile?.Name);
 
             // Press 'a' -> should select next item starting with 'a' (archive)
-            window.KeyPressQwerty(PhysicalKey.A, RawInputModifiers.None);
-            window.KeyReleaseQwerty(PhysicalKey.A, RawInputModifiers.None);
-            Dispatcher.UIThread.RunJobs();
+            TypeAheadTests.Type(window, PhysicalKey.A, "a");
             Assert.Equal("archive.zip", browser.SelectedFile?.Name);
 
             // Press 'a' -> should select next item starting with 'a' (avocado)
-            window.KeyPressQwerty(PhysicalKey.A, RawInputModifiers.None);
-            window.KeyReleaseQwerty(PhysicalKey.A, RawInputModifiers.None);
-            Dispatcher.UIThread.RunJobs();
+            TypeAheadTests.Type(window, PhysicalKey.A, "a");
             Assert.Equal("avocado.png", browser.SelectedFile?.Name);
 
             // Press 'a' -> should cycle back to apple.txt
-            window.KeyPressQwerty(PhysicalKey.A, RawInputModifiers.None);
-            window.KeyReleaseQwerty(PhysicalKey.A, RawInputModifiers.None);
-            Dispatcher.UIThread.RunJobs();
+            TypeAheadTests.Type(window, PhysicalKey.A, "a");
             Assert.Equal("apple.txt", browser.SelectedFile?.Name);
 
             // Press 'b' -> should select banana.txt
-            window.KeyPressQwerty(PhysicalKey.B, RawInputModifiers.None);
-            window.KeyReleaseQwerty(PhysicalKey.B, RawInputModifiers.None);
-            Dispatcher.UIThread.RunJobs();
+            pane.TypeAheadClock = TimeProvider.System;
+            TypeAheadTests.Type(window, PhysicalKey.B, "b");
             Assert.Equal("banana.txt", browser.SelectedFile?.Name);
         }
         finally { window.Close(); }
