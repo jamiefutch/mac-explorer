@@ -56,9 +56,11 @@ public class DirectoryItem : FileSystemObject
             ChildCount = 0;
             HasSubdirectories = false;
             IsRoot = IsRootDirectory(Path);
-            Type = "Folder";
+            IsPackage = Services.MacPackages.IsPackage(directoryInfo);
+            Type = IsPackage ? PackageType(directoryInfo.Extension) : "Folder";
+            if (IsPackage) Extension = directoryInfo.Extension.ToLowerInvariant();
             CanPreview = false;
-            Icon = "folder";
+            Icon = IsPackage ? "file_generic" : "folder";
         }
         catch
         {
@@ -69,6 +71,9 @@ public class DirectoryItem : FileSystemObject
             Icon = "folder";
         }
     }
+
+    public static string PackageType(string extension) =>
+        extension.Equals(".app", StringComparison.OrdinalIgnoreCase) ? "Application" : "Package";
 
     public int ChildCount { get; private set; }
     public bool HasSubdirectories { get; private set; }

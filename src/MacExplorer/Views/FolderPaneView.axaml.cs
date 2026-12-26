@@ -856,7 +856,7 @@ public partial class FolderPaneView : UserControl
     {
         var visual = this.GetVisualAt(e.GetPosition(this));
         var item = ItemAt(visual);
-        if (item is { IsFolder: true }) return item.Path;
+        if (item is { OpensAsFolder: true }) return item.Path;
         return _browser?.CurrentPath;
     }
 
@@ -884,7 +884,7 @@ public partial class FolderPaneView : UserControl
         var visual = this.GetVisualAt(e.GetPosition(this));
         var container = visual?.GetVisualAncestors().Prepend(visual).OfType<Control>()
             .FirstOrDefault(control => control is DataGridRow or ListBoxItem);
-        SetDropTarget(container?.DataContext is FileSystemObject { IsFolder: true } ? container : _paneBorder);
+        SetDropTarget(container?.DataContext is FileSystemObject { OpensAsFolder: true } ? container : _paneBorder);
         e.DragEffects = copy ? DragDropEffects.Copy : DragDropEffects.Move;
         e.Handled = true;
     }
@@ -1034,9 +1034,13 @@ public partial class FolderPaneView : UserControl
             if (browser.SelectedItems.Count == 1)
                 OpenRequested?.Invoke(this, new FileOpenRequestedEventArgs(browser.SelectedItems[0]));
         }));
-        AddWhen(Requested("Open in New Tab", ExplorerAction.OpenInNewTab, "IconNewTab"), () => browser.SelectedFile is { IsFolder: true });
+        AddWhen(Requested("Open in New Tab", ExplorerAction.OpenInNewTab, "IconNewTab"), () => browser.SelectedFile is { OpensAsFolder: true });
+        AddWhen(ActionItem(browser, "Show Package Contents", null, "IconFolder", "CanRename", async () =>
+        {
+            if (browser.SelectedFile is { IsPackage: true } package) await browser.NavigateToAsync(package.Path);
+        }), () => browser.SelectedFile is { IsPackage: true });
         AddWhen(Requested("Open With…", ExplorerAction.OpenWith, "IconFile"),
-            () => browser.SelectedFile is { IsFolder: false } && ExternalAppService.Platform != HostPlatform.Other);
+            () => browser.SelectedFile is { OpensAsFolder: false } && ExternalAppService.Platform != HostPlatform.Other);
         AddWhen(ActionItem(browser, "Open Archive", ExplorerAction.Open, "IconFile", "CanRename", () =>
             ArchiveRequested?.Invoke(this, EventArgs.Empty)), IsArchive);
         AddWhen(ActionItem(browser, "Extract Archive…", null, "IconFile", "CanRename", () =>

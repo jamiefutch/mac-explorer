@@ -79,7 +79,8 @@ public class FileSystemService : IFileSystemService
         {
             cancellationToken.ThrowIfCancellationRequested();
             var isDirectory = (entry.Attributes & FileAttributes.Directory) != 0;
-            items.Add((isDirectory ? new DirectoryItem(entry.FullName) : new FileItem(entry.FullName), isDirectory, items.Count));
+            FileSystemObject item = isDirectory ? new DirectoryItem(entry.FullName) : new FileItem(entry.FullName);
+            items.Add((item, item.OpensAsFolder, items.Count));
         }
 
         items.Sort((left, right) =>
