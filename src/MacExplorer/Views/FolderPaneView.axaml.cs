@@ -191,7 +191,11 @@ public partial class FolderPaneView : UserControl
     {
         base.OnPropertyChanged(change);
         if (_details is null) return; // Styled properties can change while XAML loads.
-        if (change.Property == ViewModeIndexProperty) UpdatePresentation();
+        if (change.Property == ViewModeIndexProperty)
+        {
+            UpdatePresentation();
+            KeepSelectionVisible();
+        }
         if (change.Property == IsActiveProperty) _activeIndicator.Opacity = IsActive ? 1 : 0;
     }
 
@@ -430,7 +434,13 @@ public partial class FolderPaneView : UserControl
             _items.SortDescriptions.Clear();
             _items.SortDescriptions.Add(CreateSort());
         }
+        KeepSelectionVisible();
     }
+
+    private void KeepSelectionVisible() => Dispatcher.UIThread.Post(() =>
+    {
+        if (_browser is { SelectedItems.Count: > 0 } browser && browser.Files.Contains(browser.SelectedItems[0])) ScrollItemIntoView(browser.SelectedItems[0]);
+    }, DispatcherPriority.Loaded);
 
     private void BrowserSelectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {

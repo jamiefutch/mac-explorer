@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="using:MacExplorer.Controls"
              xmlns:models="using:MacExplorer.Models"
              xmlns:vm="using:MacExplorer.ViewModels"
              xmlns:services="using:MacExplorer.Services"
@@ -163,7 +164,7 @@
         <ListBox x:Name="Icons" Classes="fileView" Focusable="True" SelectionMode="Multiple" IsVisible="False" BorderThickness="0"
                  Foreground="{DynamicResource ExplorerTextBrush}"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-          <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+          <ListBox.ItemsPanel><ItemsPanelTemplate><controls:VirtualizingIconPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="models:FileSystemObject">
               <StackPanel Width="124" Height="128" Spacing="8" VerticalAlignment="Center"
