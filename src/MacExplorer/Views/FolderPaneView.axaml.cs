@@ -99,6 +99,7 @@ public partial class FolderPaneView : UserControl
     public event EventHandler? DeleteRequested;
     public event EventHandler? TrashRequested;
     public event EventHandler? PutBackRequested;
+    public event EventHandler? PrivacySettingsRequested;
     public event EventHandler? EmptyTrashRequested;
     public event EventHandler? PropertiesRequested;
     public event EventHandler? NewFolderRequested;
@@ -1029,6 +1030,8 @@ public partial class FolderPaneView : UserControl
         finally { _syncing = false; }
         SelectionChanged(VisibleView);
     }
+
+    private void OnPrivacySettingsClick(object? sender, RoutedEventArgs e) => PrivacySettingsRequested?.Invoke(this, EventArgs.Empty);
 
     private ContextMenu CreateContextMenu(FileBrowserViewModel browser)
     {

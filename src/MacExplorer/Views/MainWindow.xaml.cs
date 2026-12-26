@@ -325,6 +325,11 @@ public partial class MainWindow : Window
         OnPaneActivated(sender, e);
         await RunGuardedAsync(() => ExecuteCommandAsync(ViewModel?.PutBackCommand));
     }
+    private void OnPanePrivacySettingsRequested(object? sender, EventArgs e)
+    {
+        OnPaneActivated(sender, e);
+        ViewModel?.OpenPrivacySettings();
+    }
     private async void OnPaneEmptyTrashRequested(object? sender, EventArgs e)
     {
         OnPaneActivated(sender, e);

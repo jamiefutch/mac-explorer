@@ -22,26 +22,6 @@ public sealed partial class ExplorerDialogService
         return await dialog.ShowDialog<bool>(_owner);
     }
 
-    public async Task<TrashAccessChoice> ExplainTrashAccessAsync()
-    {
-        var dialog = Create("Mac Explorer cannot read the Trash");
-        Button Choice(string text, TrashAccessChoice choice)
-        {
-            var button = new Button { Content = text, MinWidth = 88 };
-            button.Click += (_, _) => dialog.Close(choice);
-            return button;
-        }
-        var cancel = Choice("Cancel", TrashAccessChoice.None);
-        cancel.IsCancel = true;
-        var settings = Choice("Open System Settings", TrashAccessChoice.OpenSettings);
-        settings.IsDefault = true;
-        dialog.Content = Message("macOS protects the Trash. To see it here, turn on Mac Explorer in System Settings under "
-            + "Privacy & Security → Full Disk Access, then open Mac Explorer again.\n\nFinder can always show the Trash.",
-            cancel, Choice("Open in Finder", TrashAccessChoice.OpenInFinder), settings);
-        dialog.Opened += (_, _) => settings.Focus();
-        return await dialog.ShowDialog<TrashAccessChoice>(_owner);
-    }
-
     private static StackPanel Message(string text, params Control[] buttons)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
