@@ -59,9 +59,36 @@ public sealed class ArchiveService : IArchiveService
         RequireAvailable();
         var fullArchive = PathSafety.FullPath(archivePath);
         RequireExistingFile(fullArchive);
-        var result = await _runner.RunAsync(ExecutablePath!, new[] { "l", "-slt", "--", fullArchive }, null, cancellationToken);
+        return new ArchiveInfo(fullArchive, await WithContentsAsync(fullArchive, contents => ListCoreAsync(contents, cancellationToken), cancellationToken));
+    }
+
+    private async Task<IReadOnlyList<ArchiveEntry>> ListCoreAsync(string archive, CancellationToken cancellationToken)
+    {
+        var result = await _runner.RunAsync(ExecutablePath!, new[] { "l", "-slt", "--", archive }, null, cancellationToken);
         ThrowForFailure("Could not read archive", result);
-        return new ArchiveInfo(fullArchive, ParseListing(result.StandardOutput));
+        return ParseListing(result.StandardOutput);
+    }
+
+    private async Task<TResult> WithContentsAsync<TResult>(string archive, Func<string, Task<TResult>> action, CancellationToken cancellationToken)
+    {
+        if (!ArchiveFormats.IsCompressedTar(archive)) return await action(archive);
+        var folder = Directory.CreateTempSubdirectory("MacExplorer-archive-").FullName;
+        try
+        {
+            var result = await _runner.RunAsync(ExecutablePath!, new[] { "x", "-y", "-tgzip", $"-o{folder}", "--", archive }, null, cancellationToken);
+            ThrowForFailure("Could not read archive", result);
+            var contents = Directory.GetFiles(folder);
+            if (contents.Length != 1) throw new InvalidOperationException("The archive is empty or could not be read.");
+            return await action(contents[0]);
+        }
+        finally
+        {
+            try { Directory.Delete(folder, true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Serilog.Log.Warning(ex, "Unable to delete the temporary folder {Folder}", folder);
+            }
+        }
     }
 
     public async Task ExtractAsync(string archivePath, IReadOnlyList<string>? entryPaths, string destination,
@@ -74,13 +101,13 @@ public sealed class ArchiveService : IArchiveService
         ValidateEntryPaths(entryPaths);
         Directory.CreateDirectory(fullDestination);
 
-        var arguments = new List<string> { "x", overwrite ? "-aoa" : "-aos", $"-o{fullDestination}", "--", fullArchive };
-        if (entryPaths is { Count: > 0 }) arguments.AddRange(entryPaths);
+        var arguments = new List<string> { "x", overwrite ? "-aoa" : "-aos", $"-o{fullDestination}", "-spd", "--" };
 
         progress?.Report(new ArchiveProgress(0, entryPaths?.Count ?? 1, "Extracting archive…"));
         var output = new Progress<string>(_ =>
             progress?.Report(new ArchiveProgress(0, entryPaths?.Count ?? 1, "Extracting archive…")));
-        var result = await _runner.RunAsync(ExecutablePath!, arguments, output, cancellationToken);
+        var result = await WithContentsAsync(fullArchive, contents =>
+            _runner.RunAsync(ExecutablePath!, [.. arguments, contents, .. entryPaths ?? []], output, cancellationToken), cancellationToken);
         ThrowForFailure("Could not extract archive", result);
         progress?.Report(new ArchiveProgress(entryPaths?.Count ?? 1, entryPaths?.Count ?? 1, "Extraction complete"));
     }
@@ -208,7 +235,10 @@ public sealed class ArchiveService : IArchiveService
     private static IReadOnlyList<ArchiveEntry> ParseListing(string output)
     {
         var entries = new List<ArchiveEntry>();
-        var blocks = output.Replace("\r\n", "\n").Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
+        output = output.Replace("\r\n", "\n");
+        var header = output.IndexOf("\n----------\n", StringComparison.Ordinal);
+        if (header >= 0) output = output[(header + 12)..];
+        var blocks = output.Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
         foreach (var block in blocks)
         {
             string? path = null;

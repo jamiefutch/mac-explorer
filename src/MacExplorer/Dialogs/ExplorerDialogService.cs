@@ -771,9 +771,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
             var selected = (list.SelectedItems ?? Array.Empty<object>())
                 .Cast<ArchiveEntry>().Select(entry => entry.Path).ToArray();
             if (selected.Length == 0) return;
-            var destination = await PromptArchiveDestinationAsync(Path.Combine(
-                Path.GetDirectoryName(archivePath) ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                Path.GetFileNameWithoutExtension(archivePath)));
+            var destination = await PromptArchiveDestinationAsync(ArchiveFormats.WithoutExtension(archivePath));
             if (string.IsNullOrWhiteSpace(destination)) return;
             try
             {
@@ -784,9 +782,7 @@ public sealed class ExplorerDialogService : IExplorerDialogService
         };
         extractAll.Click += async (_, _) =>
         {
-            var destination = await PromptArchiveDestinationAsync(Path.Combine(
-                Path.GetDirectoryName(archivePath) ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                Path.GetFileNameWithoutExtension(archivePath)));
+            var destination = await PromptArchiveDestinationAsync(ArchiveFormats.WithoutExtension(archivePath));
             if (string.IsNullOrWhiteSpace(destination)) return;
             try
             {

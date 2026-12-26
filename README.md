@@ -216,7 +216,7 @@ Run the command above for the current results. No coverage percentage is claimed
 
 ## 7-Zip archives
 
-Mac Explorer opens supported archives (`.7z`, `.zip`, `.rar`, `.tar`, `.tar.gz`, and `.tgz`) in an in-app archive browser. The browser supports extraction, archive creation, search, and browsing archive folders. Files can be added to and deleted from `.7z` and `.zip` archives only.
+Mac Explorer opens supported archives (`.7z`, `.zip`, `.rar`, `.tar`, `.tar.gz`, and `.tgz`) in an in-app archive browser. The browser supports extraction, archive creation, search, and browsing archive folders. Files can be added to and deleted from `.7z` and `.zip` archives only. A `.tar.gz` or `.tgz` is first unpacked to a temporary `.tar`, which needs free space on the startup disk for its uncompressed size.
 
 Archive operations require 7-Zip. Mac Explorer searches `PATH` and common macOS Homebrew locations (`/opt/homebrew/bin` and `/usr/local/bin`). If 7-Zip is missing, the archive browser offers installation with Homebrew. If Homebrew is unavailable, the dialog provides the manual install commands. The application does not use elevation or global package installation.
 
