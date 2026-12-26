@@ -48,6 +48,9 @@ for _ in {1..10}; do
   if ! kill -0 "$APP_PID" 2>/dev/null; then
     APP_PID=""
     cat "$TEST_HOME/output.log" >&2
+    if grep -q RenderTimer "$TEST_HOME/output.log"; then
+      fail "The application cannot start while the display is asleep. Wake it and try again."
+    fi
     fail "The application closed during the first seconds."
   fi
 done
