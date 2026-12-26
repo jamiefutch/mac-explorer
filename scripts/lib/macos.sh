@@ -106,3 +106,13 @@ remove_application() {
     echo "Warning: Unable to remove existing installation at $1." >&2
   fi
 }
+
+require_identity() {
+  local identities
+  require_tool security || return
+  identities="$(security find-identity -v)" || return
+  if ! grep -Fq -- "$1" <<< "$identities"; then
+    echo "Error: Signing identity '$1' was not found in the keychain." >&2
+    return 1
+  fi
+}
