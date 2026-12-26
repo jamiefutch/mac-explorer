@@ -116,7 +116,6 @@ public partial class FolderPaneView : UserControl
     private bool _isDragInside;
     internal IVolumeLocator VolumeLocator { set => _dragVolumes = new DragVolumeCache(value); }
     internal static readonly DataFormat<string> DragPathsFormat = DataFormat.CreateStringApplicationFormat("MacExplorer.FilePaths");
-    private readonly IComparer _nameComparer = new FolderNameComparer();
     private Point _dragStart;
     private FileSystemObject? _dragCandidate;
     private PointerPressedEventArgs? _dragTrigger;
@@ -145,7 +144,8 @@ public partial class FolderPaneView : UserControl
             _busyDelay.Stop();
             _busyOverlay.IsVisible = _browser?.ShowBusyMessage == true;
         };
-        _details.Columns[0].CustomSortComparer = _nameComparer;
+        foreach (var column in _details.Columns) column.CustomSortComparer = new ColumnSortComparer(column.SortMemberPath);
+        _details.Sorting += OnSorting;
         _details.SelectionChanged += (_, _) => SelectionChanged(_details);
         _list.SelectionChanged += (_, _) => SelectionChanged(_list);
         _icons.SelectionChanged += (_, _) => SelectionChanged(_icons);
@@ -374,11 +374,7 @@ public partial class FolderPaneView : UserControl
             _items = _browser is null ? null : new DataGridCollectionView(_browser.Files);
             // Sorting is a view concern, shared by all three presentations. The
             // browser's source collection is never reordered or mutated here.
-            if (_items is not null)
-            {
-                _items.SortDescriptions.Add(CreateSort());
-                _items.SortDescriptions.CollectionChanged += OnSortChanged;
-            }
+            if (_items is not null) _items.SortDescriptions.Add(CreateSort());
             _details.ItemsSource = _items;
             _list.ItemsSource = _items;
             _icons.ItemsSource = _items;
@@ -390,20 +386,23 @@ public partial class FolderPaneView : UserControl
 
     private DataGridSortDescription CreateSort()
     {
-        var direction = _browser?.SortDescending == true ? ListSortDirection.Descending : ListSortDirection.Ascending;
-        // Column identifiers are also the item property names.
-        return _browser is null or { SortColumn: ExplorerColumnCatalog.Name }
-            ? DataGridSortDescription.FromComparer(_nameComparer, direction)
-            : DataGridSortDescription.FromPath(_browser.SortColumn, direction);
+        var comparers = _details.Columns.Select(column => column.CustomSortComparer).OfType<ColumnSortComparer>().ToArray();
+        var comparer = comparers.FirstOrDefault(comparer => comparer.Column == _browser?.SortColumn) ?? comparers[0];
+        comparer.Descending = _browser?.SortDescending == true;
+        return DataGridSortDescription.FromComparer(comparer, comparer.Descending ? ListSortDirection.Descending : ListSortDirection.Ascending);
     }
 
-    private void OnSortChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    private void OnSorting(object? sender, DataGridColumnEventArgs e)
     {
-        // The grid clears and re-adds on a header click; the empty step in between is not a choice.
-        if (_browser is null || !ReferenceEquals(sender, _items?.SortDescriptions) || _items!.SortDescriptions.Count == 0) return;
-        var sort = _items.SortDescriptions[0];
-        _browser.SortColumn = sort.HasPropertyPath ? sort.PropertyPath : ExplorerColumnCatalog.Name;
-        _browser.SortDescending = sort.Direction == ListSortDirection.Descending;
+        e.Handled = true;
+        if (_browser is null || _items is null || e.Column.CustomSortComparer is not ColumnSortComparer { Column: var column }) return;
+        _browser.SortDescending = column == _browser.SortColumn && !_browser.SortDescending;
+        _browser.SortColumn = column;
+        using (_items.DeferRefresh())
+        {
+            _items.SortDescriptions.Clear();
+            _items.SortDescriptions.Add(CreateSort());
+        }
     }
 
     private void BrowserSelectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
