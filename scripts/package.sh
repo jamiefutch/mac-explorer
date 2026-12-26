@@ -174,6 +174,7 @@ staple() {
 SIGN_OPTIONS=(--force --sign "$SIGN_IDENTITY")
 if [ "$SIGN_IDENTITY" = - ]; then
   echo "Signing (ad-hoc)..."
+  SIGN_OPTIONS+=(--timestamp=none)
   APP_SIGN_OPTIONS=("${SIGN_OPTIONS[@]}")
 else
   echo "Signing with identity: $SIGN_IDENTITY"
@@ -196,6 +197,10 @@ ENTITLEMENTS_PLIST
   APP_SIGN_OPTIONS=("${SIGN_OPTIONS[@]}" --entitlements "$ENTITLEMENTS")
 fi
 # Inner files first, then the bundle, which also signs the main executable.
+# The old signatures go first: older codesign versions refuse to replace one with an inexact timestamp.
+while IFS= read -r -d '' file; do
+  if codesign -d "$file" 2>/dev/null; then codesign --remove-signature "$file"; fi
+done < <(find "$MACOS_DIR" -type f ! -path "$MACOS_DIR/MacExplorer" -print0)
 find "$MACOS_DIR" -type f ! -path "$MACOS_DIR/MacExplorer" -print0 | xargs -0 codesign "${SIGN_OPTIONS[@]}"
 codesign "${APP_SIGN_OPTIONS[@]}" "$BUNDLE"
 codesign --verify --deep --strict --verbose=2 "$BUNDLE"
