@@ -1,3 +1,5 @@
+using Avalonia.Platform.Storage;
+using Moq;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -553,6 +555,49 @@ public class FolderPaneViewTests
         h.Window.MouseUp(start + new Point(16, 0), MouseButton.Left);
         Dispatcher.UIThread.RunJobs();
         h.AssertSelected(0, 1, 2);
+    }
+
+    private static IStorageItem StorageItem(string path) =>
+        Mock.Of<IStorageFile>(file => file.Path == new Uri(path) && file.Name == System.IO.Path.GetFileName(path));
+
+    [AvaloniaFact]
+    public async Task ADragCarriesOneFileEntryPerItemForOtherApps()
+    {
+        using var h = await SelectionHarness.Create(0);
+        h.Select(0, 1, 2);
+        h.Pane.FindStorageItem = path => Task.FromResult<IStorageItem?>(path == h.Files[1].Path ? null : StorageItem(path));
+        IDataTransfer? dragged = null;
+        h.Pane.AddHandler(DragDrop.DragOverEvent, (_, e) => dragged = e.DataTransfer, RoutingStrategies.Bubble, true);
+        var start = h.Center(1);
+        h.Window.MouseDown(start, MouseButton.Left);
+        foreach (var x in new[] { 12, 14, 16 }) h.Window.MouseMove(start + new Point(x, 0), RawInputModifiers.LeftMouseButton);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.NotNull(dragged);
+        var paths = string.Join('\n', h.Files.Take(3).Select(file => file.Path));
+        Assert.Equal(paths, dragged.TryGetValue(FolderPaneView.DragPathsFormat));
+        Assert.Equal(paths, dragged.TryGetText());
+        Assert.Equal([h.Files[0].Path, h.Files[2].Path], dragged.TryGetFiles()!.Select(file => file.Path.LocalPath));
+        h.Window.MouseUp(start + new Point(16, 0), MouseButton.Left);
+    }
+
+    [AvaloniaFact]
+    public async Task ReleasingBeforeTheFilesAreFoundStartsNoDrag()
+    {
+        using var h = await SelectionHarness.Create(0);
+        var lookup = new TaskCompletionSource<IStorageItem?>();
+        h.Pane.FindStorageItem = _ => lookup.Task;
+        var dragged = false;
+        h.Pane.AddHandler(DragDrop.DragOverEvent, (_, _) => dragged = true, RoutingStrategies.Bubble, true);
+        var start = h.Center(1);
+        h.Window.MouseDown(start, MouseButton.Left);
+        h.Window.MouseMove(start + new Point(12, 0), RawInputModifiers.LeftMouseButton);
+        h.Window.MouseUp(start + new Point(12, 0), MouseButton.Left);
+        lookup.SetResult(null);
+        Dispatcher.UIThread.RunJobs();
+        h.Window.MouseMove(start + new Point(20, 0), RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(dragged);
     }
 
     [AvaloniaTheory]
