@@ -62,7 +62,7 @@ public class ControlAlignmentTests
             var service = new ExplorerDialogService(owner);
             Task open = name switch
             {
-                "properties" => service.ShowPropertiesAsync(file),
+                "properties" => service.ShowPropertiesAsync([file]),
                 "message" => service.ShowMessageAsync("Title", "Message"),
                 "rename" => service.EditNameAsync("Rename", "a.txt", "Rename", _ => Task.CompletedTask),
                 "batch" => service.BatchRenameAsync([file, file + "2"], _ => Task.CompletedTask),

@@ -18,7 +18,9 @@ namespace MacExplorer.Tests.Views;
 
 public class SelectableDialogTests
 {
-    private static readonly string[] Labels = ["Name", "Type", "Location", "Size", "Created", "Modified", "Accessed", "Attributes"];
+    private static readonly string[] ExtraLabels = OperatingSystem.IsWindows() ? ["Attributes"]
+        : OperatingSystem.IsMacOS() ? ["Permissions", "Owner", "Group"] : ["Permissions"];
+    private static readonly string[] Labels = ["Name", "Type", "Location", "Size", "Created", "Modified", "Accessed", "Hidden", .. ExtraLabels];
 
     private static async Task RunAsync(Func<ExplorerDialogService, Task> show, Func<Window, SelectableTextBlock[], Task> test)
     {
@@ -44,7 +46,7 @@ public class SelectableDialogTests
     {
         var temp = new TemporaryDirectory();
         var file = temp.File("some report.txt", "hello");
-        return RunAsync(service => service.ShowPropertiesAsync(file), async (dialog, blocks) =>
+        return RunAsync(service => service.ShowPropertiesAsync([file]), async (dialog, blocks) =>
         {
             try { await test(dialog, blocks, file); }
             finally { temp.Dispose(); }
@@ -81,11 +83,11 @@ public class SelectableDialogTests
         Press(dialog, copy: false);
         Press(dialog, copy: true);
         var lines = (await dialog.Clipboard!.TryGetTextAsync())!.Split(Environment.NewLine);
-        Assert.Equal(17, blocks.Length);
+        Assert.Equal(1 + 2 * Labels.Length, blocks.Length);
         Assert.Equal(file, lines[0]);
         Assert.Equal(Labels, lines.Skip(1).Select(line => line.Split('\t')[0]));
         Assert.Contains("Name\tsome report.txt", lines);
-        Assert.Contains("Size\t5 B", lines);
+        Assert.Contains("Size\t5 bytes", lines);
     });
 
     [AvaloniaTheory]
@@ -112,7 +114,7 @@ public class SelectableDialogTests
         Press(dialog, copy: true);
         Assert.Equal($"report.txt{Environment.NewLine}Type\tTXT", await dialog.Clipboard!.TryGetTextAsync());
 
-        var size = blocks.Single(block => block.Text == "5 B");
+        var size = blocks.Single(block => block.Text == "5 bytes");
         Drag(dialog, At(dialog, size, 0), At(dialog, size, 1));
         Press(dialog, copy: true);
         Assert.Equal("5", await dialog.Clipboard!.TryGetTextAsync());

@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace MacExplorer.Services;
 
-public sealed record FolderSize(long Bytes, int UnreadableFolders);
+public sealed record FolderSize(long Bytes, int UnreadableFolders, int Items = 0);
 public sealed record DiskUsageEntry(string Path, bool IsFolder, long Bytes)
 {
     public string Name => System.IO.Path.GetFileName(Path);
@@ -25,25 +25,33 @@ public static class FolderSizeService
     public static Task<FolderSize> MeasureAsync(string folder, CancellationToken cancellationToken) =>
         Task.Run(() => Measure(folder, cancellationToken), cancellationToken);
 
-    private static FolderSize Measure(string folder, CancellationToken cancellationToken)
+    internal static FolderSize Measure(string folder, CancellationToken cancellationToken, Action<FolderSize>? progress = null)
     {
         long bytes = 0;
         var unreadable = 0;
+        var items = 0;
+        var sinceReport = System.Diagnostics.Stopwatch.StartNew();
         var pending = new Stack<string>();
         pending.Push(folder);
         while (pending.TryPop(out var current))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (progress is not null && sinceReport.ElapsedMilliseconds >= 100)
+            {
+                progress(new FolderSize(bytes, unreadable, items));
+                sinceReport.Restart();
+            }
             try
             {
                 foreach (var (path, isFolder, length) in Children(current))
                 {
+                    if ((++items & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
                     if (isFolder) pending.Push(path); else bytes += length;
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { unreadable++; }
         }
-        return new FolderSize(bytes, unreadable);
+        return new FolderSize(bytes, unreadable, items);
     }
 
     /// <summary>The items directly inside a folder, largest first.</summary>

@@ -987,7 +987,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private bool CanNewFolder() => _dialogs is not null && !_dialogBusy && !ActiveBrowser.IsBusy && !string.IsNullOrWhiteSpace(ActiveBrowser.CurrentPath);
     private bool CanRename() => _dialogs is not null && !_dialogBusy && ActiveBrowser.CanOperateOnSelection;
     private bool CanDelete() => _dialogs is not null && !_dialogBusy && ActiveBrowser.CanOperateOnSelection;
-    private bool CanProperties() => _dialogs is not null && !_dialogBusy && !ActiveBrowser.IsBusy && ActiveBrowser.SelectedItems.Count == 1;
+    private bool CanProperties() => _dialogs is not null && !_dialogBusy && !ActiveBrowser.IsBusy && ActiveBrowser.SelectedItems.Count > 0;
     private void UpdateCommands()
     {
         OpenCommand.NotifyCanExecuteChanged();
@@ -1203,9 +1203,8 @@ public partial class MainWindowViewModel : ViewModelBase
     private async Task PropertiesAsync()
     {
         var browser = ActiveBrowser;
-        var selected = browser.SelectedItems.SingleOrDefault();
-        if (selected is not null)
-            await WithDialogAsync(browser, () => _dialogs!.ShowPropertiesAsync(selected.Path));
+        var paths = browser.SelectedItems.Select(item => item.Path).ToArray();
+        if (paths.Length > 0) await WithDialogAsync(browser, () => _dialogs!.ShowPropertiesAsync(paths));
     }
 
     private async Task WithDialogAsync(FileBrowserViewModel browser, Func<Task> action, params string[] paths)
