@@ -58,7 +58,7 @@ public class ArchiveServiceTests
         var runner = new RecordingRunner();
         var service = CreateService(directory, runner);
 
-        await service.ExtractAsync(archive, new[] { "folder/report.txt" }, destination, false, cancellationToken: TestContext.Current.CancellationToken);
+        await service.ExtractAsync(archive, new[] { "folder/report.txt" }, destination, null, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Contains("-aos", runner.Arguments!);
         Assert.Contains($"-o{destination}", runner.Arguments!);
@@ -75,7 +75,7 @@ public class ArchiveServiceTests
         var service = CreateService(directory, runner);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.ExtractAsync(archive, new[] { "../escape.txt" }, directory.Folder("output"), false, cancellationToken: TestContext.Current.CancellationToken));
+            service.ExtractAsync(archive, new[] { "../escape.txt" }, directory.Folder("output"), null, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Null(runner.Arguments);
     }
 
