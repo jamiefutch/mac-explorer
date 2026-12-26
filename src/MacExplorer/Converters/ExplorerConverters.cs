@@ -22,10 +22,11 @@ public sealed class ExplorerIconConverter : IValueConverter
     });
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is SidebarItem { ItemType: not (SidebarItemType.Drive or SidebarItemType.Search) } sidebarItem) value = sidebarItem.Name;
+        if (value is SidebarItem { ItemType: not (SidebarItemType.Drive or SidebarItemType.Search or SidebarItemType.Trash) } sidebarItem) value = sidebarItem.Name;
         var key = value switch
         {
             SidebarItem { ItemType: SidebarItemType.Search } => "IconSearch",
+            SidebarItem { ItemType: SidebarItemType.Trash } => "IconDelete",
             SidebarItem => "IconDrive",
             FileSystemObject item => item.OpensAsFolder ? "IconFolder" : "IconFile",
             "Home" => "IconHome",

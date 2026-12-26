@@ -67,6 +67,7 @@ public sealed class ExplorerTabViewModel : ObservableObject
         var path = ActiveBrowser.CurrentPath;
         var name = string.IsNullOrWhiteSpace(path)
             ? "New tab"
+            : ActiveBrowser.IsTrash ? "Trash"
             : Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
         Title = string.IsNullOrWhiteSpace(name) ? path : name;
     }

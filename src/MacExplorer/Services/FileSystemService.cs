@@ -18,7 +18,10 @@ public class FileSystemService : IFileSystemService
     private readonly Action<string, string, bool> _copyCore;
     private readonly Func<string, string, int> _copyFolderAttributes;
 
+    private readonly TrashService? _trash;
+
     public FileSystemService() : this(Directory.Move) { }
+    public FileSystemService(TrashService trash) : this() => _trash = trash;
 
     // Narrow test seam for EXDEV without requiring an external volume. All copy
     // and delete work still uses the real filesystem and production safety checks.
@@ -300,7 +303,12 @@ public class FileSystemService : IFileSystemService
             }
 
             if (OperatingSystem.IsMacOS())
-                return await Task.Run(() => MoveToMacTrash(path));
+                return await Task.Run(() =>
+                {
+                    var trashed = MoveToMacTrash(path);
+                    _trash?.Record(path, trashed);
+                    return trashed;
+                });
 
             throw new PlatformNotSupportedException("Moving items to the system trash is not supported on this platform.");
         }

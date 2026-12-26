@@ -16,6 +16,7 @@ namespace MacExplorer.ViewModels;
 public partial class SidebarViewModel : ViewModelBase
 {
     private readonly ExplorerLocations _locations;
+    private readonly string? _trashPath;
     private bool _disposed;
 
     [ObservableProperty]
@@ -26,8 +27,9 @@ public partial class SidebarViewModel : ViewModelBase
     /// <summary>Raised on the UI thread after drive items change, with the paths that disappeared.</summary>
     internal event Action<IReadOnlyList<string>>? DrivesChanged;
 
-    public SidebarViewModel(ExplorerLocations? locations = null, IVolumeMonitor? volumes = null)
+    public SidebarViewModel(ExplorerLocations? locations = null, IVolumeMonitor? volumes = null, TrashService? trash = null)
     {
+        _trashPath = trash?.TrashPath;
         _locations = locations ?? ExplorerLocations.CreateDefault();
         LoadItems();
         _locations.QuickAccessPathsChanged += OnQuickAccessPathsChanged;
@@ -170,6 +172,8 @@ public partial class SidebarViewModel : ViewModelBase
                 ItemType = SidebarItemType.Cloud
             });
         }
+        if (_trashPath is not null)
+            Items.Add(new SidebarItem { Name = "Trash", Path = _trashPath, ItemType = SidebarItemType.Trash });
         RefreshUserItems();
     }
 
@@ -202,5 +206,6 @@ public enum SidebarItemType
     Folder,
     Drive,
     Cloud,
-    Search
+    Search,
+    Trash
 }

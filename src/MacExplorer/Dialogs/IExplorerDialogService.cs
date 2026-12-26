@@ -8,6 +8,7 @@ namespace MacExplorer.Dialogs;
 
 public enum StopOperationScope { Tab, Window, Application }
 public sealed record ArchiveCreationOptions(string ArchivePath, ArchiveFormat Format);
+public enum TrashAccessChoice { None, OpenSettings, OpenInFinder }
 /// <summary>A window-scoped service. Implementations keep validation failures in the dialog.</summary>
 public interface IExplorerDialogService
 {
@@ -19,6 +20,8 @@ public interface IExplorerDialogService
     /// <summary>Returns a folder the user chose to open, if any.</summary>
     Task<string?> ShowDiskUsageAsync(string folder);
     Task<bool> ConfirmPermanentDeleteAsync(IReadOnlyList<string> paths);
+    Task<bool> ConfirmEmptyTrashAsync(int count) => Task.FromResult(false);
+    Task<TrashAccessChoice> ExplainTrashAccessAsync() => Task.FromResult(TrashAccessChoice.None);
     Task ConfirmStopOperationsAsync(StopOperationScope scope, bool copying, Action onStop);
     void CancelOperations() { }
     bool IsArchiveBusy => false;

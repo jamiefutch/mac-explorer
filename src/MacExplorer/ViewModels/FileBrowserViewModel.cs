@@ -104,6 +104,8 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             ? "No items match the filter."
         : !string.IsNullOrWhiteSpace(SearchQuery)
             ? "No matching items. Try another search."
+        : IsTrash
+            ? "The Trash is empty."
             : "This folder is empty.";
     public string BusyMessage => IsSearching ? "Searching this folder…" : "Loading folder…";
     public bool ShowBusyMessage => (IsSearching && !HasPartialResults) || (IsWorking && !HasRunningOperation);
@@ -128,19 +130,21 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     public bool CanGoForward => !IsBusy && _history.CanGoForward;
     public bool CanGoUp => !IsBusy && !string.IsNullOrWhiteSpace(CurrentPath) && _fileSystemService.GetParentPath(CurrentPath) != null;
     public bool CanOperateOnSelection => !IsBusy && SelectedItems.Count > 0;
-    public bool CanRename => !IsBusy && SelectedItems.Count == 1;
-    public bool CanPaste => !IsBusy && _hasClipboard && !string.IsNullOrWhiteSpace(CurrentPath);
+    public bool CanRename => HasSingleSelection && !IsInTrash;
+    public bool CanPaste => !IsBusy && _hasClipboard && !IsInTrash && !string.IsNullOrWhiteSpace(CurrentPath);
     public bool CanCancelSearch => IsSearching || !string.IsNullOrWhiteSpace(SearchQuery);
     public bool CanCancelOperation => _operationCancellation is { IsCancellationRequested: false };
     public bool CanUndo => !IsBusy && _undoRedoService.CanUndo;
     public bool CanRedo => !IsBusy && _undoRedoService.CanRedo;
     private bool CanNavigate => !IsBusy;
+    public bool CanCreate => CanUseFolder && !IsInTrash;
     private bool CanUseFolder => !IsBusy && !string.IsNullOrWhiteSpace(CurrentPath);
     public event EventHandler<FileOperationCompletedEventArgs>? FileOperationCompleted;
 
     public FileBrowserViewModel(IFileSystemService fileSystemService, IClipboardService clipboardService,
-        ISearchService searchService, IUndoRedoService undoRedoService, ItemAnnotationService? annotations = null)
+        ISearchService searchService, IUndoRedoService undoRedoService, ItemAnnotationService? annotations = null, TrashService? trash = null)
     {
+        _trash = trash;
         _annotations = annotations;
         _fileSystemService = fileSystemService;
         _clipboardService = clipboardService;
@@ -186,7 +190,12 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     partial void OnIsShowingSearchResultsChanged(bool value)
     {
         if (value) _listingSort = (SortColumn, SortDescending);
-        else if (SortColumn == ExplorerColumnCatalog.Location) (SortColumn, SortDescending) = _listingSort;
+        else LeaveLocationSort();
+        OnPropertyChanged(nameof(ShowsLocation));
+    }
+    private void LeaveLocationSort()
+    {
+        if (!ShowsLocation && SortColumn == ExplorerColumnCatalog.Location) (SortColumn, SortDescending) = _listingSort;
     }
     partial void OnIsSearchingChanged(bool value) => NotifyAvailability();
     partial void OnIsWorkingChanged(bool value)
@@ -214,6 +223,8 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     partial void OnCurrentPathChanged(string value)
     {
         AddressText = value;
+        LeaveLocationSort();
+        OnPropertyChanged(nameof(ShowsLocation));
         GitBranch = string.Empty;
         InvalidateSummary();
         RunInBackground(RefreshFreeSpaceAsync, "Free space");
@@ -268,7 +279,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private void NotifyAvailability()
     {
         foreach (var property in new[] { nameof(IsBusy), nameof(CanGoBack), nameof(CanGoForward), nameof(CanGoUp),
-            nameof(CanOperateOnSelection), nameof(CanRename), nameof(CanPaste), nameof(CanCancelSearch), nameof(CanUndo),
+            nameof(CanOperateOnSelection), nameof(CanRename), nameof(HasSingleSelection), nameof(CanPutBack), nameof(CanEmptyTrash), nameof(CanCreate), nameof(CanPaste), nameof(CanCancelSearch), nameof(CanUndo),
             nameof(CanRedo), nameof(ShowEmptyState), nameof(EmptyStateMessage), nameof(BusyMessage), nameof(ShowBusyMessage), nameof(CanCancelOperation) })
             OnPropertyChanged(property);
         NavigateToCommand.NotifyCanExecuteChanged();
@@ -627,7 +638,8 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         // Search results can also include descendants of the current folder.
         if (affected.Any(x => PathSafety.Comparer.Equals(PathSafety.FullPath(x), CurrentPath)
             || IsLexicalDescendant(CurrentPath, PathSafety.FullPath(x))
-            || (!string.IsNullOrWhiteSpace(SearchQuery) && IsLexicalDescendant(x, CurrentPath))))
+            || (!string.IsNullOrWhiteSpace(SearchQuery) && IsLexicalDescendant(x, CurrentPath)))
+            || (IsTrash && affected.Any(_trash!.IsInTrash)))
         {
             if (IsWorking) { _refreshPending = true; return; }
             await RefreshAsync();
@@ -776,6 +788,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         PathSafety.EnsureNotRoot(source);
         PathSafety.ValidateName(newName);
         var parent = Path.GetDirectoryName(source)!;
+        EnsureNotInTrash(parent);
         var target = Path.Combine(parent, newName);
         return MutateAsync(new[] { parent }, async () =>
         {
@@ -790,6 +803,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     {
         var parent = PathSafety.FullPath(parentPath);
         PathSafety.ValidateName(name);
+        EnsureNotInTrash(parent);
         var target = Path.Combine(parent, name);
         return MutateAsync(new[] { parent }, async () =>
         {
@@ -804,6 +818,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     {
         var parent = PathSafety.FullPath(parentPath);
         PathSafety.ValidateName(name);
+        EnsureNotInTrash(parent);
         var target = Path.Combine(parent, name);
         return MutateAsync(new[] { parent }, async () =>
         {
@@ -877,7 +892,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanUseFolder))]
+    [RelayCommand(CanExecute = nameof(CanCreate))]
     private async Task CreateFolderAsync(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) { StatusMessage = "Enter a folder name using New Folder."; return; }
@@ -1248,6 +1263,12 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     }
 
     private async Task<List<FileSystemObject>> FetchAsync(string path, CancellationToken cancellationToken)
+    {
+        if (_trash?.IsTrash(path) == true) return await FetchTrashAsync(cancellationToken);
+        var items = await FetchFolderAsync(path, cancellationToken);
+        return _trash?.IsInTrash(path) == true ? ShowOriginalLocations(items) : items;
+    }
+    private async Task<List<FileSystemObject>> FetchFolderAsync(string path, CancellationToken cancellationToken)
         => (await _fileSystemService.GetFileSystemObjectsAsync(path, cancellationToken))
             .OfType<FileSystemObject>().ToList();
     [RelayCommand]
@@ -1313,6 +1334,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         if (snapshot.Length == 0) return;
         foreach (var source in snapshot) PathSafety.EnsureNotRoot(source);
         var destinations = snapshot.Select(destinationFor).Distinct(PathSafety.Comparer).ToArray();
+        foreach (var folder in destinations) EnsureNotInTrash(folder);
         var place = destinations.Length == 1 ? Path.GetFileName(destinations[0]) : $"{destinations.Length} folders";
         var (activity, token) = BeginOperation(copy ? "Copy" : "Move", copy);
         var processed = 0;
