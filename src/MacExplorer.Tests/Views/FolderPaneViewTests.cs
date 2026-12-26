@@ -146,6 +146,11 @@ public class FolderPaneViewTests
             Dispatcher.UIThread.RunJobs();
 
             var icons = pane.FindControl<ListBox>("Icons")!;
+            for (var attempt = 0; attempt < 500 && !icons.GetVisualDescendants().OfType<Image>().Any(image => image.IsVisible); attempt++)
+            {
+                await Task.Delay(20);
+                Dispatcher.UIThread.RunJobs();
+            }
             var thumbnail = icons.GetVisualDescendants().OfType<Image>().Single(image => image.IsVisible);
 
             Assert.IsType<Bitmap>(thumbnail.Source);
