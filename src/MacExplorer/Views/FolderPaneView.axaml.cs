@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Linq;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Collections;
 using Avalonia.Automation;
@@ -118,6 +119,7 @@ public partial class FolderPaneView : UserControl
     private bool _isDragInside;
     internal IVolumeLocator VolumeLocator { set => _dragVolumes = new DragVolumeCache(value); }
     internal static readonly DataFormat<string> DragPathsFormat = DataFormat.CreateStringApplicationFormat("MacExplorer.FilePaths");
+    internal Func<string, Task<IStorageItem?>> FindStorageItem { get; set; }
     private Point _dragStart;
     private FileSystemObject? _dragCandidate;
     private PointerPressedEventArgs? _dragTrigger;
@@ -135,6 +137,7 @@ public partial class FolderPaneView : UserControl
     public FolderPaneView()
     {
         AvaloniaXamlLoader.Load(this);
+        FindStorageItem = FindStorageItemAsync;
         _details = this.FindControl<DataGrid>("Details")!;
         _list = this.FindControl<ListBox>("List")!;
         _icons = this.FindControl<ListBox>("Icons")!;
@@ -814,28 +817,57 @@ public partial class FolderPaneView : UserControl
     private bool ExceedsDragThreshold(Point position) =>
         Math.Abs(position.X - _dragStart.X) >= 8 || Math.Abs(position.Y - _dragStart.Y) >= 8;
 
-    private void OnPanePointerMoved(object? sender, PointerEventArgs e)
+    private async void OnPanePointerMoved(object? sender, PointerEventArgs e)
     {
-        if (_dragCandidate is not { } candidate || _browser is null || _browser.IsBusy) return;
+        if (_dragCandidate is not { } candidate || _browser is not { IsBusy: false } browser) return;
         var point = e.GetCurrentPoint(this);
         if (!point.Properties.IsLeftButtonPressed) { _dragCandidate = null; _pendingSingleSelection = null; return; }
         if (!ExceedsDragThreshold(e.GetPosition(this))) return;
         _dragCandidate = null;
         _pendingSingleSelection = null;
-        var selected = _browser.SelectedItems.Any(item => PathSafety.Comparer.Equals(item.Path, candidate.Path))
-            ? _browser.SelectedItems.Select(item => item.Path).ToArray()
+        var selected = browser.SelectedItems.Any(item => PathSafety.Comparer.Equals(item.Path, candidate.Path))
+            ? browser.SelectedItems.Select(item => item.Path).ToArray()
             : new[] { candidate.Path };
-        if (selected.Length == 0) return;
-        var text = string.Join('\n', selected);
-        var transferItem = DataTransferItem.Create(DragPathsFormat, text);
-        transferItem.SetText(text);
-        var transfer = new DataTransfer();
-        transfer.Add(transferItem);
         e.Handled = true;
-        var trigger = _dragTrigger;
-        _dragTrigger = null;
-        if (trigger is null) return;
-        _ = DragDrop.DoDragDropAsync(trigger, transfer, DragDropEffects.Move | DragDropEffects.Copy);
+        if (_dragTrigger is not { } trigger) return;
+        try
+        {
+            var transfer = await CreateDragAsync(selected);
+            // Looking up the files can outlast the drag gesture.
+            if (!ReferenceEquals(_dragTrigger, trigger)) return;
+            _dragTrigger = null;
+            var effect = await DragDrop.DoDragDropAsync(trigger, transfer, DragDropEffects.Move | DragDropEffects.Copy);
+            if (effect != DragDropEffects.Move) return;
+            await Task.Delay(500);
+            if (!browser.IsBusy) await browser.RefreshIfAffectedAsync([browser.CurrentPath]);
+        }
+        catch (Exception ex) { Serilog.Log.Warning(ex, "Unable to drag files"); }
+    }
+
+    /// <summary>One entry per file for other apps. The first also carries the private format, which marks an internal drag.</summary>
+    private async Task<DataTransfer> CreateDragAsync(string[] paths)
+    {
+        var text = string.Join('\n', paths);
+        var first = DataTransferItem.Create(DragPathsFormat, text);
+        first.SetText(text);
+        var transfer = new DataTransfer();
+        transfer.Add(first);
+        var isFirst = true;
+        foreach (var path in paths)
+        {
+            if (await FindStorageItem(path) is not { } file) continue;
+            if (isFirst) first.SetFile(file);
+            else transfer.Add(DataTransferItem.CreateFile(file));
+            isFirst = false;
+        }
+        return transfer;
+    }
+
+    private async Task<IStorageItem?> FindStorageItemAsync(string path)
+    {
+        if (TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage) return null;
+        return System.IO.Directory.Exists(path)
+            ? await storage.TryGetFolderFromPathAsync(path) : await storage.TryGetFileFromPathAsync(path);
     }
 
     private bool TryGetDropPaths(DragEventArgs e, out string[] paths, out bool external)
