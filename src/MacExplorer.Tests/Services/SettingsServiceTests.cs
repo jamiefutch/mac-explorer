@@ -65,7 +65,7 @@ public class FileTransferTests
         var clipboard = new Mock<IClipboardService>();
         clipboard.Setup(x => x.GetClipboardPathsAsync()).ReturnsAsync(Array.Empty<string>());
         var search = new Mock<ISearchService>();
-        search.Setup(x => x.SearchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+        search.Setup(x => x.SearchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<IReadOnlyList<object>>?>()))
             .ReturnsAsync(Array.Empty<object>());
         return new FileBrowserViewModel(fileSystem, clipboard.Object, search.Object, new UndoRedoService(fileSystem));
     }

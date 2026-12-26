@@ -31,11 +31,11 @@ public class LiveRefreshSearchTests
         var inner = new SearchService(fileSystem);
         var searches = new List<string>();
         var search = new Mock<ISearchService>();
-        search.Setup(x => x.SearchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns((string query, string path, CancellationToken token) =>
+        search.Setup(x => x.SearchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<IReadOnlyList<object>>?>()))
+            .Returns((string query, string path, CancellationToken token, IProgress<IReadOnlyList<object>>? found) =>
             {
                 searches.Add(query);
-                return inner.SearchAsync(query, path, token);
+                return inner.SearchAsync(query, path, token, found);
             });
         return (new FileBrowserViewModel(fileSystem, new ClipboardService(fileSystem), search.Object, new UndoRedoService(fileSystem)) { LiveRefreshEnabled = true }, searches);
     }

@@ -467,8 +467,8 @@ public class FileBrowserViewModelTests
         await vm.NavigateToAsync(f.Root);
         var completion = new TaskCompletionSource<IEnumerable<object>>();
         CancellationToken observed = default;
-        f.Search.Setup(x => x.SearchAsync("old", f.Root, It.IsAny<CancellationToken>()))
-            .Returns((string query, string path, CancellationToken token) => { observed = token; return completion.Task; });
+        f.Search.Setup(x => x.SearchAsync("old", f.Root, It.IsAny<CancellationToken>(), It.IsAny<IProgress<IReadOnlyList<object>>?>()))
+            .Returns((string query, string path, CancellationToken token, IProgress<IReadOnlyList<object>>? found) => { observed = token; return completion.Task; });
         vm.SearchQuery = "old";
         // Explicit Search bypasses debounce, deterministically reaching the delayed fake.
         var search = vm.SearchCommand.ExecuteAsync(null);
@@ -498,8 +498,8 @@ public class FileBrowserViewModelTests
         await vm.NavigateToAsync(f.Root);
         var completion = new TaskCompletionSource<IEnumerable<object>>();
         CancellationToken observed = default;
-        f.Search.Setup(x => x.SearchAsync("old", f.Root, It.IsAny<CancellationToken>()))
-            .Returns((string query, string path, CancellationToken token) => { observed = token; return completion.Task; });
+        f.Search.Setup(x => x.SearchAsync("old", f.Root, It.IsAny<CancellationToken>(), It.IsAny<IProgress<IReadOnlyList<object>>?>()))
+            .Returns((string query, string path, CancellationToken token, IProgress<IReadOnlyList<object>>? found) => { observed = token; return completion.Task; });
         vm.SearchQuery = "old";
         var search = vm.SearchCommand.ExecuteAsync(null);
         var destination = f.Folder("next");
@@ -524,9 +524,9 @@ public class FileBrowserViewModelTests
         var vm = f.Browser();
         await vm.NavigateToAsync(f.Root);
         var old = new TaskCompletionSource<IEnumerable<object>>();
-        f.Search.Setup(x => x.SearchAsync("old", f.Root, It.IsAny<CancellationToken>())).Returns(old.Task);
+        f.Search.Setup(x => x.SearchAsync("old", f.Root, It.IsAny<CancellationToken>(), It.IsAny<IProgress<IReadOnlyList<object>>?>())).Returns(old.Task);
         var current = f.File("new.txt");
-        f.Search.Setup(x => x.SearchAsync("new", f.Root, It.IsAny<CancellationToken>())).ReturnsAsync(new object[] { current });
+        f.Search.Setup(x => x.SearchAsync("new", f.Root, It.IsAny<CancellationToken>(), It.IsAny<IProgress<IReadOnlyList<object>>?>())).ReturnsAsync(new object[] { current });
         vm.SearchQuery = "old";
         var pending = vm.SearchCommand.ExecuteAsync(null);
         vm.SearchQuery = "new";
@@ -555,8 +555,8 @@ public class FileBrowserViewModelTests
         await vm.NavigateToAsync(f.Root);
         var staleSearch = new TaskCompletionSource<IEnumerable<object>>();
         CancellationToken staleToken = default;
-        f.Search.Setup(x => x.SearchAsync("old", f.Root, It.IsAny<CancellationToken>()))
-            .Returns((string query, string path, CancellationToken token) => { staleToken = token; return staleSearch.Task; });
+        f.Search.Setup(x => x.SearchAsync("old", f.Root, It.IsAny<CancellationToken>(), It.IsAny<IProgress<IReadOnlyList<object>>?>()))
+            .Returns((string query, string path, CancellationToken token, IProgress<IReadOnlyList<object>>? found) => { staleToken = token; return staleSearch.Task; });
         vm.SearchQuery = "old";
         var oldSearch = vm.SearchCommand.ExecuteAsync(null);
         var listing = new TaskCompletionSource<IEnumerable<object>>();
@@ -565,7 +565,7 @@ public class FileBrowserViewModelTests
         Assert.True(vm.IsWorking);
         Assert.True(staleToken.IsCancellationRequested);
         var current = f.File("new-result.txt");
-        f.Search.Setup(x => x.SearchAsync("new", f.Root, It.IsAny<CancellationToken>()))
+        f.Search.Setup(x => x.SearchAsync("new", f.Root, It.IsAny<CancellationToken>(), It.IsAny<IProgress<IReadOnlyList<object>>?>()))
             .ReturnsAsync(new object[] { current });
         if (change == "edit") vm.SearchQuery = "new";
         else if (change == "cancel") vm.CancelSearchCommand.Execute(null);
@@ -583,8 +583,8 @@ public class FileBrowserViewModelTests
         Assert.Equal(change == "edit" ? "Found 1 items" : string.Empty, vm.StatusMessage);
         Assert.False(vm.IsBusy);
         Assert.Equal(change == "edit", vm.CanCancelSearch);
-        f.Search.Verify(x => x.SearchAsync("old", f.Root, It.IsAny<CancellationToken>()), Times.Once);
-        f.Search.Verify(x => x.SearchAsync("new", f.Root, It.IsAny<CancellationToken>()),
+        f.Search.Verify(x => x.SearchAsync("old", f.Root, It.IsAny<CancellationToken>(), It.IsAny<IProgress<IReadOnlyList<object>>?>()), Times.Once);
+        f.Search.Verify(x => x.SearchAsync("new", f.Root, It.IsAny<CancellationToken>(), It.IsAny<IProgress<IReadOnlyList<object>>?>()),
             change == "edit" ? Times.Once() : Times.Never());
         vm.CancelSearchCommand.Execute(null);
     }
