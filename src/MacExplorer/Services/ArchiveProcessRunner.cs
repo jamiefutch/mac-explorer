@@ -43,26 +43,36 @@ public sealed class ArchiveProcessRunner : IArchiveProcessRunner
 
         var stdout = new ConsoleText(output);
         var stderr = new ConsoleText(null);
-        var readOutput = ReadAsync(process.StandardOutput, stdout, cancellationToken);
-        var readError = ReadAsync(process.StandardError, stderr, cancellationToken);
+        var readOutput = ReadAsync(process.StandardOutput, stdout);
+        var readError = ReadAsync(process.StandardError, stderr);
+        var readAll = Task.WhenAll(readOutput, readError);
         try
         {
             await process.WaitForExitAsync(cancellationToken);
+            await readAll.WaitAsync(cancellationToken);
         }
         catch (OperationCanceledException)
         {
             await StopAsync(process);
-            throw;
+            if (!await HasFinishedAsync(process, readAll)) throw;
         }
-        await Task.WhenAll(readOutput, readError);
         return new ArchiveProcessResult(process.ExitCode, stdout.ToString(), stderr.ToString());
     }
 
-    private static async Task ReadAsync(StreamReader reader, ConsoleText text, CancellationToken cancellationToken)
+    /// <summary>A tool that was done before it could be stopped has made its changes, so its work was not cancelled.</summary>
+    private static async Task<bool> HasFinishedAsync(Process process, Task readAll)
+    {
+        if (!process.HasExited || process.ExitCode != 0) return false;
+        try { await readAll.WaitAsync(KillTimeout); }
+        catch (Exception ex) when (ex is TimeoutException or IOException) { return false; }
+        return true;
+    }
+
+    private static async Task ReadAsync(StreamReader reader, ConsoleText text)
     {
         var buffer = new char[4096];
         int read;
-        while ((read = await reader.ReadAsync(buffer, cancellationToken)) > 0) text.Append(buffer.AsSpan(0, read));
+        while ((read = await reader.ReadAsync(buffer)) > 0) text.Append(buffer.AsSpan(0, read));
         text.Complete();
     }
 
