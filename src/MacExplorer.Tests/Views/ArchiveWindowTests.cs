@@ -152,6 +152,44 @@ public class ArchiveWindowTests
         finally { owner.Close(); }
     }
 
+    [AvaloniaFact]
+    public async Task WorkInTheWindowShowsProgressAndCanBeCancelled()
+    {
+        var archive = new Mock<IArchiveService>();
+        archive.Setup(x => x.IsAvailable).Returns(true);
+        archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ArchiveInfo("a.zip", [new ArchiveEntry("inside.txt", 1, false, false, null, null)]));
+        archive.Setup(x => x.DeleteAsync(It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<IProgress<ArchiveProgress>?>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, IReadOnlyList<string> _, IProgress<ArchiveProgress>? progress, CancellationToken token) =>
+            {
+                progress!.Report(new ArchiveProgress(30, "Keeping other.txt"));
+                return Task.Delay(Timeout.Infinite, token);
+            });
+        var owner = new Window();
+        owner.Show();
+        try
+        {
+            var open = new ExplorerDialogService(owner).ShowArchiveAsync("/tmp/a.zip", archive.Object);
+            Dispatcher.UIThread.RunJobs();
+            var window = owner.OwnedWindows.Single();
+            window.GetVisualDescendants().OfType<ListBox>().Single().SelectedIndex = 0;
+            Click(window, "Delete");
+            var confirm = await WaitForAsync(owner, child => child != window);
+            confirm.GetVisualDescendants().OfType<Button>().Single(button => button.Classes.Contains("danger")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var progress = await WaitForAsync(window, _ => true);
+            await WaitUntilAsync(() => progress.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "30%"));
+            var delete = window.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Delete"));
+            Assert.False(delete.IsEffectivelyEnabled);
+
+            Click(progress, "Cancel");
+            await WaitUntilAsync(() => window.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "Cancelled. The archive was not changed."));
+            Assert.True(delete.IsEffectivelyEnabled);
+            window.Close();
+            await open;
+        }
+        finally { owner.Close(); }
+    }
+
     private static void Click(Window window, string label) => window.GetVisualDescendants().OfType<Button>()
         .Single(button => Equals(button.Content, label)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 

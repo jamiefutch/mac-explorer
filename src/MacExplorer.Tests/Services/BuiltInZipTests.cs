@@ -191,14 +191,14 @@ public sealed class BuiltInZipTests : IDisposable
         var before = File.ReadAllBytes(_archive);
         using var cancellation = new CancellationTokenSource();
         var progress = new Mock<IProgress<ArchiveProgress>>();
-        progress.Setup(x => x.Report(It.Is<ArchiveProgress>(value => value.Completed > 20 && value.Total == 100))).Callback(cancellation.Cancel);
+        progress.Setup(x => x.Report(It.Is<ArchiveProgress>(value => value.Percent > 20))).Callback(cancellation.Cancel);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _service.AddAsync(_archive, [big], progress.Object, cancellation.Token));
         Assert.Equal(before, File.ReadAllBytes(_archive));
         Assert.Empty(Directory.GetFiles(_temp.Path, ".macexplorer-*"));
 
         await _service.AddAsync(_archive, [big]);
         using var again = new CancellationTokenSource();
-        progress.Setup(x => x.Report(It.Is<ArchiveProgress>(value => value.Completed > 20 && value.Total == 100))).Callback(again.Cancel);
+        progress.Setup(x => x.Report(It.Is<ArchiveProgress>(value => value.Percent > 20))).Callback(again.Cancel);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _service.ExtractAsync(_archive, ["big.bin"], _output, null, progress.Object, again.Token));
         Assert.Empty(Directory.GetFileSystemEntries(_output));
     }

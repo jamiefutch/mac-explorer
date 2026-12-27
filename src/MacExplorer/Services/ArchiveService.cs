@@ -66,7 +66,7 @@ public sealed class ArchiveService : IArchiveService
         var fullArchive = PathSafety.FullPath(archivePath);
         RequireAvailable(fullArchive);
         RequireExistingFile(fullArchive);
-        var entries = await WithContentsAsync(fullArchive, contents => ListCoreAsync(contents, cancellationToken), cancellationToken);
+        var entries = await WithContentsAsync(fullArchive, contents => ListCoreAsync(contents, cancellationToken), null, cancellationToken);
         if (entries.Count == 0) throw new InvalidOperationException("The archive is empty or could not be parsed.");
         return new ArchiveInfo(fullArchive, entries);
     }
@@ -79,13 +79,14 @@ public sealed class ArchiveService : IArchiveService
         return ParseListing(result.StandardOutput);
     }
 
-    private async Task<TResult> WithContentsAsync<TResult>(string archive, Func<string, Task<TResult>> action, CancellationToken cancellationToken)
+    private async Task<TResult> WithContentsAsync<TResult>(string archive, Func<string, Task<TResult>> action, IProgress<string>? output,
+        CancellationToken cancellationToken)
     {
         if (!ArchiveFormats.IsCompressedTar(archive)) return await action(archive);
         var folder = Directory.CreateTempSubdirectory("MacExplorer-archive-").FullName;
         try
         {
-            var result = await _runner.RunAsync(ExecutablePath!, new[] { "x", "-y", "-tgzip", $"-o{folder}", "--", archive }, null, cancellationToken);
+            var result = await _runner.RunAsync(ExecutablePath!, new[] { "x", "-y", "-bsp1", "-tgzip", $"-o{folder}", "--", archive }, output, cancellationToken);
             ThrowForFailure("Could not read archive", result);
             var contents = Directory.GetFiles(folder);
             if (contents.Length != 1) throw new InvalidOperationException("The archive is empty or could not be read.");
@@ -111,12 +112,13 @@ public sealed class ArchiveService : IArchiveService
         ValidateEntryPaths(entryPaths);
         Directory.CreateDirectory(fullDestination);
 
-        progress?.Report(new ArchiveProgress(0, entryPaths?.Count ?? 1, "Extracting archive…"));
-        var output = new Progress<string>(_ =>
-            progress?.Report(new ArchiveProgress(0, entryPaths?.Count ?? 1, "Extracting archive…")));
+        var split = ArchiveFormats.IsCompressedTar(fullArchive) ? 50 : 0;
+        var unpacking = progress is null ? null : new SevenZipProgress(progress, "Reading", 0, split);
+        var output = progress is null ? null : new SevenZipProgress(progress, "Extracting", split);
         var extraction = await WithContentsAsync(fullArchive, async contents =>
         {
-            var files = FilesToExtract(await ListCoreAsync(contents, cancellationToken), entryPaths);
+            var entries = await ListCoreAsync(contents, cancellationToken);
+            var files = FilesToExtract(entries, entryPaths);
             var existing = files.Where(file => ArchivePaths.IsTaken(Path.Combine(fullDestination, file))).ToArray();
             var action = existing.Length > 0 && resolveConflicts is not null
                 ? await resolveConflicts(existing, cancellationToken) : PasteConflictAction.Skip;
@@ -130,14 +132,70 @@ public sealed class ArchiveService : IArchiveService
                 PasteConflictAction.KeepBoth => "-aou",
                 _ => "-aos"
             };
-            var result = await _runner.RunAsync(ExecutablePath!,
-                ["x", mode, $"-o{fullDestination}", "-spd", "--", contents, .. entryPaths ?? []], output, cancellationToken);
+            var started = DateTime.UtcNow;
+            ArchiveProcessResult result;
+            try
+            {
+                result = await _runner.RunAsync(ExecutablePath!,
+                    ["x", mode, "-bsp1", $"-o{fullDestination}", "-spd", "--", contents, .. entryPaths ?? []], output, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                DeleteUnfinishedFiles(entries, entryPaths, fullDestination, started);
+                throw;
+            }
             ThrowForFailure("Could not extract archive", result);
             var skipped = action == PasteConflictAction.Skip ? existing.Length : 0;
             return new ArchiveExtraction(files.Count - skipped, skipped);
-        }, cancellationToken);
-        progress?.Report(new ArchiveProgress(entryPaths?.Count ?? 1, entryPaths?.Count ?? 1, extraction.Message));
+        }, unpacking, cancellationToken);
         return extraction;
+    }
+
+    /// <summary>7-Zip leaves the file it was writing. It is new and shorter than the entry; an older file is never touched.</summary>
+    private static void DeleteUnfinishedFiles(IReadOnlyList<ArchiveEntry> entries, IReadOnlyList<string>? selected, string destination, DateTime started)
+    {
+        foreach (var entry in entries.Where(entry => !entry.IsDirectory && entry.Size > 0 && ArchivePaths.IsSelected(entry.Path, selected)))
+        {
+            try
+            {
+                var file = new FileInfo(Path.Combine(destination, ArchivePaths.Relative(entry.Path)));
+                if (file.Exists && file.LinkTarget is null && file.Length < entry.Size && file.CreationTimeUtc >= started) file.Delete();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Serilog.Log.Warning(ex, "Unable to delete an unfinished file of {Entry}", entry.Path);
+            }
+        }
+    }
+
+    /// <summary>Runs a change and removes what an interrupted 7-Zip may leave next to the archive.</summary>
+    private async Task<ArchiveProcessResult> ChangeAsync(string archive, IReadOnlyList<string> arguments, string verb,
+        IProgress<ArchiveProgress>? progress, CancellationToken cancellationToken)
+    {
+        var before = Leftovers(archive).ToHashSet(StringComparer.Ordinal);
+        try
+        {
+            return await _runner.RunAsync(ExecutablePath!, arguments, progress is null ? null : new SevenZipProgress(progress, verb), cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            foreach (var file in Leftovers(archive).Where(file => !before.Contains(file)))
+            {
+                try { File.Delete(file); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Serilog.Log.Warning(ex, "Unable to delete the unfinished archive {File}", file);
+                }
+            }
+            throw;
+        }
+    }
+
+    private static string[] Leftovers(string archive)
+    {
+        var name = Path.GetFileName(archive);
+        return Directory.EnumerateFiles(Path.GetDirectoryName(archive)!)
+            .Where(file => Path.GetFileName(file) is var other && (other == name || other.StartsWith(name + ".tmp", StringComparison.Ordinal))).ToArray();
     }
 
     private static IReadOnlyList<string> FilesToExtract(IReadOnlyList<ArchiveEntry> entries, IReadOnlyList<string>? selected) =>
@@ -169,12 +227,10 @@ public sealed class ArchiveService : IArchiveService
             await Task.Run(() => ZipArchiveTool.Delete(fullArchive, entryPaths, progress, cancellationToken), cancellationToken);
             return;
         }
-        var arguments = new List<string> { "d", "-y", "--", fullArchive };
+        var arguments = new List<string> { "d", "-y", "-bsp1", "--", fullArchive };
         arguments.AddRange(entryPaths);
-        progress?.Report(new ArchiveProgress(0, entryPaths.Count, "Updating archive…"));
-        var result = await _runner.RunAsync(ExecutablePath!, arguments, null, cancellationToken);
+        var result = await ChangeAsync(fullArchive, arguments, "Keeping", progress, cancellationToken);
         ThrowForFailure("Could not delete archive entries", result);
-        progress?.Report(new ArchiveProgress(entryPaths.Count, entryPaths.Count, "Archive updated"));
     }
 
     private async Task AddCoreAsync(string archivePath, IReadOnlyList<string> sourcePaths, ArchiveFormat? format,
@@ -200,13 +256,11 @@ public sealed class ArchiveService : IArchiveService
             await Task.Run(() => ZipArchiveTool.Add(target, sources, progress, cancellationToken), cancellationToken);
             return;
         }
-        var arguments = new List<string> { "a", "-y", $"-t{(target.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? "zip" : "7z")}", "--", target };
+        var arguments = new List<string> { "a", "-y", "-bsp1", $"-t{(target.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? "zip" : "7z")}", "--", target };
         arguments.AddRange(sources);
 
-        progress?.Report(new ArchiveProgress(0, sourcePaths.Count, format is null ? "Updating archive…" : "Creating archive…"));
-        var result = await _runner.RunAsync(ExecutablePath!, arguments, null, cancellationToken);
+        var result = await ChangeAsync(target, arguments, "Adding", progress, cancellationToken);
         ThrowForFailure(format is null ? "Could not update archive" : "Could not create archive", result);
-        progress?.Report(new ArchiveProgress(sourcePaths.Count, sourcePaths.Count, "Archive updated"));
     }
 
     public async Task<ArchiveInstallResult> InstallAsync(IProgress<string>? progress = null, CancellationToken cancellationToken = default)
