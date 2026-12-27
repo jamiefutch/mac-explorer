@@ -118,6 +118,6 @@ public class SessionTests
         Assert.Equal(ExplorerLocations.MaxRecentFolders, locations.RecentFolders.Count);
         Assert.Equal("/f20", locations.RecentFolders[0]);
         Assert.Single(locations.RecentFolders, "/f20");
-        Assert.Equal(new[] { "/x/alpha", "/alpha/y" }, ExplorerDialogService.MatchFolders(new[] { "/alpha/y", "/b", "/x/alpha" }, "ALPH"));
+        Assert.Equal(new[] { "/x/alpha", "/alpha/y" }, FolderPicker.MatchFolders(new[] { "/alpha/y", "/b", "/x/alpha" }, "ALPH"));
     }
 }

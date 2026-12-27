@@ -10,6 +10,7 @@ using Avalonia.Layout;
 using MacExplorer.Controls;
 using MacExplorer.Models;
 using MacExplorer.Services;
+using static MacExplorer.Dialogs.DialogWindow;
 
 namespace MacExplorer.Dialogs;
 
