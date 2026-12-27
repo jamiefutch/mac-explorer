@@ -64,6 +64,8 @@ public sealed class ExplorerLocations
         if (RecentFolders.Count > MaxRecentFolders) RecentFolders.RemoveRange(MaxRecentFolders, RecentFolders.Count - MaxRecentFolders);
     }
     public event EventHandler? QuickAccessPathsChanged;
+    public event Action<object, string>? SettingChanged;
+    public void NotifySettingChanged(object sender, string name) => SettingChanged?.Invoke(sender, name);
     /// <summary>The general view or the view of a folder changed.</summary>
     public event EventHandler? ViewsChanged;
     /// <summary>Folders with their own view, last changed first.</summary>

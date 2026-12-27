@@ -96,6 +96,12 @@ public partial class SidebarViewModel : ViewModelBase
                 ItemType = SidebarItemType.Search, IsUserAdded = true });
     }
 
+    internal void Reload()
+    {
+        LoadItems();
+        RefreshDrives();
+    }
+
     private void LoadItems()
     {
         Items.Clear();

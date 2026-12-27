@@ -108,14 +108,11 @@ This list describes the source code on this branch. The [release notes](https://
 - **File Management Dialogs**: Rename in the list with `F2` or a slow second click on the name (Enter saves, Escape cancels, Tab continues with the next item; several selected items open a batch rename with a live preview), new folder (`⌘⇧N`), and Properties (`Alt+Enter`). Properties shows the exact size, permissions, owner, group and link target. Folder sizes are counted in the background, and several selected items show their number and total size. Delete moves items to the Recycle Bin/Trash; permanent deletion is a separate action with explicit confirmation and a Cancel default.
 - **States & Persistence**: Clear loading, empty-folder, and no-search-results states. View mode, sort order, dual-pane and preview visibility, show dot files, and show status messages are persisted across sessions in local settings. The tabs of the last closed window reopen at launch; turn this off under **View → Restore Tabs at Launch**.
 - **Native Menu & Shortcuts**: A native File/Edit/View menu declaration and guarded shortcut dispatch.
-- **Configurable Locations**: Quick access and initial pane roots can be overridden in the MacExplorer `config.json` under the platform's Application Data directory. Supported properties are:
-  - `HomePath`, `DesktopPath`, `DocumentsPath`, `DownloadsPath`, `PicturesPath`, `MusicPath`, `VideosPath`, `ICloudDrivePath`, `InitialLeftPath`, and `InitialRightPath` (platform known folders are defaults for missing or non-absolute values)
-  - `ViewModeIndex` (0 for Details, 1 for List, 2 for Icons)
-  - `IsDualPaneVisible` (`true` or `false`)
-  - `ShowDotFiles` (`true` or `false`)
-  - `ShowStatusMessages` (`true` or `false`)
-  - `LiveRefreshEnabled` (`true` or `false`; watches the active folder and refreshes after debounced filesystem changes; search results stay as they are until the search is cleared or repeated)
-  - `RestoreSession`, `ShowGitStatus`, `ShowFolderSizes`, and `IsPreviewVisible` (`true` or `false`)
+- **Settings**: **Settings…** (`⌘,`) in the application menu has four groups. Changes apply at once in all open windows, and each group has **Restore Defaults**.
+  - **General**: start folders of the two panes, restoring tabs at launch, and the theme
+  - **Files**: hidden files, live refresh (search results stay as they are until the search is cleared or repeated), Git status, and folder sizes
+  - **Sidebar**: the folders behind Home, Desktop, Documents, Downloads, Pictures, Music, Movies, and iCloud Drive. A folder that does not exist is reported next to its field and is not used.
+  - **View**: two panes, preview pane, status messages, the default view, and the columns in Details. Showing two panes or the preview from the toolbar or a menu changes only that window.
 
 The test project includes filesystem and headless UI coverage. Native macOS interactions and accessibility require interactive verification.
 

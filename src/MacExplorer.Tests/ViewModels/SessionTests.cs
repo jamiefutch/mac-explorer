@@ -103,6 +103,7 @@ public class SessionTests
         Assert.DoesNotContain(a, offered);
         Assert.Equal(b, next.LeftBrowser.CurrentPath);
         clear();
+        next.Dispose();
         next = Launch(temp, dialogs.Object);
         await next.QuickJumpCommand.ExecuteAsync(null);
         Assert.DoesNotContain(b, offered);

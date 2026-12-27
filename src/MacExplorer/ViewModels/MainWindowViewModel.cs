@@ -100,9 +100,11 @@ public partial class MainWindowViewModel : ViewModelBase
         _locations = locations ?? ExplorerLocations.CreateDefault();
         _locations.VisibleColumns ??= new List<string>(ExplorerColumnCatalog.Defaults);
         _locations.ViewsChanged += OnViewsChanged;
+        _locations.SettingChanged += OnSettingChanged;
         _sidebarViewModel.DrivesChanged += OnDrivesChanged;
         _browserFactory = browserFactory;
         _settingsService = settingsService;
+        if (settingsService is not null) settingsService.SaveFailed += OnSaveFailed;
         _driveEjector = driveEjector;
         if (driveEjector is not null)
         {
@@ -136,7 +138,10 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public void Dispose()
     {
+        _settingsService?.Flush();
+        if (_settingsService is not null) _settingsService.SaveFailed -= OnSaveFailed;
         _locations.ViewsChanged -= OnViewsChanged;
+        _locations.SettingChanged -= OnSettingChanged;
         _sidebarViewModel.DrivesChanged -= OnDrivesChanged;
         if (_driveEjector is not null)
         {
@@ -221,13 +226,13 @@ public partial class MainWindowViewModel : ViewModelBase
         }).ToList();
         _locations.SessionActiveTab = Math.Max(0, tabs.IndexOf(ActiveTab));
         PersistUiSettings();
+        _settingsService?.Flush();
     }
 
     public void ToggleRestoreSession()
     {
         _locations.RestoreSession = !_locations.RestoreSession;
-        PersistUiSettings();
-        OnPropertyChanged(nameof(RestoreSession));
+        PersistSetting(nameof(RestoreSession));
     }
 
     [RelayCommand]
@@ -235,7 +240,9 @@ public partial class MainWindowViewModel : ViewModelBase
     partial void OnIsPreviewVisibleChanged(bool value)
     {
         UpdatePreview();
-        PersistUiSettings();
+        if (_suppressUiPersist) return;
+        _locations.IsPreviewVisible = value;
+        PersistSetting(nameof(IsPreviewVisible));
     }
     private void UpdatePreview() => _ = Preview.Show(IsPreviewVisible ? ActiveBrowser.SelectedFile : null);
 
@@ -798,17 +805,14 @@ public partial class MainWindowViewModel : ViewModelBase
     public Task ToggleGitStatusAsync()
     {
         _locations.ShowGitStatus = !_locations.ShowGitStatus;
-        return ReloadAnnotationsAsync();
+        PersistSetting(nameof(ShowGitStatus));
+        return _annotations;
     }
     public Task ToggleFolderSizesAsync()
     {
         _locations.ShowFolderSizes = !_locations.ShowFolderSizes;
-        return ReloadAnnotationsAsync();
-    }
-    private Task ReloadAnnotationsAsync()
-    {
-        PersistUiSettings();
-        return Task.WhenAll(Tabs.SelectMany(tab => new[] { tab.LeftBrowser, tab.RightBrowser }).Select(browser => browser.AnnotateAsync()));
+        PersistSetting(nameof(ShowFolderSizes));
+        return _annotations;
     }
 
     /// <summary>Called when the window regains focus: commits, checkouts and Finder tags change nothing the folder watcher sees.</summary>
@@ -835,23 +839,9 @@ public partial class MainWindowViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsRightActive));
         OnPropertyChanged(nameof(IsLeftActive));
         UpdateCommands();
-        PersistUiSettings();
-    }
-
-    private void PersistUiSettings()
-    {
-        if (_settingsService is null || _suppressUiPersist) return;
-        _locations.IsDualPaneVisible = IsDualPaneVisible;
-        _locations.IsPreviewVisible = IsPreviewVisible;
-        _locations.ShowStatusMessages = ShowStatusMessages;
-        _locations.LiveRefreshEnabled = _locations.LiveRefreshEnabled;
-        _locations.VisibleColumns = ExplorerColumnCatalog.Normalize(_locations.VisibleColumns);
-        try { _settingsService.Save(_locations); }
-        catch (Exception ex)
-        {
-            ActiveBrowser.StatusMessage = $"Could not save explorer settings: {ex.Message}";
-            Serilog.Log.Error(ex, "Unable to save explorer settings");
-        }
+        if (_suppressUiPersist) return;
+        _locations.IsDualPaneVisible = value;
+        PersistSetting(nameof(IsDualPaneVisible));
     }
 
     public async Task NavigateAddressAsync(FileBrowserViewModel browser)
@@ -906,28 +896,15 @@ public partial class MainWindowViewModel : ViewModelBase
     public void ToggleShowDotFiles()
     {
         var newValue = !ActiveBrowser.ShowDotFiles;
-        foreach (var tab in Tabs)
-        {
-            tab.LeftBrowser.ShowDotFiles = newValue;
-            tab.RightBrowser.ShowDotFiles = newValue;
-        }
         _locations.ShowDotFiles = newValue;
-        PersistUiSettings();
-        OnPropertyChanged(nameof(ShowDotFiles));
+        PersistSetting(nameof(ShowDotFiles));
     }
 
     [RelayCommand]
     public void ToggleLiveRefresh()
     {
-        var newValue = !_locations.LiveRefreshEnabled;
-        _locations.LiveRefreshEnabled = newValue;
-        foreach (var tab in Tabs)
-        {
-            tab.LeftBrowser.LiveRefreshEnabled = newValue;
-            tab.RightBrowser.LiveRefreshEnabled = newValue;
-        }
-        PersistUiSettings();
-        OnPropertyChanged(nameof(LiveRefreshEnabled));
+        _locations.LiveRefreshEnabled = !_locations.LiveRefreshEnabled;
+        PersistSetting(nameof(LiveRefreshEnabled));
     }
 
     partial void OnShowStatusMessagesChanged(bool value)
@@ -937,8 +914,9 @@ public partial class MainWindowViewModel : ViewModelBase
             tab.LeftBrowser.ShowStatusMessages = value;
             tab.RightBrowser.ShowStatusMessages = value;
         }
+        if (_locations.ShowStatusMessages == value) return;
         _locations.ShowStatusMessages = value;
-        PersistUiSettings();
+        PersistSetting(nameof(ShowStatusMessages));
     }
 
     [RelayCommand]

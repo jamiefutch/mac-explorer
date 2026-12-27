@@ -18,7 +18,7 @@ public enum ExplorerAction
     MinimizeWindow, ToggleFullScreen, CycleWindows,
     FillWindow, CenterWindow, ReturnWindowSize,
     TileLeft, TileRight, TileTop, TileBottom,
-    ArrangeLeftRight, ArrangeRightLeft, ArrangeTopBottom, ArrangeBottomTop
+    ArrangeLeftRight, ArrangeRightLeft, ArrangeTopBottom, ArrangeBottomTop, OpenSettings
 }
 
 /// <summary>One exact-modifier shortcut catalog for execution and visible hints.</summary>
@@ -55,6 +55,7 @@ public static class ExplorerShortcuts
         ["QuickJump"] = $"{Primary}P",
         ["TogglePreview"] = IsMacOS ? "⌘⇧P" : "Ctrl+Shift+P",
         ["ClearMessages"] = "Esc",
+        ["OpenSettings"] = $"{Primary},",
         ["MinimizeWindow"] = IsMacOS ? "⌘M" : string.Empty,
         ["ToggleFullScreen"] = IsMacOS ? "⌃⌘F" : "F11",
         ["CycleWindows"] = IsMacOS ? "⌘`" : string.Empty,
@@ -122,6 +123,7 @@ public static class ExplorerShortcuts
             ExplorerAction.QuickJump => new KeyGesture(Key.P, primary),
             ExplorerAction.TogglePreview => new KeyGesture(Key.P, primary | KeyModifiers.Shift),
             ExplorerAction.ClearMessages => new KeyGesture(Key.Escape),
+            ExplorerAction.OpenSettings => new KeyGesture(Key.OemComma, primary),
             ExplorerAction.MinimizeWindow => IsMacOS ? new KeyGesture(Key.M, KeyModifiers.Meta) : null,
             ExplorerAction.ToggleFullScreen => IsMacOS
                 ? new KeyGesture(Key.F, KeyModifiers.Control | KeyModifiers.Meta)
@@ -167,6 +169,7 @@ public static class ExplorerShortcuts
                 Key.F => ExplorerAction.FilterFolder,
                 Key.D => ExplorerAction.Duplicate,
                 Key.P => ExplorerAction.QuickJump,
+                Key.OemComma => ExplorerAction.OpenSettings,
                 Key.M when IsMacOS && modifiers == KeyModifiers.Meta => ExplorerAction.MinimizeWindow,
                 Key.O => ExplorerAction.Open,
                 Key.Down when IsMacOS => ExplorerAction.Open,

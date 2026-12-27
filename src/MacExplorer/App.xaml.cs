@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using MacExplorer.ViewModels;
 using MacExplorer.Services;
+using MacExplorer.Views;
 using Microsoft.Extensions.DependencyInjection;
 using Serilog;
 using System;
@@ -15,6 +16,8 @@ public partial class App : Application
 {
     public static ThemeService? Themes { get; internal set; }
     public static WindowRegistryService? Windows { get; private set; }
+    private SettingsViewModel? _settings;
+    private SettingsWindow? _settingsWindow;
     // Native backends inspect identity before Initialize loads XAML.
     public App() => Name = "Mac Explorer";
 
@@ -50,12 +53,15 @@ public partial class App : Application
 
         Themes = new ThemeService(this, provider.GetRequiredService<ExplorerLocations>(), provider.GetRequiredService<SettingsService>());
         Windows = provider.GetRequiredService<WindowRegistryService>();
+        Windows.Changed += (_, _) => { if (Windows.Windows.Count == 0) _settingsWindow?.Close(); };
+        _settings = new SettingsViewModel(provider.GetRequiredService<ExplorerLocations>(), provider.GetRequiredService<SettingsService>(), Themes);
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             MacApplicationIconHelper.TrySetApplicationIcon();
             var vm = provider.GetRequiredService<MainWindowViewModel>();
             desktop.MainWindow = new MainWindow(vm);
+            desktop.Exit += (_, _) => provider.GetRequiredService<SettingsService>().Flush();
             var quit = new QuitConfirmation(() => Windows.Windows, () => desktop.TryShutdown());
             desktop.ShutdownRequested += quit.OnShutdownRequested;
             var requests = new OpenRequestService(async paths =>
@@ -88,6 +94,20 @@ public partial class App : Application
 
     internal static string FormatAboutMessage(string version) =>
         $"Mac Explorer\nVersion {version}\nA keyboard-friendly, dual-pane file manager.";
+
+    private void OnSettingsClick(object? sender, EventArgs e) => ShowSettings();
+
+    internal void ShowSettings()
+    {
+        if (_settings is null || Windows is not { Windows.Count: > 0 }) return;
+        if (_settingsWindow is null)
+        {
+            _settingsWindow = new SettingsWindow(_settings);
+            _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+            _settingsWindow.Show();
+        }
+        _settingsWindow.Activate();
+    }
 
     private async void OnAboutClick(object? sender, EventArgs e)
     {
