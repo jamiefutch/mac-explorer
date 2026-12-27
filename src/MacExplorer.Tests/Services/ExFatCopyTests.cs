@@ -37,8 +37,21 @@ public sealed class ExFatVolumes : IDisposable
 
     public void Dispose()
     {
-        foreach (var mount in _mounted) ExFatCopyTests.Run("/usr/bin/hdiutil", "detach", "-quiet", "-force", mount);
+        foreach (var mount in _mounted) Detach(mount);
         _temp?.Dispose();
+    }
+
+    private static void Detach(string mount)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                ExFatCopyTests.Run("/usr/bin/hdiutil", "detach", "-quiet", "-force", mount);
+                return;
+            }
+            catch (Xunit.Sdk.XunitException) when (attempt < 10) { System.Threading.Thread.Sleep(1000); }
+        }
     }
 }
 
