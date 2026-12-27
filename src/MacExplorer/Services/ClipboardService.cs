@@ -120,9 +120,17 @@ public class ClipboardService : IClipboardService
                 var results = new List<PasteItemResult>();
                 var conflicts = new PasteConflictSession(resolveConflict);
                 var stopped = false;
+                using var meter = new TransferMeter(paths, cancellationToken);
+                void Report(int item, int completed)
+                {
+                    try { progress?.Report(new PasteProgressEventArgs(operation, paths[item], completed, paths.Length) { Bytes = meter.Current }); }
+                    catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Paste progress observer failed: {ex}"); }
+                }
+                if (progress is not null) meter.Start(item => Report(item, item));
                 for (var index = 0; index < paths.Length; index++)
                 {
                     var source = paths[index];
+                    meter.Begin(index);
                     var actual = Path.Combine(destination, Path.GetFileName(source));
                     var status = PasteItemStatus.Failed;
                     string? error = null;
@@ -145,8 +153,10 @@ public class ClipboardService : IClipboardService
                         else
                         {
                             var transfer = await FileTransfer.ExecuteAsync(_fileSystemService, source, destination,
-                                operation != ClipboardOperation.Cut, conflicts, paths.Length - index, cancellationToken);
-                            status = transfer.DestinationPath is null ? PasteItemStatus.Skipped : PasteItemStatus.Succeeded;
+                                operation != ClipboardOperation.Cut, conflicts, paths.Length - index, cancellationToken, meter);
+                            stopped = transfer.IsPartial;
+                            status = transfer.DestinationPath is null ? PasteItemStatus.Skipped
+                                : transfer.IsPartial ? PasteItemStatus.Cancelled : PasteItemStatus.Succeeded;
                             actual = transfer.DestinationPath ?? actual;
                             replacedTrashPath = transfer.ReplacedTrashPath;
                             completed = transfer;
@@ -169,8 +179,8 @@ public class ClipboardService : IClipboardService
                     catch (OperationCanceledException) { stopped = true; status = PasteItemStatus.Cancelled; }
                     catch (Exception ex) { error = ex.Message; }
                     results.Add(new PasteItemResult { SourcePath = source, DestinationPath = actual, Operation = operation, Status = status, Error = error, ReplacedTrashPath = replacedTrashPath, Transfer = completed });
-                    try { progress?.Report(new PasteProgressEventArgs(operation, source, index + 1, paths.Length)); }
-                    catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Paste progress observer failed: {ex}"); }
+                    meter.End(index, status == PasteItemStatus.Succeeded);
+                    Report(index, index + 1);
                 }
                 return new PasteResult(results, stopped || cancellationToken.IsCancellationRequested);
             });

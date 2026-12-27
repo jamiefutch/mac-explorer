@@ -349,6 +349,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             Title = title,
             Status = "Starting",
             IsActive = true,
+            IsIndeterminate = true,
             CanCancel = true,
             CanDismiss = false,
             CancelCommand = CancelOperationCommand
@@ -368,8 +369,17 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private void UpdateOperation(FileOperationActivityViewModel activity, int processed, int total, string details)
     {
         activity.Progress = total == 0 ? 100 : Math.Clamp(processed * 100d / total, 0, 100);
+        activity.IsIndeterminate = false;
         activity.Status = $"{processed} of {total} items";
         activity.Details = details;
+    }
+
+    private static void UpdateOperation(FileOperationActivityViewModel activity, ByteProgress bytes, string details)
+    {
+        activity.IsIndeterminate = bytes.Fraction is null;
+        activity.Progress = (bytes.Fraction ?? 0) * 100;
+        activity.Status = bytes.Percent;
+        activity.Details = $"{details} {bytes.Text}";
     }
 
     private void FinishOperation(FileOperationActivityViewModel activity, string status, string details)
@@ -377,6 +387,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         activity.Status = status;
         activity.Details = details;
         activity.IsActive = false;
+        activity.IsIndeterminate = false;
         activity.CanCancel = false;
         activity.CanDismiss = true;
         _operationCancellation?.Dispose();
@@ -990,8 +1001,9 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
                 {
                     if (!activity.IsActive) return;
                     var operation = args.Operation == ClipboardOperation.Cut ? "Moving" : "Copying";
-                    UpdateOperation(activity, args.CompletedCount, args.TotalCount,
-                        $"{operation} {Path.GetFileName(args.SourcePath)}.");
+                    var details = $"{operation} {Path.GetFileName(args.SourcePath)}.";
+                    if (args.Bytes is { } bytes) UpdateOperation(activity, bytes, details);
+                    else UpdateOperation(activity, args.CompletedCount, args.TotalCount, details);
                 }
                 if (Dispatcher.UIThread.CheckAccess()) Update();
                 else Dispatcher.UIThread.Post(Update);
@@ -1024,12 +1036,14 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
                 result = await _clipboardService.PasteAsync(destination, token, progress);
             }
             var successes = result.Items.Where(x => x.Status == PasteItemStatus.Succeeded).ToArray();
-            foreach (var item in successes)
+            var partial = result.Items.FirstOrDefault(x => x.IsPartial);
+            var created = partial is null ? successes : [.. successes, partial];
+            foreach (var item in created)
             {
                 affected.Add(Path.GetDirectoryName(item.DestinationPath)!);
                 if (item.Operation == ClipboardOperation.Cut) affected.Add(Path.GetDirectoryName(item.SourcePath)!);
             }
-            await _undoRedoService.RecordOperationsAsync(successes.SelectMany(item => FileTransfer.UndoSteps(item.SourcePath,
+            await _undoRedoService.RecordOperationsAsync(created.SelectMany(item => FileTransfer.UndoSteps(item.SourcePath,
                 item.Transfer ?? new FileTransferResult(item.DestinationPath, ReplacedTrashPath: item.ReplacedTrashPath),
                 item.Operation != ClipboardOperation.Cut)).ToArray());
             // A failed directory copy may leave a partial target. A failed source
@@ -1039,13 +1053,15 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
                 affected.Add(destination);
                 if (item.Operation == ClipboardOperation.Cut) affected.Add(Path.GetDirectoryName(item.SourcePath)!);
             }
-            _preferredSelection = successes.Select(x => x.DestinationPath).ToArray();
+            _preferredSelection = created.Select(x => x.DestinationPath).ToArray();
             IsWorking = false;
             await RefreshIfAffectedAsync(affected);
             var failures = result.Items.Where(x => x.Status == PasteItemStatus.Failed).ToArray();
             var skipped = result.Items.Count(x => x.Status == PasteItemStatus.Skipped);
             var completed = result.Items.Count;
             var operationDetails = $"{successes.Length} succeeded; {skipped} skipped; {failures.Length} failed.";
+            var partialNote = partial is null ? "" : $" “{Path.GetFileName(partial.DestinationPath)}” was copied in part.";
+            operationDetails += partialNote;
             if (failures.Length > 0) operationDetails += $" {failures[0].Error}";
             if (result.ClipboardSyncError is not null) operationDetails += $" Clipboard update failed: {result.ClipboardSyncError}";
             UpdateOperation(activity, completed, completed, operationDetails);
@@ -1057,7 +1073,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             StatusMessage = $"Pasted {successes.Length}; skipped {skipped}; failed {failures.Length}"
                 + (collision is null ? "" : $"; kept existing items and created {Path.GetFileName(collision.DestinationPath)}")
                 + (result.ClipboardSyncError is null ? "" : $"; clipboard update failed: {result.ClipboardSyncError}")
-                + (result.IsCancelled ? "; cancelled" : "") + (failures.Length > 0 ? $". {failures[0].Error}" : "");
+                + (result.IsCancelled ? "; cancelled" + (partial is null ? "" : "." + partialNote) : "") + (failures.Length > 0 ? $". {failures[0].Error}" : "");
             _operationFailed = failures.Length > 0;
             EndOperation();
             if (failures.Length > 0)
@@ -1372,16 +1388,27 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         var skipped = 0;
         var undo = new List<UndoableOperation>();
         var conflicts = new PasteConflictSession(ResolveConflictAsync);
+        string? partial = null;
+        using var meter = new TransferMeter(snapshot, token);
+        IProgress<int> report = new Progress<int>(index =>
+        {
+            if (activity.IsActive && meter.Current is { } bytes)
+                UpdateOperation(activity, bytes, $"{(copy ? "Copying" : "Moving")} {Path.GetFileName(snapshot[index])}.");
+        });
+        meter.Start(report.Report);
         try
         {
             var affected = snapshot.Select(Path.GetDirectoryName).OfType<string>()
                 .Concat(destinations).Distinct(PathSafety.Comparer).ToArray();
             await MutateAsync(affected, () => RecordAfterAsync(undo, async () =>
             {
-                foreach (var source in snapshot)
+                for (var index = 0; index < snapshot.Length; index++)
                 {
                     token.ThrowIfCancellationRequested();
+                    var source = snapshot[index];
                     var dest = destinationFor(source);
+                    var transferred = false;
+                    meter.Begin(index);
                     try
                     {
                         var sourceParent = Path.GetDirectoryName(source)!;
@@ -1391,7 +1418,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
                             continue;
                         }
                         var result = await FileTransfer.ExecuteAsync(_fileSystemService, source, dest, copy, conflicts,
-                            snapshot.Length - processed, token);
+                            snapshot.Length - processed, token, meter);
                         processed++;
                         if (result.DestinationPath is null)
                         {
@@ -1399,8 +1426,14 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
                             UpdateOperation(activity, processed, snapshot.Length, $"Skipped {Path.GetFileName(source)}.");
                             continue;
                         }
-                        created.Add(result.DestinationPath);
                         undo.AddRange(FileTransfer.UndoSteps(source, result, copy));
+                        if (result.IsPartial)
+                        {
+                            partial = Path.GetFileName(result.DestinationPath);
+                            throw new OperationCanceledException(token);
+                        }
+                        created.Add(result.DestinationPath);
+                        transferred = true;
                         UpdateOperation(activity, processed, snapshot.Length,
                             $"{(copy ? "Copied" : "Moved")} {Path.GetFileName(source)}.");
                     }
@@ -1410,6 +1443,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
                         processed++;
                         failures.Add($"{Path.GetFileName(source)}: {ex.Message}");
                     }
+                    finally { meter.End(index, transferred); }
                 }
             }));
             var status = failures.Count == 0 ? "Completed" : "Completed with errors";
@@ -1422,8 +1456,9 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         }
         catch (OperationCanceledException)
         {
-            FinishOperation(activity, "Cancelled", $"{created.Count} item(s) transferred before cancellation.");
-            StatusMessage = $"Cancelled after transferring {created.Count} item(s)";
+            var partialNote = partial is null ? string.Empty : $" “{partial}” was copied in part.";
+            FinishOperation(activity, "Cancelled", $"{created.Count} item(s) transferred before cancellation.{partialNote}");
+            StatusMessage = $"Cancelled after transferring {created.Count} item(s)" + (partial is null ? string.Empty : $".{partialNote}");
         }
         catch (Exception ex)
         {

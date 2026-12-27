@@ -853,6 +853,7 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
             HorizontalAlignment = HorizontalAlignment.Right,
             Opacity = 0.7
         };
+        var bytesText = new TextBlock { FontSize = 11, Opacity = 0.7, IsVisible = false };
         var progressBar = new ProgressBar
         {
             Minimum = 0,
@@ -906,6 +907,7 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
                 statusText,
                 progressBar,
                 infoGrid,
+                bytesText,
                 cancel
             }
         };
@@ -920,6 +922,16 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
             statusText.Text = caption;
             dialog.Title = caption;
             currentFileText.Text = $"{opName} {fileName}";
+            bytesText.IsVisible = args.Bytes is not null;
+            if (args.Bytes is { } bytes)
+            {
+                bytesText.Text = bytes.Text;
+                countText.Text = bytes.Percent;
+                progressBar.IsIndeterminate = bytes.Fraction is null;
+                progressBar.Maximum = 1;
+                progressBar.Value = bytes.Fraction ?? 0;
+                return;
+            }
             countText.Text = $"{args.CompletedCount} of {args.TotalCount}";
             progressBar.IsIndeterminate = false;
             progressBar.Maximum = Math.Max(1, args.TotalCount);

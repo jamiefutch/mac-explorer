@@ -204,9 +204,9 @@ public class MainWindowViewModelTests
         f.FileSystem.Verify(x => x.MoveToTrashAsync(selected.Path), Times.Once);
         f.FileSystem.Verify(x => x.DeleteAsync(It.IsAny<string>(), It.IsAny<bool>()), Times.Never);
         Assert.True(left.UndoCommand.CanExecute(null));
-        f.FileSystem.Setup(x => x.MoveAsync(It.IsAny<string>(), It.IsAny<string>())).Returns(Task.CompletedTask);
+        f.FileSystem.Setup(x => x.MoveAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IProgress<TransferProgress>?>(), It.IsAny<System.Threading.CancellationToken>())).Returns(Task.CompletedTask);
         await left.UndoCommand.ExecuteAsync(null);
-        f.FileSystem.Verify(x => x.MoveAsync(trashed, selected.Path), Times.Once);
+        f.FileSystem.Verify(x => x.MoveAsync(trashed, selected.Path, It.IsAny<IProgress<TransferProgress>?>(), It.IsAny<System.Threading.CancellationToken>()), Times.Once);
         Assert.False(left.UndoCommand.CanExecute(null));
         Assert.True(left.RedoCommand.CanExecute(null));
         await left.RedoCommand.ExecuteAsync(null);

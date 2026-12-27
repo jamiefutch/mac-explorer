@@ -10,6 +10,7 @@ public partial class FileOperationActivityViewModel : ObservableObject
     [ObservableProperty] private string _details = string.Empty;
     [ObservableProperty] private double _progress;
     [ObservableProperty] private bool _isActive;
+    [ObservableProperty] private bool _isIndeterminate;
     [ObservableProperty] private bool _canCancel;
     [ObservableProperty] private bool _canDismiss;
 

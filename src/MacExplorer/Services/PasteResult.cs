@@ -20,6 +20,8 @@ public sealed class PasteProgressEventArgs : EventArgs
     public string SourcePath { get; }
     public int CompletedCount { get; }
     public int TotalCount { get; }
+    /// <summary>Set once a copy takes longer than a moment.</summary>
+    public ByteProgress? Bytes { get; init; }
 }
 
 public sealed class PasteItemResult
@@ -32,6 +34,7 @@ public sealed class PasteItemResult
     /// <summary>Set when an existing item was replaced and its place in Trash is known.</summary>
     public string? ReplacedTrashPath { get; init; }
     internal FileTransferResult? Transfer { get; init; }
+    public bool IsPartial => Status == PasteItemStatus.Cancelled && Transfer?.DestinationPath is not null;
 }
 
 public sealed class PasteResult

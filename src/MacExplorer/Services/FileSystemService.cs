@@ -15,8 +15,7 @@ namespace MacExplorer.Services;
 public class FileSystemService : IFileSystemService
 {
     private readonly Action<string, string> _moveDirectory;
-    private readonly Action<string, string, bool> _copyCore;
-    private readonly Func<string, string, int> _copyFolderAttributes;
+    private readonly FileCopier _copier;
 
     private readonly TrashService? _trash;
 
@@ -25,12 +24,11 @@ public class FileSystemService : IFileSystemService
 
     // Narrow test seam for EXDEV without requiring an external volume. All copy
     // and delete work still uses the real filesystem and production safety checks.
-    internal FileSystemService(Action<string, string> moveDirectory, Action<string, string, bool>? copyCore = null,
-        Func<string, string, int>? copyFolderAttributes = null)
+    internal FileSystemService(Action<string, string> moveDirectory, Func<string, string, int>? copyFolderAttributes = null,
+        Func<string, string, bool>? cloneFile = null)
     {
         _moveDirectory = moveDirectory;
-        _copyCore = copyCore ?? CopyCore;
-        _copyFolderAttributes = copyFolderAttributes ?? FolderMetadata.CopyAttributes;
+        _copier = new FileCopier(copyFolderAttributes ?? FolderMetadata.CopyAttributes, cloneFile);
     }
 
     public Task<IEnumerable<object>> GetFileSystemObjectsAsync(string path) =>
@@ -97,7 +95,8 @@ public class FileSystemService : IFileSystemService
         return items.Select(item => (object)item.Item).ToArray();
     }, cancellationToken);
 
-    public Task CopyAsync(string sourcePath, string destinationPath, bool overwrite = false) => Task.Run(() =>
+    public Task CopyAsync(string sourcePath, string destinationPath, bool overwrite = false,
+        IProgress<TransferProgress>? progress = null, CancellationToken cancellationToken = default) => Task.Run(() =>
     {
         try
         {
@@ -105,7 +104,7 @@ public class FileSystemService : IFileSystemService
             var destination = PathSafety.FullPath(destinationPath);
             PathSafety.EnsureNotRoot(source);
             PathSafety.EnsureOutside(source, destination);
-            _copyCore(source, destination, overwrite);
+            _copier.Copy(source, destination, overwrite, progress, cancellationToken);
         }
         finally
         {
@@ -113,126 +112,8 @@ public class FileSystemService : IFileSystemService
         }
     });
 
-    private void CopyCore(string source, string destination, bool overwrite)
-    {
-        var createdFolders = new List<string>();
-        try { CopyContents(source, destination, overwrite, (source, destination), createdFolders); }
-        catch
-        {
-            foreach (var folder in createdFolders)
-                if (Directory.Exists(folder)) FolderProtection.TrySetMode(folder, FolderMetadata.OwnerOnly);
-            throw;
-        }
-    }
-
-    private void CopyContents(string source, string destination, bool overwrite,
-        (string Source, string Destination) root, List<string> createdFolders)
-    {
-        FileSystemInfo info = Directory.Exists(source) ? new DirectoryInfo(source) : new FileInfo(source);
-        var attributes = info.Attributes;
-        if ((attributes & FileAttributes.ReparsePoint) != 0)
-        {
-            var target = info.LinkTarget;
-            if (string.IsNullOrEmpty(target))
-                throw new IOException($"Cannot resolve link target for symbolic link: {source}");
-
-            if (Path.Exists(destination) || File.Exists(destination) || Directory.Exists(destination))
-            {
-                if (!overwrite)
-                    throw new IOException($"Destination already exists: {destination}");
-                DeleteExistingDestination(destination);
-            }
-
-            if ((attributes & FileAttributes.Directory) != 0)
-                Directory.CreateSymbolicLink(destination, target);
-            else
-                File.CreateSymbolicLink(destination, target);
-            return;
-        }
-
-        if ((attributes & FileAttributes.Directory) == 0)
-        {
-            if (TryCloneFile(source, destination, overwrite))
-                return;
-            File.Copy(source, destination, overwrite);
-            return;
-        }
-
-        if (!overwrite && (Directory.Exists(destination) || File.Exists(destination)))
-            throw new IOException($"Destination already exists: {destination}");
-
-        var created = !Directory.Exists(destination);
-        if (created)
-        {
-            FolderMetadata.CreateOwnerOnly(destination);
-            createdFolders.Add(destination);
-        }
-        var folder = new DirectoryInfo(source);
-        var companions = new AttributeCompanions(source);
-        foreach (var item in folder.EnumerateFiles().Where(file => !companions.Contains(file)).Concat<FileSystemInfo>(folder.EnumerateDirectories()))
-            CopyContents(item.FullName, Path.Combine(destination, item.Name), overwrite, root, createdFolders);
-        if (!created) return;
-        try { FolderMetadata.Copy(source, destination, _copyFolderAttributes); }
-        catch (IOException ex) when (Directory.Exists(root.Source) && Directory.Exists(root.Destination)
-            && (!Directory.Exists(source) || !Directory.Exists(destination)))
-        {
-            Serilog.Log.Information(ex, "Folder {Source} or its copy was moved or removed during the copy", source);
-        }
-    }
-
-    private static void DeleteExistingDestination(string destination)
-    {
-        try
-        {
-            var attr = File.GetAttributes(destination);
-            if ((attr & FileAttributes.ReparsePoint) != 0)
-            {
-                if ((attr & FileAttributes.Directory) != 0) Directory.Delete(destination);
-                else File.Delete(destination);
-            }
-            else if ((attr & FileAttributes.Directory) != 0)
-            {
-                Directory.Delete(destination, recursive: true);
-            }
-            else
-            {
-                File.Delete(destination);
-            }
-        }
-        catch
-        {
-            if (Directory.Exists(destination)) Directory.Delete(destination, recursive: true);
-            else if (File.Exists(destination) || Path.Exists(destination)) File.Delete(destination);
-        }
-    }
-
-    private static bool TryCloneFile(string source, string destination, bool overwrite)
-    {
-        if (!OperatingSystem.IsMacOS()) return false;
-        try
-        {
-            if (File.Exists(destination))
-            {
-                if (!overwrite) return false;
-                File.Delete(destination);
-            }
-            if (CloneFileNative(source, destination, 0) == 0)
-                return true;
-        }
-        catch
-        {
-            // Fall back to standard File.Copy
-        }
-        return false;
-    }
-
-    [DllImport("libSystem.B.dylib", EntryPoint = "clonefile", SetLastError = true)]
-    private static extern int CloneFileNative(
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string src,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string dst,
-        uint flags);
-
-    public Task MoveAsync(string sourcePath, string destinationPath) => Task.Run(() =>
+    public Task MoveAsync(string sourcePath, string destinationPath,
+        IProgress<TransferProgress>? progress = null, CancellationToken cancellationToken = default) => Task.Run(() =>
     {
         try
         {
@@ -240,18 +121,22 @@ public class FileSystemService : IFileSystemService
             var destination = PathSafety.FullPath(destinationPath);
             PathSafety.EnsureNotRoot(source);
             PathSafety.EnsureOutside(source, destination);
-            if ((File.GetAttributes(source) & FileAttributes.Directory) == 0)
+            cancellationToken.ThrowIfCancellationRequested();
+            var attributes = File.GetAttributes(source);
+            if ((attributes & FileAttributes.Directory) == 0)
             {
-                File.Move(source, destination);
+                if ((attributes & FileAttributes.ReparsePoint) == 0 && AreOnDifferentVolumes(source, destination))
+                    _copier.MoveFile(source, destination, progress, cancellationToken);
+                else File.Move(source, destination);
                 return;
             }
             try { _moveDirectory(source, destination); }
             catch (IOException ex) when (IsCrossDeviceMove(ex) || AreOnDifferentVolumes(source, destination))
             {
-                // Never fall back for permissions, collisions, or other IO failures. CopyCore
+                // Never fall back for permissions, collisions, or other IO failures. The copy
                 // refuses links and existing targets and propagates incomplete-copy failures.
                 // The source must remain untouched until the entire copy has succeeded.
-                _copyCore(source, destination, false);
+                _copier.CopyForMove(source, destination, progress, cancellationToken);
                 Directory.Delete(source, recursive: true);
             }
         }

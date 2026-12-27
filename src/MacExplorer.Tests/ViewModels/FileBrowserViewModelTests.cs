@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 using Avalonia.Headless.XUnit;
 using MacExplorer.Dialogs;
 using MacExplorer.Models;
-using MacExplorer.Services;
+using MacExplorer.Services; using MacExplorer.ViewModels;
 using Moq;
 using Xunit;
 
@@ -16,6 +16,40 @@ namespace MacExplorer.Tests.ViewModels;
 
 public class FileBrowserViewModelTests
 {
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACancelledFolderCopyIsReportedAndCanBeUndone(bool paste)
+    {
+        using var temp = new TemporaryDirectory();
+        var source = temp.Folder("photos");
+        for (var index = 0; index < 5; index++) temp.File($"photos/{index}.txt");
+        var destination = temp.Folder("destination");
+        FileBrowserViewModel vm = null!;
+        var files = 0;
+        var fileSystem = new TrashingFileSystem(temp.Folder("trash"), (_, _) =>
+        {
+            if (++files == 2) vm.CancelOperationCommand.Execute(null);
+            return false;
+        });
+        var clipboard = new ClipboardService(fileSystem);
+        vm = new FileBrowserViewModel(fileSystem, clipboard, new SearchService(fileSystem), new UndoRedoService(fileSystem));
+        await vm.NavigateToAsync(destination);
+        if (paste)
+        {
+            await clipboard.CopyAsync([source]);
+            await vm.RefreshClipboardAvailabilityAsync();
+            await vm.PasteCommand.ExecuteAsync(null);
+        }
+        else await vm.TransferPathsAsync([source], destination, copy: true);
+        Assert.Equal(2, Directory.GetFiles(Path.Combine(destination, "photos")).Length);
+        Assert.Contains("“photos” was copied in part", vm.StatusMessage);
+        Assert.Equal("Cancelled", vm.OperationHistory[0].Status);
+        Assert.False(vm.OperationHistory[0].IsIndeterminate);
+        await vm.UndoCommand.ExecuteAsync(null);
+        Assert.Empty(Directory.GetFileSystemEntries(destination));
+    }
+
     [AvaloniaFact]
     public async Task MovingFolderRefreshesSourceAndAnnouncesBothDirectories()
     {
@@ -26,7 +60,7 @@ public class FileBrowserViewModelTests
         var sourceItem = new DirectoryItem(source);
         var destinationItem = new DirectoryItem(destination);
         f.Listings[temp.Path] = new FileSystemObject[] { sourceItem, destinationItem };
-        f.FileSystem.Setup(x => x.MoveAsync(source, Path.Combine(destination, "source")))
+        f.FileSystem.Setup(x => x.MoveAsync(source, Path.Combine(destination, "source"), It.IsAny<IProgress<TransferProgress>?>(), It.IsAny<CancellationToken>()))
             .Callback(() => f.Listings[temp.Path] = new FileSystemObject[] { destinationItem })
             .Returns(Task.CompletedTask);
         var vm = f.Browser();
