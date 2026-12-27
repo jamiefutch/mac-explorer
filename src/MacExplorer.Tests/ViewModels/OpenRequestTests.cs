@@ -69,7 +69,7 @@ public sealed class OpenRequestTests : IDisposable
         var opened = new List<string>();
         var service = new OpenRequestService(paths => { opened.AddRange(paths); return Task.CompletedTask; });
         await service.OpenStartPathsAsync(["/a"]);
-        await service.OpenActivatedAsync(["/a", "/b"]);
+        await service.OpenActivatedAsync(["/a/", "/b/"]);
         await service.OpenActivatedAsync(["/a"]);
         Assert.Equal(["/a", "/b", "/a"], opened);
     }

@@ -33,6 +33,8 @@ hdiutil verify -quiet "$PACKAGE.dmg"
 
 TEMPORARY="${TMPDIR:-/tmp}"
 TEST_HOME="$(mktemp -d "${TEMPORARY%/}/macexplorer-verify.XXXXXX")"
+# macOS reports the real path, without symbolic links.
+TEST_HOME="$(cd -- "$TEST_HOME" && pwd -P)"
 APP_PID=""
 cleanup() {
   if [ -n "$APP_PID" ]; then

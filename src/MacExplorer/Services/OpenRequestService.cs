@@ -19,7 +19,10 @@ public sealed class OpenRequestService
 
     /// <summary>The paths among the command line arguments; options start with "-".</summary>
     public static string[] PathsFrom(IEnumerable<string> arguments) => arguments
-        .Where(argument => argument.Length > 0 && !argument.StartsWith('-')).Select(Path.GetFullPath).ToArray();
+        .Where(argument => argument.Length > 0 && !argument.StartsWith('-')).Select(FullPath).ToArray();
+
+    // macOS ends the path of a folder with a slash.
+    private static string FullPath(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 
     public Task OpenStartPathsAsync(IReadOnlyList<string> paths)
     {
@@ -35,7 +38,7 @@ public sealed class OpenRequestService
 
     /// <summary>macOS also reports command line arguments this way, so each of those is left out once.</summary>
     internal Task OpenActivatedAsync(IReadOnlyList<string> paths) =>
-        Enqueue(paths.Select(Path.GetFullPath).Where(path => !_startPaths.Remove(path)).ToArray());
+        Enqueue(paths.Select(FullPath).Where(path => !_startPaths.Remove(path)).ToArray());
 
     private Task Enqueue(IReadOnlyList<string> paths)
     {
