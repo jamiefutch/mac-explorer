@@ -1,0 +1,106 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:MacExplorer.ViewModels"
+        xmlns:services="using:MacExplorer.Services"
+        x:Class="MacExplorer.Views.SettingsWindow"
+        x:DataType="vm:SettingsViewModel"
+        Title="Settings" Width="620" Height="600" MinWidth="480" MinHeight="360"
+        WindowStartupLocation="CenterScreen" Icon="avares://MacExplorer/Assets/ExplorerIcon.png"
+        Background="{DynamicResource ExplorerChromeBrush}" Foreground="{DynamicResource ExplorerTextBrush}">
+  <Window.DataTemplates>
+    <DataTemplate x:DataType="vm:FolderSetting">
+      <Grid ColumnDefinitions="110,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" Margin="0,0,0,8">
+        <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
+        <TextBox Grid.Column="1" Text="{Binding Text}" LostFocus="OnFolderLostFocus" KeyDown="OnFolderKeyDown"
+                 AutomationProperties.Name="{Binding Label}" AutomationProperties.HelpText="{Binding Error}" />
+        <Button Grid.Column="2" Content="Choose…" Click="OnChooseFolderClick" AutomationProperties.Name="{Binding ChooseLabel}" />
+        <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Classes="settingError" Text="{Binding Error}" IsVisible="{Binding HasError}" />
+      </Grid>
+    </DataTemplate>
+  </Window.DataTemplates>
+  <Window.Styles>
+    <Style Selector="StackPanel.group">
+      <Setter Property="Spacing" Value="6" />
+      <Setter Property="Margin" Value="4,12,16,12" />
+    </Style>
+    <Style Selector="TextBlock.heading">
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Margin" Value="0,8,0,2" />
+    </Style>
+    <Style Selector="TextBlock.note">
+      <Setter Property="Foreground" Value="{DynamicResource ExplorerMutedBrush}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="TextBlock.settingError">
+      <Setter Property="Foreground" Value="{DynamicResource SystemControlErrorTextForegroundBrush}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="AutomationProperties.LiveSetting" Value="Polite" />
+    </Style>
+  </Window.Styles>
+  <TabControl x:Name="Groups" Margin="12">
+    <TabItem x:Name="GeneralGroup" Header="General">
+      <ScrollViewer>
+        <StackPanel Classes="group">
+          <TextBlock Classes="heading" Text="Start folders" />
+          <TextBlock Classes="note" Text="Used by a new window when no tabs are restored." />
+          <ItemsControl x:Name="StartFolders" ItemsSource="{Binding StartFolders}" />
+          <CheckBox Content="Restore tabs at launch" IsChecked="{Binding RestoreSession}" />
+          <TextBlock Classes="heading" Text="Theme" />
+          <ComboBox x:Name="ThemeBox" ItemsSource="{Binding Themes}" SelectedItem="{Binding Theme}" MinWidth="240" AutomationProperties.Name="Theme">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="services:ThemeCatalogEntry"><TextBlock Text="{Binding Name}" /></DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <TextBlock Classes="settingError" Text="{Binding ThemeError}" IsVisible="{Binding ThemeError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <Button Content="Restore Defaults" Command="{Binding RestoreGeneralCommand}" Margin="0,12,0,0" AutomationProperties.Name="Restore Defaults for General" />
+        </StackPanel>
+      </ScrollViewer>
+    </TabItem>
+    <TabItem Header="Files">
+      <ScrollViewer>
+        <StackPanel Classes="group">
+          <CheckBox x:Name="HiddenFiles" Content="Show hidden files" IsChecked="{Binding ShowDotFiles}" />
+          <CheckBox Content="Refresh a folder when its contents change" IsChecked="{Binding LiveRefreshEnabled}" />
+          <CheckBox Content="Show Git status" IsChecked="{Binding ShowGitStatus}" />
+          <CheckBox Content="Show folder sizes" IsChecked="{Binding ShowFolderSizes}" />
+          <TextBlock Classes="note" Text="Measuring folder sizes reads every folder below the current one." />
+          <Button Content="Restore Defaults" Command="{Binding RestoreFilesCommand}" Margin="0,12,0,0" AutomationProperties.Name="Restore Defaults for Files" />
+        </StackPanel>
+      </ScrollViewer>
+    </TabItem>
+    <TabItem Header="Sidebar">
+      <ScrollViewer>
+        <StackPanel Classes="group">
+          <TextBlock Classes="note" Text="The folder that each sidebar entry opens. Clear a field to use its default." />
+          <ItemsControl x:Name="SidebarFolders" ItemsSource="{Binding SidebarFolders}" />
+          <Button Content="Restore Defaults" Command="{Binding RestoreSidebarCommand}" Margin="0,4,0,0" AutomationProperties.Name="Restore Defaults for Sidebar" />
+        </StackPanel>
+      </ScrollViewer>
+    </TabItem>
+    <TabItem Header="View">
+      <ScrollViewer>
+        <StackPanel Classes="group">
+          <CheckBox Content="Show two panes" IsChecked="{Binding IsDualPaneVisible}" />
+          <CheckBox Content="Show the preview pane" IsChecked="{Binding IsPreviewVisible}" />
+          <CheckBox Content="Show status messages" IsChecked="{Binding ShowStatusMessages}" />
+          <TextBlock Classes="heading" Text="Default view" />
+          <TextBlock Classes="note" Text="For folders without their own view." />
+          <ComboBox SelectedIndex="{Binding ViewModeIndex}" MinWidth="240" AutomationProperties.Name="Default view">
+            <ComboBoxItem Content="Details" />
+            <ComboBoxItem Content="List" />
+            <ComboBoxItem Content="Icons" />
+          </ComboBox>
+          <TextBlock Classes="heading" Text="Columns in Details" />
+          <ItemsControl ItemsSource="{Binding Columns}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:ColumnSetting">
+                <CheckBox Content="{Binding Header}" IsChecked="{Binding IsShown}" IsEnabled="{Binding CanChange}" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <Button Content="Restore Defaults" Command="{Binding RestoreViewCommand}" Margin="0,12,0,0" AutomationProperties.Name="Restore Defaults for View" />
+        </StackPanel>
+      </ScrollViewer>
+    </TabItem>
+  </TabControl>
+</Window>

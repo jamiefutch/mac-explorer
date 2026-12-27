@@ -524,6 +524,7 @@ public partial class MainWindow : Window
             if (vm.CanCreateNewWindow) new MainWindow(vm.CreateNewWindowViewModel()).Show();
             return;
         }
+        if (action == ExplorerAction.OpenSettings) { (Avalonia.Application.Current as App)?.ShowSettings(); return; }
         if (action == ExplorerAction.MinimizeWindow) { WindowRegistryService.Minimize(this); return; }
         if (action == ExplorerAction.FillWindow) { App.Windows?.Fill(this); return; }
         if (action == ExplorerAction.ToggleFullScreen) { WindowRegistryService.ToggleFullScreen(this); return; }

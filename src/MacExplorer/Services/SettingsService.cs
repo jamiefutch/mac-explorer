@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading.Tasks;
 
 namespace MacExplorer.Services;
 
@@ -10,6 +11,13 @@ public class SettingsService
 {
     private readonly string _configPath;
     private readonly string _backupPath;
+    private readonly object _pendingGate = new();
+    private readonly object _writeGate = new();
+    private string? _pending;
+    private bool _isScheduled;
+    private static readonly TimeSpan SaveDelay = TimeSpan.FromMilliseconds(300);
+
+    public event Action<Exception>? SaveFailed;
 
     public SettingsService() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MacExplorer")) { }
 
@@ -22,6 +30,7 @@ public class SettingsService
 
     public T Load<T>(T defaults)
     {
+        Flush();
         if (!File.Exists(_configPath)) return defaults;
         try
         {
@@ -50,9 +59,51 @@ public class SettingsService
         catch (JsonException) { return false; }
     }
 
+    public void SaveSoon<T>(T settings)
+    {
+        var json = Serialize(settings);
+        lock (_pendingGate)
+        {
+            _pending = json;
+            if (_isScheduled) return;
+            _isScheduled = true;
+        }
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(SaveDelay);
+            lock (_pendingGate) _isScheduled = false;
+            Flush();
+        });
+    }
+
+    public void Flush()
+    {
+        Exception? failure = null;
+        lock (_writeGate)
+        {
+            string? json;
+            lock (_pendingGate) (json, _pending) = (_pending, null);
+            if (json is null) return;
+            try { Write(json); }
+            catch (Exception ex) { failure = ex; }
+        }
+        if (failure is not null) SaveFailed?.Invoke(failure);
+    }
+
     public void Save<T>(T settings)
     {
-        var json = JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
+        var json = Serialize(settings);
+        lock (_writeGate)
+        {
+            Write(json);
+            lock (_pendingGate) _pending = null;
+        }
+    }
+
+    private static string Serialize<T>(T settings) => JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
+
+    private void Write(string json)
+    {
         var directory = Path.GetDirectoryName(_configPath)!;
         Directory.CreateDirectory(directory);
         // Write to a sibling temp file, flush it, then atomically rename over the
