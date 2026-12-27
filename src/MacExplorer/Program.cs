@@ -9,6 +9,7 @@ class Program
     public static string? ScreenshotPath { get; private set; }
     public static bool ExitAfterCapture { get; private set; }
     public static bool DiagnosticDualPane { get; private set; }
+    public static string[] StartPaths { get; private set; } = [];
 
     // Initialization code. Don't use any Avalonia, third-party APIs or any
     // SynchronizationContext-reliant code before AppMain is called: things aren't initialized
@@ -25,6 +26,7 @@ class Program
             else if (arg == "--dual-pane")
                 DiagnosticDualPane = true;
         }
+        StartPaths = Services.OpenRequestService.PathsFrom(args);
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 
