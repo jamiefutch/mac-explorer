@@ -180,8 +180,8 @@ public class FileBrowserViewModelTests
         var pasteStarted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         var pasteFinished = new TaskCompletionSource<PasteResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         f.Clipboard.Setup(x => x.PasteAsync(f.Root, It.IsAny<CancellationToken>(),
-                It.IsAny<IProgress<PasteProgressEventArgs>?>(), It.IsAny<PasteConflictResolver?>()))
-            .Returns((string _, CancellationToken token, IProgress<PasteProgressEventArgs>? _, PasteConflictResolver? _) =>
+                It.IsAny<IProgress<PasteProgressEventArgs>?>(), It.IsAny<PasteConflictResolver?>(), It.IsAny<PasteSnapshot?>()))
+            .Returns((string _, CancellationToken token, IProgress<PasteProgressEventArgs>? _, PasteConflictResolver? _, PasteSnapshot? _) =>
             {
                 pasteStarted.TrySetResult(token);
                 return pasteFinished.Task;
@@ -216,7 +216,7 @@ public class FileBrowserViewModelTests
         await vm.DeleteItemsAsync(new[] { f.File("remove.txt").Path });
 
         var activity = Assert.Single(vm.OperationHistory);
-        Assert.Equal("Move to Trash", activity.Title);
+        Assert.Equal("Moving “remove.txt” to Trash", activity.Title);
         Assert.Equal("Completed", activity.Status);
         Assert.Equal(100, activity.Progress);
         Assert.Contains("1 item(s) moved to Trash", activity.Details);
@@ -349,8 +349,8 @@ public class FileBrowserViewModelTests
         var pasteStarted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         var pasteFinished = new TaskCompletionSource<PasteResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         f.Clipboard.Setup(x => x.PasteAsync(f.Root, It.IsAny<CancellationToken>(),
-                It.IsAny<IProgress<PasteProgressEventArgs>?>(), It.IsAny<PasteConflictResolver?>()))
-            .Returns((string _, CancellationToken token, IProgress<PasteProgressEventArgs>? _, PasteConflictResolver? _) =>
+                It.IsAny<IProgress<PasteProgressEventArgs>?>(), It.IsAny<PasteConflictResolver?>(), It.IsAny<PasteSnapshot?>()))
+            .Returns((string _, CancellationToken token, IProgress<PasteProgressEventArgs>? _, PasteConflictResolver? _, PasteSnapshot? _) =>
             {
                 pasteStarted.TrySetResult(token);
                 return pasteFinished.Task;

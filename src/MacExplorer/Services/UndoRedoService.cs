@@ -25,6 +25,15 @@ public class UndoRedoService : IUndoRedoService
     public bool CanUndo { get { lock (_stateGate) return _undoGroups.Count > 0; } }
     public bool CanRedo { get { lock (_stateGate) return _redoGroups.Count > 0; } }
 
+    public IReadOnlyCollection<string> UndoPaths => PathsOf(_undoGroups);
+    public IReadOnlyCollection<string> RedoPaths => PathsOf(_redoGroups);
+    private IReadOnlyCollection<string> PathsOf(List<UndoableOperation[]> groups)
+    {
+        lock (_stateGate)
+            return groups.Count == 0 ? [] : groups[^1].SelectMany(operation => new[] { operation.SourcePath, operation.DestinationPath, operation.TrashedPath })
+                .Where(path => !string.IsNullOrWhiteSpace(path)).Select(path => path!).Distinct(PathSafety.Comparer).ToArray();
+    }
+
     public Task RecordOperationAsync(UndoableOperation operation)
     {
         ArgumentNullException.ThrowIfNull(operation);

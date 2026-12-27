@@ -37,6 +37,9 @@ public sealed class PasteItemResult
     public bool IsPartial => Status == PasteItemStatus.Cancelled && Transfer?.DestinationPath is not null;
 }
 
+/// <summary>What the clipboard held when Paste was chosen.</summary>
+public sealed record PasteSnapshot(string[] Paths, ClipboardOperation Operation);
+
 public sealed class PasteResult
 {
     public IReadOnlyList<PasteItemResult> Items { get; }

@@ -112,7 +112,7 @@ public class ReviewRegressionTests
     }
 
     [AvaloniaFact]
-    public async Task CancelInTheProgressDialogReachesThePaste()
+    public async Task CancelInTheOperationsPanelReachesThePaste()
     {
         using var temp = new TemporaryDirectory();
         var owner = new Window();
@@ -122,8 +122,8 @@ public class ReviewRegressionTests
             var f = new ExplorerFixture();
             var received = new TaskCompletionSource<CancellationToken>();
             f.Clipboard.Setup(x => x.PasteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(),
-                    It.IsAny<IProgress<PasteProgressEventArgs>?>(), It.IsAny<PasteConflictResolver?>()))
-                .Returns(async (string _, CancellationToken token, IProgress<PasteProgressEventArgs>? _, PasteConflictResolver? _) =>
+                    It.IsAny<IProgress<PasteProgressEventArgs>?>(), It.IsAny<PasteConflictResolver?>(), It.IsAny<PasteSnapshot?>()))
+                .Returns(async (string _, CancellationToken token, IProgress<PasteProgressEventArgs>? _, PasteConflictResolver? _, PasteSnapshot? _) =>
                 {
                     received.SetResult(token);
                     for (var i = 0; i < 200 && !token.IsCancellationRequested; i++) await Task.Delay(10, CancellationToken.None);
@@ -137,8 +137,8 @@ public class ReviewRegressionTests
             var paste = browser.PasteCommand.ExecuteAsync(null);
             var token = await received.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
             Dispatcher.UIThread.RunJobs();
-            owner.OwnedWindows.Single().GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Cancel"))
-                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Empty(owner.OwnedWindows);
+            browser.OperationHistory.Single().CancelCommand!.Execute(null);
             Assert.True(token.IsCancellationRequested);
             await paste;
         }

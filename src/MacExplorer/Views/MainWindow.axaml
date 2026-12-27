@@ -314,7 +314,8 @@
                              Foreground="{DynamicResource ExplorerMutedBrush}" VerticalAlignment="Center" />
                   <Button Grid.Column="2" Content="Cancel" Padding="8,2" MinHeight="24"
                           Command="{Binding CancelCommand}" IsEnabled="{Binding CanCancel}"
-                          IsVisible="{Binding CanCancel}" AutomationProperties.Name="Cancel file operation" />
+                          IsVisible="{Binding CanCancel}"
+                          AutomationProperties.Name="{Binding Title, StringFormat='Cancel {0}'}" />
                   <Button Grid.Column="2" Content="✕" Padding="6,2" MinHeight="24"
                           Command="{Binding DismissCommand}"
                           IsVisible="{Binding CanDismiss}" AutomationProperties.Name="Clear operation message"

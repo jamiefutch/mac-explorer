@@ -104,7 +104,7 @@ public class BusyOverlayTests
         f.FileSystem.Setup(x => x.DeleteAsync(It.IsAny<string>(), It.IsAny<bool>())).Returns(work.Task);
         f.FileSystem.Setup(x => x.MoveToTrashAsync(It.IsAny<string>())).Returns(async () => { await work.Task; return null; });
         f.Clipboard.Setup(x => x.PasteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(),
-                It.IsAny<IProgress<PasteProgressEventArgs>?>(), It.IsAny<PasteConflictResolver?>()))
+                It.IsAny<IProgress<PasteProgressEventArgs>?>(), It.IsAny<PasteConflictResolver?>(), It.IsAny<PasteSnapshot?>()))
             .Returns(async () => { await work.Task; return new PasteResult([]); });
         var undo = new Mock<IUndoRedoService>();
         undo.Setup(x => x.CanUndo).Returns(true);
@@ -129,7 +129,7 @@ public class BusyOverlayTests
             };
             await WaitAsync(() => false, 500);
             Assert.True(browser.HasRunningOperation);
-            Assert.True(browser.IsBusy);
+            Assert.False(browser.IsBusy);
             work.SetResult();
             await running;
             await WaitAsync(() => false, 300);

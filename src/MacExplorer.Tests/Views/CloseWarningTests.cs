@@ -122,34 +122,53 @@ public class CloseWarningTests
     }
 
     [AvaloniaFact]
-    public async Task ClosingATabAsksAndLeavesOtherTabsAlone()
+    public async Task ClosingATabNeitherAsksNorStopsItsCopy()
     {
         using var setup = await Setup.CreateAsync();
         var busy = setup.ViewModel.ActiveTab;
         await setup.ViewModel.NewTabCommand.ExecuteAsync(null);
         var idle = setup.ViewModel.ActiveTab;
         var token = await setup.StartPasteAsync(busy.LeftBrowser);
-        Assert.True(setup.ViewModel.CloseTabCommand.CanExecute(busy));
 
         setup.ViewModel.CloseTabCommand.Execute(busy);
-        await WaitAsync(() => setup.Questions.Length == 1);
-        Assert.Contains("If you close this tab now, the copy will stop and may be incomplete.", Texts(setup.Questions.Single()));
-        Click(setup.Questions.Single(), "Keep Open");
-        await WaitAsync(() => setup.ViewModel.CloseTabCommand.CanExecute(busy) && setup.Questions.Length == 0);
-        Assert.Contains(busy, setup.ViewModel.Tabs);
+        await SettleAsync();
+        Assert.Same(idle, setup.ViewModel.Tabs.Single());
+        Assert.Empty(setup.Questions);
         Assert.False(token.IsCancellationRequested);
+        Assert.True(setup.ViewModel.HasRunningOperation);
+        Assert.True(Assert.Single(idle.LeftBrowser.VisibleOperations).CanCancel);
 
-        setup.ViewModel.CloseTabCommand.Execute(busy);
+        setup.Window.Close();
+        await WaitAsync(() => setup.Questions.Length == 1);
+        Click(setup.Questions.Single(), "Keep Open");
+        await setup.FinishPasteAsync();
+        Assert.False(setup.ViewModel.HasRunningOperation);
+        Assert.False(idle.LeftBrowser.VisibleOperations.Single().IsActive);
+    }
+
+    [AvaloniaFact]
+    public async Task ANewOperationInAStoppingWindowIsAskedAboutAgain()
+    {
+        using var setup = await Setup.CreateAsync();
+        var browser = setup.ViewModel.LeftBrowser;
+        var second = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        setup.Fixture.FileSystem.Setup(x => x.MoveToTrashAsync(It.IsAny<string>())).Returns(second.Task);
+        await setup.StartPasteAsync(browser);
+        setup.Window.Close();
         await WaitAsync(() => setup.Questions.Length == 1);
         Click(setup.Questions.Single(), "Stop and Close");
-        await WaitAsync(() => token.IsCancellationRequested);
         await SettleAsync();
-        Assert.Contains(busy, setup.ViewModel.Tabs);
-
+        var delete = browser.DeleteItemsAsync([setup.Fixture.Folder("b")]);
         await setup.FinishPasteAsync();
-        await WaitAsync(() => setup.ViewModel.Tabs.Count == 1);
-        Assert.Same(idle, setup.ViewModel.Tabs.Single());
+        await WaitAsync(() => setup.Questions.Length == 1);
         Assert.Equal(0, setup.ClosedCount);
+
+        Click(setup.Questions.Single(), "Stop and Close");
+        await SettleAsync();
+        Assert.Equal(0, setup.ClosedCount);
+        second.SetResult(null);
+        await delete;
+        await WaitAsync(() => setup.ClosedCount == 1);
     }
 
     [AvaloniaTheory]
@@ -430,7 +449,7 @@ public class CloseWarningTests
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ClosingAStoppedTabStillRefreshesTheOtherTabs(bool delete)
+    public async Task AnOperationOfAClosedTabStillRefreshesTheOtherTabs(bool delete)
     {
         using var setup = await Setup.CreateAsync();
         var busy = setup.ViewModel.ActiveTab;
@@ -446,9 +465,8 @@ public class CloseWarningTests
         else await setup.StartPasteAsync(busy.LeftBrowser);
 
         setup.ViewModel.CloseTabCommand.Execute(busy);
-        await WaitAsync(() => setup.Questions.Length == 1);
-        Click(setup.Questions.Single(), "Stop and Close");
         await SettleAsync();
+        Assert.Single(setup.ViewModel.Tabs);
         setup.Fixture.FileSystem.Setup(x => x.GetFileSystemObjectsAsync(setup.Fixture.Root, It.IsAny<CancellationToken>()))
             .Returns(async (string _, CancellationToken _) =>
             {
@@ -464,7 +482,6 @@ public class CloseWarningTests
             Status = PasteItemStatus.Succeeded
         });
 
-        await WaitAsync(() => setup.ViewModel.Tabs.Count == 1);
         await WaitAsync(() => idle.LeftBrowser.Files.Count == 1 && idle.RightBrowser.Files.Count == 1);
     }
 
@@ -527,66 +544,6 @@ public class CloseWarningTests
         await setup.FinishPasteAsync();
     }
 
-    [AvaloniaFact]
-    public async Task OtherTabsCanBeClosedWhileOneIsStopping()
-    {
-        using var setup = await Setup.CreateAsync();
-        var stopping = setup.ViewModel.ActiveTab;
-        await setup.ViewModel.NewTabCommand.ExecuteAsync(null);
-        var idle = setup.ViewModel.ActiveTab;
-        await setup.ViewModel.NewTabCommand.ExecuteAsync(null);
-        await setup.StartPasteAsync(stopping.LeftBrowser);
-        setup.ViewModel.CloseTabCommand.Execute(stopping);
-        await WaitAsync(() => setup.Questions.Length == 1);
-        Click(setup.Questions.Single(), "Stop and Close");
-        await SettleAsync();
-
-        Assert.True(setup.ViewModel.CloseTabCommand.CanExecute(idle));
-        setup.ViewModel.CloseTabCommand.Execute(idle);
-        Assert.DoesNotContain(idle, setup.ViewModel.Tabs);
-        setup.ViewModel.CloseTabCommand.Execute(stopping);
-        await SettleAsync();
-        Assert.Empty(setup.Questions);
-        Assert.Contains(stopping, setup.ViewModel.Tabs);
-
-        await setup.FinishPasteAsync();
-        await WaitAsync(() => setup.ViewModel.Tabs.Count == 1);
-        Assert.Equal(0, setup.ClosedCount);
-    }
-
-    [AvaloniaFact]
-    public async Task ANewOperationInAStoppingTabIsAskedAboutAgain()
-    {
-        using var setup = await Setup.CreateAsync();
-        var tab = setup.ViewModel.ActiveTab;
-        await setup.ViewModel.NewTabCommand.ExecuteAsync(null);
-        var first = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var second = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        setup.Fixture.FileSystem.SetupSequence(x => x.MoveToTrashAsync(It.IsAny<string>())).Returns(first.Task).Returns(second.Task);
-        var delete = tab.LeftBrowser.DeleteItemsAsync([setup.Fixture.Folder("a")]);
-        await setup.StartPasteAsync(tab.RightBrowser);
-        setup.ViewModel.CloseTabCommand.Execute(tab);
-        await WaitAsync(() => setup.Questions.Length == 1);
-        Click(setup.Questions.Single(), "Stop and Close");
-        await SettleAsync();
-        first.SetResult(null);
-        await WaitAsync(() => delete.IsCompleted);
-        await SettleAsync();
-
-        var newDelete = tab.LeftBrowser.DeleteItemsAsync([setup.Fixture.Folder("b")]);
-        await setup.FinishPasteAsync();
-        await WaitAsync(() => setup.Questions.Length == 1);
-        Assert.Contains(tab, setup.ViewModel.Tabs);
-        Assert.True(tab.LeftBrowser.HasRunningOperation);
-
-        Click(setup.Questions.Single(), "Stop and Close");
-        await SettleAsync();
-        Assert.Contains(tab, setup.ViewModel.Tabs);
-        second.SetResult(null);
-        await newDelete;
-        await WaitAsync(() => setup.ViewModel.Tabs.Count == 1);
-    }
-
     [AvaloniaTheory]
     [InlineData("paste")]
     [InlineData("rename")]
@@ -611,7 +568,7 @@ public class CloseWarningTests
     }
 
     [AvaloniaTheory]
-    [InlineData("tab", "paste")]
+    [InlineData("window", "paste")]
     [InlineData("window", "rename")]
     [InlineData("window", "extract")]
     [InlineData("quit", "rename")]
@@ -621,23 +578,16 @@ public class CloseWarningTests
         var tab = setup.ViewModel.ActiveTab;
         var quits = 0;
         var quit = QuitAll(() => quits++, setup);
-        if (target == "tab")
-        {
-            await setup.ViewModel.NewTabCommand.ExecuteAsync(null);
-            setup.ViewModel.ActivateTab(tab);
-        }
         var release = await setup.StartAsync(kind);
         setup.HoldSearch(tab.LeftBrowser);
-        if (target == "tab") setup.ViewModel.CloseTabCommand.Execute(tab);
-        else if (target == "window") setup.Window.Close();
+        if (target == "window") setup.Window.Close();
         else Request(quit);
         await WaitAsync(() => setup.Questions.Length == 1);
         Click(setup.Questions.Single(), target == "quit" ? "Stop and Quit" : "Stop and Close");
         await SettleAsync();
         await release();
 
-        if (target == "tab") await WaitAsync(() => !setup.ViewModel.Tabs.Contains(tab));
-        else await WaitAsync(() => setup.ClosedCount == 1);
+        await WaitAsync(() => setup.ClosedCount == 1);
         Assert.Equal(target == "quit" ? 1 : 0, quits);
     }
 
@@ -693,7 +643,9 @@ public class CloseWarningTests
         setup.Fixture.Search.Setup(x => x.SearchAsync("report", It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<IReadOnlyList<object>>?>()))
             .Returns(() => { started = true; return results.Task; });
         browser.SearchQuery = "report";
-        Assert.False(browser.IsSearching);
+        Assert.True(browser.IsSearching);
+        await WaitAsync(() => started);
+        started = false;
         await release();
         await WaitAsync(() => started && !browser.IsWorking);
         await SettleAsync();
@@ -885,6 +837,33 @@ public class CloseWarningTests
         finally { property.SetValue(null, previous); }
     }
 
+    [AvaloniaFact]
+    public async Task OnlyTheLastWindowAsksAboutACopy()
+    {
+        var property = typeof(App).GetProperty(nameof(App.Windows))!;
+        var previous = App.Windows;
+        property.SetValue(null, new WindowRegistryService());
+        try
+        {
+            using var last = await Setup.CreateAsync();
+            using var busy = await Setup.CreateAsync();
+            var token = await busy.StartPasteAsync(busy.ViewModel.LeftBrowser);
+            busy.Window.Close();
+            await SettleAsync();
+            Assert.Empty(busy.Questions);
+            Assert.Equal(1, busy.ClosedCount);
+            Assert.False(token.IsCancellationRequested);
+            await busy.FinishPasteAsync();
+
+            await last.StartPasteAsync(last.ViewModel.LeftBrowser);
+            last.Window.Close();
+            await WaitAsync(() => last.Questions.Length == 1);
+            Click(last.Questions.Single(), "Keep Open");
+            await last.FinishPasteAsync();
+        }
+        finally { property.SetValue(null, previous); }
+    }
+
     private static QuitConfirmation QuitAll(Action onQuit, params Setup[] setups) =>
         new(() => setups.Where(setup => setup.ClosedCount == 0).Select(setup => setup.Window).ToArray(), () =>
         {
@@ -966,8 +945,8 @@ public class CloseWarningTests
         {
             var started = new TaskCompletionSource<CancellationToken>();
             Fixture.Clipboard.Setup(x => x.PasteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(),
-                    It.IsAny<IProgress<PasteProgressEventArgs>?>(), It.IsAny<PasteConflictResolver?>()))
-                .Returns((string _, CancellationToken token, IProgress<PasteProgressEventArgs>? _, PasteConflictResolver? _) =>
+                    It.IsAny<IProgress<PasteProgressEventArgs>?>(), It.IsAny<PasteConflictResolver?>(), It.IsAny<PasteSnapshot?>()))
+                .Returns((string _, CancellationToken token, IProgress<PasteProgressEventArgs>? _, PasteConflictResolver? _, PasteSnapshot? _) =>
                 {
                     started.SetResult(token);
                     return _finished.Task;
