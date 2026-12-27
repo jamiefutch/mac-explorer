@@ -199,11 +199,7 @@ public class FileSystemServiceTests
         var destination = Path.Combine(temp.Path, "destination");
         var service = new FileSystemService(
             (_, _) => throw new IOException("cross-device", CrossDeviceError),
-            (src, dst, overwrite) =>
-            {
-                Directory.CreateDirectory(dst);
-                throw new IOException("simulated incomplete copy failure");
-            });
+            copyFolderAttributes: (_, _) => throw new IOException("simulated incomplete copy failure"));
         var error = await Assert.ThrowsAsync<IOException>(() => service.MoveAsync(source, destination));
         Assert.Contains("simulated incomplete copy failure", error.Message);
         Assert.True(Directory.Exists(destination), "The fallback reached the recursive copy stage.");

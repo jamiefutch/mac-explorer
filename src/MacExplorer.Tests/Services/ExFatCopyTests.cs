@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using MacExplorer.Services;
 using Xunit;
@@ -28,7 +29,7 @@ public sealed class ExFatVolumes : IDisposable
     {
         var image = Path.Combine(_temp!.Path, name + ".dmg");
         var mount = _temp.Folder(name);
-        ExFatCopyTests.Run("/usr/bin/hdiutil", "create", "-quiet", "-size", "10m", "-fs", "ExFAT", "-volname", "MEXPTEST", image);
+        ExFatCopyTests.Run("/usr/bin/hdiutil", "create", "-quiet", "-size", "40m", "-fs", "ExFAT", "-volname", "MEXPTEST", image);
         ExFatCopyTests.Run("/usr/bin/hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", mount, image);
         _mounted.Add(mount);
         return mount;
@@ -89,6 +90,41 @@ public class ExFatCopyTests(ExFatVolumes volumes) : IClassFixture<ExFatVolumes>
         var path = Path.Combine(second ? volumes.Second : volumes.First, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(path);
         return path;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ALargeFileMovesToAnotherDriveCompletelyOrNotAtAll(bool inFolder)
+    {
+        var work = Work();
+        var source = inFolder ? Directory.CreateDirectory(Path.Combine(work, "box")).FullName : Path.Combine(work, "large.bin");
+        var file = inFolder ? Path.Combine(source, "large.bin") : source;
+        var content = new byte[6 * 1024 * 1024 + 7];
+        new Random(1).NextBytes(content);
+        File.WriteAllBytes(file, content);
+        Run("/usr/bin/xattr", "-w", Attribute, "tag", file);
+        if (inFolder) File.WriteAllText(Path.Combine(source, "small.txt"), "small");
+        var folder = Work(true);
+        var target = Path.Combine(folder, Path.GetFileName(source));
+        using var cancellation = new CancellationTokenSource();
+        var service = new FileSystemService();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.MoveAsync(source, target, new TransferTests.Reports(value => { if (value.Bytes >= 1024 * 1024) cancellation.Cancel(); }), cancellation.Token));
+
+        Assert.Equal(content, File.ReadAllBytes(file));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(folder));
+
+        long bytes = 0;
+        await service.MoveAsync(source, target, new TransferTests.Reports(value => bytes += value.Bytes));
+
+        var moved = inFolder ? Path.Combine(target, "large.bin") : target;
+        Assert.Equal(content, File.ReadAllBytes(moved));
+        Assert.Equal("tag", Run("/usr/bin/xattr", "-p", Attribute, moved));
+        Assert.Equal(content.Length + (inFolder ? 5 : 0), bytes);
+        Assert.False(Path.Exists(source));
+        Assert.DoesNotContain(Directory.EnumerateFileSystemEntries(folder, "*", SearchOption.AllDirectories), path => path.Contains(".macexplorer-"));
     }
 
     [Theory]

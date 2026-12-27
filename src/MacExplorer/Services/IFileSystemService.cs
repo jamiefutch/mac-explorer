@@ -25,12 +25,14 @@ public interface IFileSystemService
     /// <summary>
     /// Copy files or directories
     /// </summary>
-    Task CopyAsync(string sourcePath, string destinationPath, bool overwrite = false);
+    Task CopyAsync(string sourcePath, string destinationPath, bool overwrite = false,
+        IProgress<TransferProgress>? progress = null, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Move files or directories
     /// </summary>
-    Task MoveAsync(string sourcePath, string destinationPath);
+    Task MoveAsync(string sourcePath, string destinationPath,
+        IProgress<TransferProgress>? progress = null, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Move a file or directory to the operating system trash/recycle bin.

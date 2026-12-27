@@ -151,6 +151,37 @@ public class ExplorerDialogServiceTests
     }
 
     [AvaloniaFact]
+    public async Task OperationProgressDialogShowsBytesOfASingleItem()
+    {
+        var owner = new Window();
+        try
+        {
+            owner.Show();
+            var finish = new TaskCompletionSource<bool>();
+            IProgress<MacExplorer.Services.PasteProgressEventArgs>? report = null;
+            var task = new ExplorerDialogService(owner).ShowOperationProgressAsync("Copying", (progress, _) => { report = progress; return finish.Task; });
+            void Show(long? total, int? files)
+            {
+                report!.Report(new(MacExplorer.Services.ClipboardOperation.Copy, "/path/Videos", 0, 1) { Bytes = new(2048, total, 3, files) });
+                Dispatcher.UIThread.RunJobs();
+            }
+            Show(null, null);
+            var dialog = Assert.Single(owner.OwnedWindows);
+            var bar = dialog.GetVisualDescendants().OfType<ProgressBar>().Single();
+            Assert.True(bar.IsIndeterminate);
+            Show(8192, 9);
+            Assert.False(bar.IsIndeterminate);
+            Assert.Equal(0.25, bar.Value / bar.Maximum);
+            var texts = dialog.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsVisible).Select(block => block.Text).ToArray();
+            Assert.Contains("25%", texts);
+            Assert.Contains("2.0 KB of 8.0 KB, 3 of 9 files", texts);
+            finish.SetResult(true);
+            await task;
+        }
+        finally { foreach (var child in owner.OwnedWindows.ToArray()) child.Close(); owner.Close(); }
+    }
+
+    [AvaloniaFact]
     public async Task OperationProgressDialogInitialCaptionUsesProvidedTitleAndSingleItemCaption()
     {
         var owner = new Window();

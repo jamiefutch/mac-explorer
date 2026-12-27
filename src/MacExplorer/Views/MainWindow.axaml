@@ -320,7 +320,7 @@
                           IsVisible="{Binding CanDismiss}" AutomationProperties.Name="Clear operation message"
                           ToolTip.Tip="Clear message" />
                   <ProgressBar Grid.Row="1" Grid.ColumnSpan="3" Minimum="0" Maximum="100"
-                               Value="{Binding Progress}" IsIndeterminate="{Binding IsActive}" />
+                               Value="{Binding Progress}" IsIndeterminate="{Binding IsIndeterminate}" AutomationProperties.Name="{Binding Title}" />
                   <TextBlock Grid.Row="2" Grid.ColumnSpan="3" Text="{Binding Details}"
                              FontSize="11" Foreground="{DynamicResource ExplorerMutedBrush}"
                              TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Details}" />

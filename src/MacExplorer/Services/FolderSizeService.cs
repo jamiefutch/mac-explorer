@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace MacExplorer.Services;
 
-public sealed record FolderSize(long Bytes, int UnreadableFolders, int Items = 0);
+public sealed record FolderSize(long Bytes, int UnreadableFolders, int Items = 0, int Files = 0);
 public sealed record DiskUsageEntry(string Path, bool IsFolder, long Bytes)
 {
     public string Name => System.IO.Path.GetFileName(Path);
@@ -30,6 +30,7 @@ public static class FolderSizeService
         long bytes = 0;
         var unreadable = 0;
         var items = 0;
+        var files = 0;
         var sinceReport = System.Diagnostics.Stopwatch.StartNew();
         var pending = new Stack<string>();
         pending.Push(folder);
@@ -46,12 +47,13 @@ public static class FolderSizeService
                 foreach (var (path, isFolder, length) in Children(current))
                 {
                     if ((++items & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
-                    if (isFolder) pending.Push(path); else bytes += length;
+                    if (isFolder) pending.Push(path);
+                    else { bytes += length; files++; }
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { unreadable++; }
         }
-        return new FolderSize(bytes, unreadable, items);
+        return new FolderSize(bytes, unreadable, items, files);
     }
 
     /// <summary>The items directly inside a folder, largest first.</summary>

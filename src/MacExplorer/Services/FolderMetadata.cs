@@ -9,6 +9,7 @@ internal static class FolderMetadata
     public const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
     private const UnixFileMode SetIdBits = UnixFileMode.SetUser | UnixFileMode.SetGroup;
     private const uint ExtendedAttributesNoFollow = (1u << 2) | (1u << 18) | (1u << 19);
+    private const uint FileMetadata = 1u | (1u << 1) | (1u << 2);
     private const int NotPermitted = 1;
     private const int TooLarge = 7;
     private const int AccessDenied = 13;
@@ -40,6 +41,23 @@ internal static class FolderMetadata
         Attempt(destination, () =>
         {
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(destination, original.UnixFileMode & ~SetIdBits);
+        });
+    }
+
+    public static void CopyFile(string source, string destination)
+    {
+        var original = new FileInfo(source);
+        Attempt(destination, () =>
+        {
+            if (OperatingSystem.IsMacOS())
+            {
+                if (CopyFile(source, destination, IntPtr.Zero, FileMetadata) == 0) return;
+                var error = Marshal.GetLastPInvokeError();
+                throw new IOException($"Unable to copy the attributes of {source}: {Marshal.GetPInvokeErrorMessage(error)}", error);
+            }
+            File.SetLastWriteTimeUtc(destination, original.LastWriteTimeUtc);
+            if (OperatingSystem.IsWindows()) File.SetAttributes(destination, original.Attributes);
+            else File.SetUnixFileMode(destination, original.UnixFileMode & ~SetIdBits);
         });
     }
 

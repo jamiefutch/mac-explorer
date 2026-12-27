@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -9,13 +10,16 @@ namespace MacExplorer.Services;
 public sealed record FileTransferResult(string? DestinationPath, bool Replaced = false, string? ReplacedTrashPath = null)
 {
     internal FolderProtection? OwnCopy { get; init; }
+    /// <summary>The copy of a folder was cancelled; the files copied so far are complete and stay.</summary>
+    public bool IsPartial { get; init; }
 }
 
 /// <summary>Copies or moves one item into a folder; shared by paste, drag-and-drop, and copy to the other pane.</summary>
 public static class FileTransfer
 {
     public static async Task<FileTransferResult> ExecuteAsync(IFileSystemService fileSystem, string source, string folder,
-        bool copy, PasteConflictSession conflicts, int remaining, CancellationToken cancellationToken)
+        bool copy, PasteConflictSession conflicts, int remaining, CancellationToken cancellationToken,
+        IProgress<TransferProgress>? progress = null)
     {
         PathSafety.EnsureNotRoot(source);
         PathSafety.EnsureOutside(source, folder);
@@ -30,28 +34,37 @@ public static class FileTransfer
             if (action == PasteConflictAction.Skip) return new FileTransferResult(null);
             if (action == PasteConflictAction.Replace)
             {
-                var trashed = await ReplaceAsync(fileSystem, source, target, copy);
+                var trashed = await ReplaceAsync(fileSystem, source, target, copy, progress, cancellationToken);
                 return new FileTransferResult(target, true, trashed) { OwnCopy = copy ? FolderProtection.Capture(target) : null };
             }
             target = UniquePath(folder, Path.GetFileName(source), Directory.Exists(source));
         }
-        if (copy) await fileSystem.CopyAsync(source, target);
-        else await fileSystem.MoveAsync(source, target);
-        return new FileTransferResult(target) { OwnCopy = copy ? FolderProtection.Capture(target) : null };
+        if (!copy)
+        {
+            await fileSystem.MoveAsync(source, target, progress, cancellationToken);
+            return new FileTransferResult(target);
+        }
+        try { await fileSystem.CopyAsync(source, target, false, progress, cancellationToken); }
+        catch (OperationCanceledException) when (HasCopiedItems(target))
+        {
+            return new FileTransferResult(target) { OwnCopy = FolderProtection.Capture(target), IsPartial = true };
+        }
+        return new FileTransferResult(target) { OwnCopy = FolderProtection.Capture(target) };
     }
 
     /// <summary>
     /// The new item is staged beside the existing one, which only goes to Trash once the
     /// staged item is complete. A failed copy therefore never costs the existing item.
     /// </summary>
-    private static async Task<string?> ReplaceAsync(IFileSystemService fileSystem, string source, string target, bool copy)
+    private static async Task<string?> ReplaceAsync(IFileSystemService fileSystem, string source, string target, bool copy,
+        IProgress<TransferProgress>? progress, CancellationToken cancellationToken)
     {
         // Moving the existing folder to Trash would take the item we are transferring with it.
         PathSafety.EnsureOutside(target, source);
         var staged = Path.Combine(Path.GetDirectoryName(target)!, ".macexplorer-" + Guid.NewGuid().ToString("N"));
         if (copy)
         {
-            try { await fileSystem.CopyAsync(source, staged); }
+            try { await fileSystem.CopyAsync(source, staged, false, progress, cancellationToken); }
             catch
             {
                 await TryAsync(() => Exists(staged) ? DeleteStagedCopyAsync(fileSystem, staged) : Task.CompletedTask);
@@ -59,7 +72,7 @@ public static class FileTransfer
             }
         }
         // A failed move across volumes can leave the only complete copy here, so it is never deleted.
-        else await fileSystem.MoveAsync(source, staged);
+        else await fileSystem.MoveAsync(source, staged, progress, cancellationToken);
 
         string? trashed = null;
         try
@@ -90,6 +103,21 @@ public static class FileTransfer
     {
         try { await cleanup(); }
         catch (Exception ex) { Serilog.Log.Warning(ex, "Unable to clean up after a failed replace"); }
+    }
+
+    private static bool HasCopiedItems(string folder)
+    {
+        try
+        {
+            if (!Directory.Exists(folder)) return false;
+            if (Directory.EnumerateFileSystemEntries(folder).Any()) return true;
+            Directory.Delete(folder);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Serilog.Log.Warning(ex, "Unable to check the cancelled copy {Folder}", folder);
+        }
+        return false;
     }
 
     private static bool Exists(string path) => Path.Exists(path) || File.Exists(path) || Directory.Exists(path);
