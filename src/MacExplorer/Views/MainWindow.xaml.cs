@@ -310,6 +310,11 @@ public partial class MainWindow : Window
     private async void OnPaneActionRequested(object? sender, ExplorerAction action)
     {
         OnPaneActivated(sender, EventArgs.Empty);
+        if (action == ExplorerAction.QuickLook && sender is FolderPaneView pane)
+        {
+            await RunGuardedAsync(pane.QuickLook.ToggleAsync);
+            return;
+        }
         // A menu choice is explicit, so it runs even while the address box still has focus.
         if (ViewModel is { } vm) await ExecuteCommandAsync(CommandFor(vm, vm.ActiveBrowser, action));
     }
