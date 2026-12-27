@@ -33,8 +33,8 @@ public interface IExplorerDialogService
     Task ShowMessageAsync(string title, string message);
     Task<TResult> ShowOperationProgressAsync<TResult>(
         string title,
-        Func<IProgress<PasteProgressEventArgs>, CancellationToken, Task<TResult>> workAsync)
-        => workAsync(new Progress<PasteProgressEventArgs>(), CancellationToken.None);
+        Func<IProgress<ArchiveProgress>, CancellationToken, Task<TResult>> workAsync)
+        => workAsync(new Progress<ArchiveProgress>(), CancellationToken.None);
     Task ShowArchiveAsync(string archivePath, IArchiveService archive);
     Task<string?> PromptArchiveDestinationAsync(string initialPath);
     Task<ArchiveCreationOptions?> PromptArchiveCreationAsync(string initialName, bool zipOnly);

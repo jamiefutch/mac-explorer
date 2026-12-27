@@ -124,9 +124,9 @@ public class ExplorerDialogServiceTests
 
             var task = service.ShowOperationProgressAsync("Copying files", async (progress, token) =>
             {
-                progress.Report(new MacExplorer.Services.PasteProgressEventArgs(MacExplorer.Services.ClipboardOperation.Copy, "/path/file1.txt", 1, 3));
+                progress.Report(new MacExplorer.Services.ArchiveProgress(40, "Extracting file1.txt"));
                 await inFlight.Task;
-                progress.Report(new MacExplorer.Services.PasteProgressEventArgs(MacExplorer.Services.ClipboardOperation.Copy, "/path/file2.txt", 2, 3));
+                progress.Report(new MacExplorer.Services.ArchiveProgress(80, "Extracting file2.txt"));
                 completedCount = 2;
                 return "done";
             });
@@ -136,7 +136,12 @@ public class ExplorerDialogServiceTests
             Assert.True(dialog.IsVisible);
 
             var textBlocks = dialog.GetVisualDescendants().OfType<TextBlock>().ToArray();
-            Assert.Contains(textBlocks, tb => tb.Text == "Copying 3 items…");
+            Assert.Contains(textBlocks, tb => tb.Text == "Copying files");
+            Assert.Contains(textBlocks, tb => tb.Text == "Extracting file1.txt");
+            Assert.Contains(textBlocks, tb => tb.Text == "40%");
+            var bar = dialog.GetVisualDescendants().OfType<ProgressBar>().Single();
+            Assert.False(bar.IsIndeterminate);
+            Assert.Equal(40, bar.Value);
             Assert.DoesNotContain(textBlocks, tb => tb.Text?.Contains("Preparing") == true);
 
             var cancelBtn = dialog.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Content?.ToString()?.Contains("Cancel") == true);
@@ -164,7 +169,7 @@ public class ExplorerDialogServiceTests
             {
                 Dispatcher.UIThread.RunJobs();
                 await inFlight.Task;
-                progress.Report(new MacExplorer.Services.PasteProgressEventArgs(MacExplorer.Services.ClipboardOperation.Copy, "/path/document.txt", 1, 1));
+                progress.Report(new MacExplorer.Services.ArchiveProgress(null, "Extracting document.txt"));
                 return "done";
             });
 
@@ -213,7 +218,7 @@ public class ExplorerDialogServiceTests
             Dispatcher.UIThread.RunJobs();
 
             var textBlocks = dialog.GetVisualDescendants().OfType<TextBlock>().ToArray();
-            Assert.Contains(textBlocks, tb => tb.Text == "Cancelling copy…");
+            Assert.Contains(textBlocks, tb => tb.Text == "Cancelling…");
 
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
             Assert.True(wasCancelled);

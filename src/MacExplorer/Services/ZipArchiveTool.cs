@@ -296,7 +296,7 @@ internal static class ZipArchiveTool
             var percent = total == 0 ? 100 : (int)Math.Clamp(_done * 100d / total, 0, 100);
             if (percent == _percent) return;
             _percent = percent;
-            progress?.Report(new ArchiveProgress(percent, 100, $"{verb} {_name}"));
+            progress?.Report(new ArchiveProgress(percent, $"{verb} {_name}"));
         }
     }
 }

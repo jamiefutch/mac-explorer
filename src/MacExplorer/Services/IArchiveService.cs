@@ -46,6 +46,4 @@ public interface IArchiveService
     Task<ArchiveInstallResult> InstallAsync(IProgress<string>? progress = null, CancellationToken cancellationToken = default);
 }
 
-public sealed record ArchiveProgress(int Completed, int Total, string Message);
-
 public sealed record ArchiveInstallResult(bool Success, string Message);

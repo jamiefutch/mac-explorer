@@ -1035,12 +1035,10 @@ public partial class MainWindowViewModel : ViewModelBase
         if (string.IsNullOrWhiteSpace(destination)) return;
         await WithDialogAsync(browser, () => _dialogs.ShowOperationProgressAsync<bool>("Extracting archive", async (progress, cancellation) =>
         {
-            var archiveProgress = new Progress<ArchiveProgress>(value =>
-                progress.Report(new PasteProgressEventArgs(ClipboardOperation.Copy, selected.Path, value.Completed, value.Total)));
             try
             {
                 var extraction = await _archiveService.ExtractAsync(selected.Path, null, destination,
-                    _dialogs.ResolveArchiveConflictsAsync, archiveProgress, cancellation);
+                    _dialogs.ResolveArchiveConflictsAsync, progress, cancellation);
                 await browser.RefreshAsync(cancellation);
                 browser.StatusMessage = extraction.Message;
                 return true;
@@ -1066,12 +1064,17 @@ public partial class MainWindowViewModel : ViewModelBase
         var sources = browser.SelectedItems.Select(item => item.Path).ToArray();
         await WithDialogAsync(browser, () => _dialogs.ShowOperationProgressAsync<bool>("Creating archive", async (progress, cancellation) =>
         {
-            var archiveProgress = new Progress<ArchiveProgress>(value =>
-                progress.Report(new PasteProgressEventArgs(ClipboardOperation.Copy, options.ArchivePath, value.Completed, value.Total)));
-            await _archiveService.CreateAsync(options.ArchivePath,
-                sources, options.Format, archiveProgress, cancellation);
-            await browser.RefreshAsync(cancellation);
-            return true;
+            try
+            {
+                await _archiveService.CreateAsync(options.ArchivePath, sources, options.Format, progress, cancellation);
+                await browser.RefreshAsync(cancellation);
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                browser.StatusMessage = "Creating the archive was cancelled";
+                return false;
+            }
         }), [.. sources, options.ArchivePath]);
     }
 

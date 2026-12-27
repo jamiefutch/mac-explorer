@@ -747,7 +747,7 @@ public class MainWindowViewModelTests
         var extracting = new TaskCompletionSource<bool>();
         dialogs.Setup(x => x.PromptArchiveDestinationAsync(It.IsAny<string>())).ReturnsAsync(Path.Combine(Usb, "out"));
         dialogs.Setup(x => x.ShowOperationProgressAsync(It.IsAny<string>(),
-            It.IsAny<Func<IProgress<PasteProgressEventArgs>, System.Threading.CancellationToken, Task<bool>>>())).Returns(extracting.Task);
+            It.IsAny<Func<IProgress<ArchiveProgress>, System.Threading.CancellationToken, Task<bool>>>())).Returns(extracting.Task);
         var vm = new MainWindowViewModel(left, new SidebarViewModel(new ExplorerLocations(), monitor), Mock.Of<IDualPaneService>(),
             left, f.Browser(), dialogs: dialogs.Object, driveEjector: ejector);
         f.Listings[f.Root] = new FileSystemObject[] { f.File("a.zip") };

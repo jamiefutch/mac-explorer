@@ -236,6 +236,8 @@ Mac Explorer opens supported archives (`.7z`, `.zip`, `.rar`, `.tar`, `.tar.gz`,
 
 ZIP archives work without 7-Zip. All other formats need it, and so do ZIP archives with a password or an unusual compression method. When 7-Zip is installed, it is used for ZIP archives too.
 
+Creating, changing and extracting show a percentage and can be cancelled. A cancelled new archive is removed, and a cancelled change leaves the archive as it was.
+
 An archive with an entry that points outside the destination folder is refused before anything is extracted.
 
 Mac Explorer searches `PATH` and common macOS Homebrew locations (`/opt/homebrew/bin` and `/usr/local/bin`). If 7-Zip is missing and the archive needs it, the archive browser offers installation with Homebrew. If Homebrew is unavailable, the dialog provides the manual install commands. The application does not use elevation or global package installation.

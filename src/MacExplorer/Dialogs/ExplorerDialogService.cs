@@ -414,10 +414,15 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
         return false;
     }
 
-    private async Task RunArchiveAsync(Func<CancellationToken, Task> action)
+    private async Task RunArchiveAsync(string title, Func<IProgress<ArchiveProgress>, CancellationToken, Task> action)
     {
         using var cancellation = new CancellationTokenSource();
-        var work = action(cancellation.Token);
+        var work = ShowOperationProgressAsync(title, async (progress, cancelled) =>
+        {
+            using var either = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token, cancelled);
+            await action(progress, either.Token);
+            return true;
+        });
         _archiveWork.Add(work, cancellation);
         ArchiveBusyChanged?.Invoke(this, EventArgs.Empty);
         try { await work; }
@@ -747,6 +752,15 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
             if (result.Success) await LoadAsync();
         };
 
+        var actions = new StackPanel { Spacing = 6, MinWidth = 140, Children = { extract, extractAll, addFiles, addFolder, delete } };
+
+        async Task WorkAsync(string title, Func<IProgress<ArchiveProgress>, CancellationToken, Task> action)
+        {
+            actions.IsEnabled = false;
+            try { await RunArchiveAsync(title, action); }
+            finally { actions.IsEnabled = true; }
+        }
+
         async Task ExtractAsync(string[]? selected)
         {
             var destination = await PromptArchiveDestinationAsync(ArchiveFormats.WithoutExtension(archivePath));
@@ -754,8 +768,8 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
             try
             {
                 var message = string.Empty;
-                await RunArchiveAsync(async token =>
-                    message = (await archive.ExtractAsync(archivePath, selected, destination, ResolveArchiveConflictsAsync, null, token)).Message);
+                await WorkAsync("Extracting archive", async (progress, token) =>
+                    message = (await archive.ExtractAsync(archivePath, selected, destination, ResolveArchiveConflictsAsync, progress, token)).Message);
                 status.Text = message;
             }
             catch (OperationCanceledException) { status.Text = "Extraction cancelled"; }
@@ -788,11 +802,12 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
             if (sources.Count == 0) return;
             try
             {
-                await RunArchiveAsync(token => archive.AddAsync(archivePath, sources, null, token));
+                await WorkAsync("Adding to archive", (progress, token) => archive.AddAsync(archivePath, sources, progress, token));
                 allEntries = (await archive.ListAsync(archivePath)).Entries.ToList();
                 RefreshVisible();
                 status.Text = "Archive updated";
             }
+            catch (OperationCanceledException) { status.Text = "Cancelled. The archive was not changed."; }
             catch (Exception ex) { ShowError(ex); }
         }
 
@@ -806,15 +821,15 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
             if (!await ConfirmPermanentDeleteAsync(selected)) return;
             try
             {
-                await RunArchiveAsync(token => archive.DeleteAsync(archivePath, selected, null, token));
+                await WorkAsync("Deleting from archive", (progress, token) => archive.DeleteAsync(archivePath, selected, progress, token));
                 allEntries = (await archive.ListAsync(archivePath)).Entries.ToList();
                 RefreshVisible();
                 status.Text = "Archive entries deleted";
             }
+            catch (OperationCanceledException) { status.Text = "Cancelled. The archive was not changed."; }
             catch (Exception ex) { ShowError(ex); }
         };
 
-        var actions = new StackPanel { Spacing = 6, MinWidth = 140, Children = { extract, extractAll, addFiles, addFolder, delete } };
         actions.Classes.Add("actions");
         up.HorizontalAlignment = HorizontalAlignment.Stretch;
         Grid.SetColumn(up, 1);
@@ -843,15 +858,14 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
 
     public async Task<TResult> ShowOperationProgressAsync<TResult>(
         string title,
-        Func<IProgress<PasteProgressEventArgs>, CancellationToken, Task<TResult>> workAsync)
+        Func<IProgress<ArchiveProgress>, CancellationToken, Task<TResult>> workAsync)
     {
-        var initialCaption = !string.IsNullOrWhiteSpace(title) ? title : "Copying items…";
-        var dialog = Create(initialCaption);
+        var dialog = Create(title);
         dialog.Width = 440;
         var cts = new CancellationTokenSource();
         var statusText = new TextBlock
         {
-            Text = initialCaption,
+            Text = title,
             FontWeight = Avalonia.Media.FontWeight.Medium,
             TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis
         };
@@ -886,15 +900,13 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
         };
 
         var cancelled = false;
-        var currentOperation = title.StartsWith("Moving", StringComparison.OrdinalIgnoreCase) ? ClipboardOperation.Cut : ClipboardOperation.Copy;
         void DoCancel()
         {
             if (cancelled) return;
             cancelled = true;
             cancel.IsEnabled = false;
             cancel.Content = "Cancelling…";
-            var opVerb = currentOperation == ClipboardOperation.Cut ? "move" : "copy";
-            statusText.Text = $"Cancelling {opVerb}…";
+            statusText.Text = "Cancelling…";
             cts.Cancel();
         }
 
@@ -926,23 +938,16 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
             }
         };
 
-        var progress = new Progress<PasteProgressEventArgs>(args =>
+        var progress = new Progress<ArchiveProgress>(value =>
         {
             if (cancelled) return;
-            currentOperation = args.Operation;
-            var opName = args.Operation == ClipboardOperation.Cut ? "Moving" : "Copying";
-            var fileName = Path.GetFileName(args.SourcePath);
-            var caption = args.TotalCount == 1 ? $"{opName} “{fileName}”…" : $"{opName} {args.TotalCount} items…";
-            statusText.Text = caption;
-            dialog.Title = caption;
-            currentFileText.Text = $"{opName} {fileName}";
-            countText.Text = $"{args.CompletedCount} of {args.TotalCount}";
-            progressBar.IsIndeterminate = false;
-            progressBar.Maximum = Math.Max(1, args.TotalCount);
-            progressBar.Value = args.CompletedCount;
+            currentFileText.Text = value.Message;
+            countText.Text = value.Percent is { } percent ? $"{percent}%" : string.Empty;
+            progressBar.IsIndeterminate = value.Percent is null;
+            progressBar.Value = value.Percent ?? 0;
         });
 
-        dialog.Show(_owner);
+        dialog.Show(_archiveDialog ?? _owner);
         _cancelOperations += DoCancel;
         try
         {
