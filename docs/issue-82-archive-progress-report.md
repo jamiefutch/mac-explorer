@@ -9,6 +9,7 @@
 - A cancelled change leaves the original archive as it was.
 - A cancelled extraction removes the file that was being written. Files that were already complete stay.
 - Cancelling Create Archive no longer shows an error.
+- If 7-Zip was already done when Cancel was clicked, the app reports the work as finished, because it is.
 
 **Limits:** when you extract with Keep Both, the unfinished file can remain, because 7-Zip chooses its name. The same goes for an existing file that 7-Zip was overwriting in place.
 

@@ -73,6 +73,16 @@ public class ArchiveProgressTests
         Assert.Equal(0, result.ExitCode);
     }
 
+    [Fact]
+    public async Task CancellingAfterTheToolIsDoneReportsItsResult()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Needs sh.");
+        using var cancellation = new CancellationTokenSource();
+        var late = new Parts(_ => { Thread.Sleep(500); cancellation.Cancel(); });
+        var result = await new ArchiveProcessRunner().RunAsync("/bin/sh", ["-c", "echo done"], late, cancellation.Token);
+        Assert.Equal((0, "done"), (result.ExitCode, result.StandardOutput.Trim()));
+    }
+
     [Theory]
     [InlineData("new.zip", ArchiveFormat.Zip)]
     [InlineData("new.7z", ArchiveFormat.SevenZip)]
@@ -86,21 +96,25 @@ public class ArchiveProgressTests
         var content = new byte[60_000_000];
         new Random(1).NextBytes(content);
         File.WriteAllBytes(Path.Combine(folder, "big.bin"), content);
-        async Task CancelAsync(Func<IProgress<ArchiveProgress>, CancellationToken, Task> action)
+        async Task<bool> CancelAsync(Func<IProgress<ArchiveProgress>, CancellationToken, Task> action)
         {
             using var cancellation = new CancellationTokenSource();
             var reports = new Reports(value => cancellation.Cancel());
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => action(reports, cancellation.Token));
+            var wasCancelled = false;
+            try { await action(reports, cancellation.Token); }
+            catch (OperationCanceledException) { wasCancelled = true; }
             Assert.NotEmpty(reports.Values);
+            return wasCancelled;
         }
 
-        await CancelAsync((progress, token) => service.CreateAsync(archive, [folder], format, progress, token));
-        Assert.Equal([folder], Directory.GetFileSystemEntries(temp.Path));
+        var wasStopped = await CancelAsync((progress, token) => service.CreateAsync(archive, [folder], format, progress, token));
+        Assert.Equal(wasStopped ? [folder] : [folder, archive], Directory.GetFileSystemEntries(temp.Path).OrderBy(path => path.Length));
+        File.Delete(archive);
 
         await service.CreateAsync(archive, [temp.File("small.txt")], format);
         var before = File.ReadAllBytes(archive);
-        await CancelAsync((progress, token) => service.AddAsync(archive, [folder], progress, token));
-        Assert.Equal(before, File.ReadAllBytes(archive));
+        wasStopped = await CancelAsync((progress, token) => service.AddAsync(archive, [folder], progress, token));
+        Assert.Equal(wasStopped, before.AsSpan().SequenceEqual(File.ReadAllBytes(archive)));
         Assert.Equal(3, Directory.GetFileSystemEntries(temp.Path).Length);
 
         await service.AddAsync(archive, [folder]);
