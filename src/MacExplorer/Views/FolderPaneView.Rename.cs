@@ -42,7 +42,7 @@ public partial class FolderPaneView
         _renameDelay.Tick += (_, _) =>
         {
             _renameDelay.Stop();
-            if (_renameCandidate is { } item && _browser?.IsBusy == false && VisibleSelection.Count == 1 && SelectedMatch(item) is { } selected)
+            if (_renameCandidate is { } item && _browser?.IsBusy == false && VisibleSelection.Count == 1 && _selection.SelectedMatch(item) is { } selected)
                 BeginRename(selected);
             _renameCandidate = null;
         };
@@ -144,15 +144,15 @@ public partial class FolderPaneView
         }
         if (!ReferenceEquals(_browser, browser)) return;
         // The data grid reports an empty selection while it lays out replaced items.
-        _syncing = true;
+        _selection.IsSyncing = true;
         try { UpdateLayout(); }
-        finally { _syncing = false; }
-        SyncFromBrowser();
+        finally { _selection.IsSyncing = false; }
+        _selection.SyncFromBrowser();
         CloseRename(focusView: hadFocus);
         if (next is not null && GetDisplayItems().FirstOrDefault(other => PathSafety.Comparer.Equals(other.Path, next)) is { } target)
         {
-            _anchorIndex = _targetIndex = GetDisplayItems().IndexOf(target);
-            SelectSingle(target);
+            _selection.AnchorIndex = _selection.TargetIndex = GetDisplayItems().IndexOf(target);
+            _selection.SelectSingle(target);
             BeginRename(target);
         }
         else if (hadFocus) KeepSelectionVisible();
@@ -180,7 +180,7 @@ public partial class FolderPaneView
         _renameDelay.Stop();
         _renameCandidate = null;
         if (item is null || e.ClickCount != 1 || e.KeyModifiers != KeyModifiers.None || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        if (!VisibleView.IsKeyboardFocusWithin || VisibleSelection.Count != 1 || SelectedMatch(item) is null) return;
+        if (!VisibleView.IsKeyboardFocusWithin || VisibleSelection.Count != 1 || _selection.SelectedMatch(item) is null) return;
         if (_activatedAt != long.MinValue && Environment.TickCount64 - _activatedAt < 500) return;
         if (NameBlock(item) is { } block && IsOnText(block, e.GetPosition(block))) _renameCandidate = item;
     }
@@ -195,7 +195,7 @@ public partial class FolderPaneView
     private void StartRenameDelay(PointerReleasedEventArgs e)
     {
         if (_renameCandidate is null) return;
-        if (e.InitialPressMouseButton != MouseButton.Left || ExceedsDragThreshold(e.GetPosition(this))) { _renameCandidate = null; return; }
+        if (e.InitialPressMouseButton != MouseButton.Left || _drag.ExceedsThreshold(e.GetPosition(this))) { _renameCandidate = null; return; }
         _renameDelay.Interval = RenameClickDelay
             ?? (Application.Current?.PlatformSettings?.GetDoubleTapTime(PointerType.Mouse) ?? TimeSpan.FromMilliseconds(500)) + TimeSpan.FromMilliseconds(100);
         _renameDelay.Start();
