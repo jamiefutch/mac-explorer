@@ -559,7 +559,7 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
         return await dialog.ShowDialog<string?>(_owner);
     }
 
-    public async Task<ArchiveCreationOptions?> PromptArchiveCreationAsync(string initialName)
+    public async Task<ArchiveCreationOptions?> PromptArchiveCreationAsync(string initialName, bool zipOnly)
     {
         var dialog = Create("Create archive");
         dialog.Width = 560;
@@ -568,8 +568,14 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
         {
             MinWidth = 140,
             ItemsSource = new[] { "7-Zip (.7z)", "ZIP (.zip)" },
-            SelectedIndex = 0
+            SelectedIndex = zipOnly ? 1 : 0,
+            IsEnabled = !zipOnly
         };
+        if (zipOnly)
+        {
+            ToolTip.SetTip(format, "Other formats need 7-Zip. Open a .7z archive to install it.");
+            ToolTip.SetShowOnDisabled(format, true);
+        }
         var choose = new Button { Content = "Choose location…", MinWidth = 120 };
         var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 88 };
         var accept = new Button { Content = "Create", IsDefault = true, MinWidth = 88 };
@@ -623,7 +629,7 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
         dialog.Height = 560;
         dialog.MinWidth = 560;
         dialog.MinHeight = 360;
-        var status = new TextBlock { Text = archive.DetectionMessage ?? "Loading archive…", TextWrapping = Avalonia.Media.TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        var status = new TextBlock { Text = "Loading archive…", TextWrapping = Avalonia.Media.TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
         var install = new Button { Content = "Install 7-Zip", MinWidth = 120, IsVisible = false };
         install.Classes.Add("primary");
         var search = new TextBox { PlaceholderText = "Search archive", Width = 220, HorizontalAlignment = HorizontalAlignment.Left };
@@ -699,16 +705,24 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
 
         close.Click += (_, _) => dialog.Close();
 
+        void ShowError(Exception exception)
+        {
+            status.Text = exception.Message;
+            install.IsVisible |= exception is ArchiveToolRequiredException;
+        }
+
         async Task LoadAsync()
         {
-            if (!archive.IsAvailable)
+            if (!archive.IsAvailable && !ArchiveFormats.IsZip(archivePath))
             {
+                status.Text = archive.DetectionMessage;
                 install.IsVisible = true;
                 return;
             }
             install.IsVisible = false;
             busy = true;
             status.Text = "Loading archive…";
+            Exception? error = null;
             try
             {
                 var info = await archive.ListAsync(archivePath);
@@ -717,8 +731,10 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
                 currentFolder = string.Empty;
                 RefreshVisible();
             }
-            catch (Exception ex) { status.Text = ex.Message; }
-            finally { busy = false; RefreshVisible(); }
+            catch (Exception ex) { error = ex; }
+            busy = false;
+            RefreshVisible();
+            if (error is not null) ShowError(error);
         }
 
         install.Click += async (_, _) =>
@@ -743,7 +759,7 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
                 status.Text = message;
             }
             catch (OperationCanceledException) { status.Text = "Extraction cancelled"; }
-            catch (Exception ex) { status.Text = ex.Message; }
+            catch (Exception ex) { ShowError(ex); }
         }
 
         extract.Click += async (_, _) =>
@@ -777,7 +793,7 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
                 RefreshVisible();
                 status.Text = "Archive updated";
             }
-            catch (Exception ex) { status.Text = ex.Message; }
+            catch (Exception ex) { ShowError(ex); }
         }
 
         addFiles.Click += async (_, _) => await AddSourcesAsync(false);
@@ -795,7 +811,7 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
                 RefreshVisible();
                 status.Text = "Archive entries deleted";
             }
-            catch (Exception ex) { status.Text = ex.Message; }
+            catch (Exception ex) { ShowError(ex); }
         };
 
         var actions = new StackPanel { Spacing = 6, MinWidth = 140, Children = { extract, extractAll, addFiles, addFolder, delete } };

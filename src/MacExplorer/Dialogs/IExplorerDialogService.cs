@@ -37,5 +37,5 @@ public interface IExplorerDialogService
         => workAsync(new Progress<PasteProgressEventArgs>(), CancellationToken.None);
     Task ShowArchiveAsync(string archivePath, IArchiveService archive);
     Task<string?> PromptArchiveDestinationAsync(string initialPath);
-    Task<ArchiveCreationOptions?> PromptArchiveCreationAsync(string initialName);
+    Task<ArchiveCreationOptions?> PromptArchiveCreationAsync(string initialName, bool zipOnly);
 }
