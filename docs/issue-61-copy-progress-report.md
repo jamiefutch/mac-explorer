@@ -10,7 +10,7 @@
 - An incomplete file is removed. Files already copied stay, the message says that the folder was copied in part, and Undo moves exactly that part to the Trash.
 - A cancelled move to another drive removes the copy, because the source is still complete.
 - A cancelled Replace leaves the existing item as it was and keeps nothing of the new one.
-- Redo after undoing a partial copy copies the whole folder.
+- Redo brings the same part back from the Trash. If the Trash was emptied in between, it copies the whole folder.
 
 **Progress:** the total is counted in the background after a quarter of a second, so quick copies are never counted. Until the count is ready, the bar has no percentage. Reports are limited to ten a second.
 
