@@ -3,13 +3,18 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using MacExplorer.Models;
 using MacExplorer.Services;
+using MacExplorer.ViewModels;
 using MacExplorer.Views;
+using Moq;
 using Xunit;
 
 namespace MacExplorer.Tests.Views;
@@ -76,6 +81,30 @@ public class QuickLookTests
             await ShowsAsync(panel, "a.pdf");
             window.Content = null;
             Assert.False(panel.IsOpen);
+        }
+        finally { App.QuickLook = null; window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task TheContextMenuOpensIt()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "The menu item exists only on macOS.");
+        var f = new ExplorerFixture();
+        var browser = f.Browser();
+        f.Listings[f.Root] = [f.File("a.pdf")];
+        await browser.NavigateToAsync(f.Root);
+        browser.SetSelectedItems(browser.Files.ToArray());
+        var window = new MainWindow(new MainWindowViewModel(browser, new SidebarViewModel(), Mock.Of<IDualPaneService>(), browser, f.Browser()));
+        var panel = new FakePanel();
+        App.QuickLook = panel;
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var pane = window.GetVisualDescendants().OfType<FolderPaneView>().First(item => item.DataContext == browser);
+            var menu = pane.FindControl<DataGrid>("Details")!.ContextMenu!;
+            menu.Items.OfType<MenuItem>().Single(item => AutomationProperties.GetName(item) == "Quick Look").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await ShowsAsync(panel, "a.pdf");
         }
         finally { App.QuickLook = null; window.Close(); }
     }
