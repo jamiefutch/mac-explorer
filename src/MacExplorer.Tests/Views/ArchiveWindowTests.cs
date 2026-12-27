@@ -115,7 +115,7 @@ public class ArchiveWindowTests
         owner.Show();
         try
         {
-            var open = new ExplorerDialogService(owner).ShowArchiveAsync("/tmp/a.zip", archive.Object);
+            var open = new ExplorerDialogService(owner).ShowArchiveAsync("/tmp/a.7z", archive.Object);
             Dispatcher.UIThread.RunJobs();
             var window = owner.OwnedWindows.Single();
             var install = window.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Install 7-Zip"));
@@ -123,6 +123,29 @@ public class ArchiveWindowTests
             Click(window, "Install 7-Zip");
             await WaitUntilAsync(() => window.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "1 entries"));
             Assert.False(install.IsVisible);
+            window.Close();
+            await open;
+        }
+        finally { owner.Close(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AZipOpensWithoutSevenZipUnlessItNeedsIt(bool needed)
+    {
+        var archive = new Mock<IArchiveService>();
+        var listing = archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()));
+        if (needed) listing.ThrowsAsync(new ArchiveToolRequiredException("Needs 7-Zip"));
+        else listing.ReturnsAsync(new ArchiveInfo("a.zip", [new ArchiveEntry("inside.txt", 1, false, false, null, null)]));
+        var owner = new Window();
+        owner.Show();
+        try
+        {
+            var open = new ExplorerDialogService(owner).ShowArchiveAsync("/tmp/a.zip", archive.Object);
+            var window = owner.OwnedWindows.Single();
+            await WaitUntilAsync(() => window.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == (needed ? "Needs 7-Zip" : "1 entries")));
+            Assert.Equal(needed, window.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Install 7-Zip")).IsVisible);
             window.Close();
             await open;
         }

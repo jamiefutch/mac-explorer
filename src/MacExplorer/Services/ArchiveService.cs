@@ -12,8 +12,13 @@ public sealed class ArchiveService : IArchiveService
 {
     private readonly IArchiveProcessRunner _runner;
 
-    public ArchiveService(IArchiveProcessRunner? runner = null)
+    private readonly Func<string?> _findExecutable;
+
+    public ArchiveService(IArchiveProcessRunner? runner = null) : this(runner, FindExecutable) { }
+
+    internal ArchiveService(IArchiveProcessRunner? runner, Func<string?> findExecutable)
     {
+        _findExecutable = findExecutable;
         _runner = runner ?? new ArchiveProcessRunner();
         DetectExecutable();
     }
@@ -22,7 +27,15 @@ public sealed class ArchiveService : IArchiveService
     public bool IsAvailable => ExecutablePath is not null;
     public string? DetectionMessage { get; private set; }
 
+    private bool UsesBuiltInZip(string archive) => !IsAvailable && ArchiveFormats.IsZip(archive);
+
     private void DetectExecutable()
+    {
+        ExecutablePath = _findExecutable();
+        DetectionMessage = IsAvailable ? null : "7-Zip is not installed or not available on PATH.";
+    }
+
+    private static string? FindExecutable()
     {
         foreach (var candidate in new[]
                  {
@@ -32,15 +45,9 @@ public sealed class ArchiveService : IArchiveService
                  })
         {
             var resolved = Path.IsPathRooted(candidate) ? (File.Exists(candidate) ? candidate : null) : ResolveFromPath(candidate);
-            if (resolved is not null)
-            {
-                ExecutablePath = resolved;
-                DetectionMessage = null;
-                return;
-            }
+            if (resolved is not null) return resolved;
         }
-        ExecutablePath = null;
-        DetectionMessage = "7-Zip is not installed or not available on PATH.";
+        return null;
     }
 
     private static string? ResolveFromPath(string name)
@@ -56,8 +63,8 @@ public sealed class ArchiveService : IArchiveService
 
     public async Task<ArchiveInfo> ListAsync(string archivePath, CancellationToken cancellationToken = default)
     {
-        RequireAvailable();
         var fullArchive = PathSafety.FullPath(archivePath);
+        RequireAvailable(fullArchive);
         RequireExistingFile(fullArchive);
         var entries = await WithContentsAsync(fullArchive, contents => ListCoreAsync(contents, cancellationToken), cancellationToken);
         if (entries.Count == 0) throw new InvalidOperationException("The archive is empty or could not be parsed.");
@@ -66,6 +73,7 @@ public sealed class ArchiveService : IArchiveService
 
     private async Task<IReadOnlyList<ArchiveEntry>> ListCoreAsync(string archive, CancellationToken cancellationToken)
     {
+        if (UsesBuiltInZip(archive)) return await Task.Run(() => ZipArchiveTool.List(archive, cancellationToken), cancellationToken);
         var result = await _runner.RunAsync(ExecutablePath!, new[] { "l", "-slt", "--", archive }, null, cancellationToken);
         ThrowForFailure("Could not read archive", result);
         return ParseListing(result.StandardOutput);
@@ -96,8 +104,8 @@ public sealed class ArchiveService : IArchiveService
     public async Task<ArchiveExtraction> ExtractAsync(string archivePath, IReadOnlyList<string>? entryPaths, string destination,
         ArchiveConflictResolver? resolveConflicts, IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default)
     {
-        RequireAvailable();
         var fullArchive = PathSafety.FullPath(archivePath);
+        RequireAvailable(fullArchive);
         var fullDestination = PathSafety.FullPath(destination);
         RequireExistingFile(fullArchive);
         ValidateEntryPaths(entryPaths);
@@ -109,16 +117,18 @@ public sealed class ArchiveService : IArchiveService
         var extraction = await WithContentsAsync(fullArchive, async contents =>
         {
             var files = FilesToExtract(await ListCoreAsync(contents, cancellationToken), entryPaths);
-            var existing = files.Where(file => IsTaken(Path.Combine(fullDestination, file))).ToArray();
+            var existing = files.Where(file => ArchivePaths.IsTaken(Path.Combine(fullDestination, file))).ToArray();
             var action = existing.Length > 0 && resolveConflicts is not null
                 ? await resolveConflicts(existing, cancellationToken) : PasteConflictAction.Skip;
             cancellationToken.ThrowIfCancellationRequested();
+            if (action == PasteConflictAction.Cancel) throw new OperationCanceledException("Extraction cancelled");
+            if (UsesBuiltInZip(contents))
+                return await Task.Run(() => ZipArchiveTool.Extract(contents, entryPaths, fullDestination, action, progress, cancellationToken), cancellationToken);
             var mode = action switch
             {
                 PasteConflictAction.Replace => "-aoa",
                 PasteConflictAction.KeepBoth => "-aou",
-                PasteConflictAction.Skip => "-aos",
-                _ => throw new OperationCanceledException("Extraction cancelled")
+                _ => "-aos"
             };
             var result = await _runner.RunAsync(ExecutablePath!,
                 ["x", mode, $"-o{fullDestination}", "-spd", "--", contents, .. entryPaths ?? []], output, cancellationToken);
@@ -131,12 +141,9 @@ public sealed class ArchiveService : IArchiveService
     }
 
     private static IReadOnlyList<string> FilesToExtract(IReadOnlyList<ArchiveEntry> entries, IReadOnlyList<string>? selected) =>
-        entries.Where(entry => !entry.IsDirectory && (selected is not { Count: > 0 } || selected.Any(path =>
-                entry.Path == path || entry.Path.StartsWith(path.TrimEnd('/') + "/", StringComparison.Ordinal))))
-            .Select(entry => string.Join('/', entry.Path.Split('/').Where(part => part is not ("" or "." or ".."))))
+        entries.Where(entry => !entry.IsDirectory && ArchivePaths.IsSelected(entry.Path, selected))
+            .Select(entry => ArchivePaths.Relative(entry.Path))
             .Where(path => path.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
-
-    private static bool IsTaken(string path) => Path.Exists(path) || new FileInfo(path).LinkTarget is not null;
 
     public Task CreateAsync(string archivePath, IReadOnlyList<string> sourcePaths, ArchiveFormat format,
         IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default) =>
@@ -152,11 +159,16 @@ public sealed class ArchiveService : IArchiveService
     public async Task DeleteAsync(string archivePath, IReadOnlyList<string> entryPaths,
         IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default)
     {
-        RequireAvailable();
+        RequireAvailable(archivePath);
         RequireEditable(archivePath);
         var fullArchive = PathSafety.FullPath(archivePath);
         RequireExistingFile(fullArchive);
         ValidateEntryPaths(entryPaths);
+        if (UsesBuiltInZip(fullArchive))
+        {
+            await Task.Run(() => ZipArchiveTool.Delete(fullArchive, entryPaths, progress, cancellationToken), cancellationToken);
+            return;
+        }
         var arguments = new List<string> { "d", "-y", "--", fullArchive };
         arguments.AddRange(entryPaths);
         progress?.Report(new ArchiveProgress(0, entryPaths.Count, "Updating archive…"));
@@ -168,7 +180,6 @@ public sealed class ArchiveService : IArchiveService
     private async Task AddCoreAsync(string archivePath, IReadOnlyList<string> sourcePaths, ArchiveFormat? format,
         IProgress<ArchiveProgress>? progress, CancellationToken cancellationToken)
     {
-        RequireAvailable();
         if (sourcePaths.Count == 0) throw new ArgumentException("Select at least one file or folder.", nameof(sourcePaths));
         var fullArchive = PathSafety.FullPath(archivePath);
         var parent = Path.GetDirectoryName(fullArchive);
@@ -182,8 +193,15 @@ public sealed class ArchiveService : IArchiveService
             _ => fullArchive
         };
 
+        RequireAvailable(target);
+        var sources = sourcePaths.Select(PathSafety.FullPath).ToArray();
+        if (UsesBuiltInZip(target))
+        {
+            await Task.Run(() => ZipArchiveTool.Add(target, sources, progress, cancellationToken), cancellationToken);
+            return;
+        }
         var arguments = new List<string> { "a", "-y", $"-t{(target.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? "zip" : "7z")}", "--", target };
-        arguments.AddRange(sourcePaths.Select(PathSafety.FullPath));
+        arguments.AddRange(sources);
 
         progress?.Report(new ArchiveProgress(0, sourcePaths.Count, format is null ? "Updating archive…" : "Creating archive…"));
         var result = await _runner.RunAsync(ExecutablePath!, arguments, null, cancellationToken);
@@ -215,10 +233,10 @@ public sealed class ArchiveService : IArchiveService
         return ResolveFromPath("brew");
     }
 
-    private void RequireAvailable()
+    private void RequireAvailable(string archive)
     {
-        if (!IsAvailable)
-            throw new InvalidOperationException(DetectionMessage ?? "7-Zip is not available.");
+        if (!IsAvailable && !ArchiveFormats.IsZip(archive))
+            throw new ArchiveToolRequiredException(DetectionMessage ?? "7-Zip is not available.");
     }
 
     private static void RequireEditable(string path)

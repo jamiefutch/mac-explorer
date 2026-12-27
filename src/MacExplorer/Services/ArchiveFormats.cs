@@ -13,6 +13,8 @@ public static class ArchiveFormats
 
     public static bool CanEdit(string path) => HasExtension(path, Editable);
 
+    public static bool IsZip(string path) => path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+
     public static bool IsCompressedTar(string path) => HasExtension(path, CompressedTar);
 
     public static string WithoutExtension(string path)

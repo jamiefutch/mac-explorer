@@ -71,7 +71,7 @@ public class ControlAlignmentTests
                 "conflict" => service.ResolveConflictAsync(new PasteConflict(file, file, 2), TestContext.Current.CancellationToken),
                 "archive" => service.ShowArchiveAsync(file, archive.Object),
                 "extract" => service.PromptArchiveDestinationAsync(file),
-                "create" => service.PromptArchiveCreationAsync("a"),
+                "create" => service.PromptArchiveCreationAsync("a", false),
                 "usage" => service.ShowDiskUsageAsync(temp.Path),
                 _ => service.PickFolderAsync([temp.Path], () => { })
             };

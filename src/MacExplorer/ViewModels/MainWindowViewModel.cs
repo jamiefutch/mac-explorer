@@ -1058,9 +1058,10 @@ public partial class MainWindowViewModel : ViewModelBase
         if (_dialogs is null || browser.SelectedItems.Count == 0) return;
         var parent = browser.CurrentPath;
         var initialName = browser.SelectedItems.Count == 1
-            ? $"{browser.SelectedItems[0].Name}.7z"
-            : "Archive.7z";
-        var options = await _dialogs.PromptArchiveCreationAsync(Path.Combine(parent, initialName));
+            ? browser.SelectedItems[0].Name
+            : "Archive";
+        var zipOnly = !_archiveService.IsAvailable;
+        var options = await _dialogs.PromptArchiveCreationAsync(Path.Combine(parent, initialName + (zipOnly ? ".zip" : ".7z")), zipOnly);
         if (options is null) return;
         var sources = browser.SelectedItems.Select(item => item.Path).ToArray();
         await WithDialogAsync(browser, () => _dialogs.ShowOperationProgressAsync<bool>("Creating archive", async (progress, cancellation) =>
