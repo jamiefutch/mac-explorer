@@ -57,3 +57,4 @@ This release has packages for both Apple Silicon (`arm64`) and Intel (`x64`).
 ## Known problems
 
 - The app and packages are not signed with an Apple Developer ID and not notarized (#86).
+- Archives other than ZIP, and ZIP archives with a password, still need 7-Zip.
