@@ -1,29 +1,16 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
-using System.Collections.Specialized;
-using System.ComponentModel;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
-using Avalonia.Collections;
-using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
-using Avalonia.Data;
 using Avalonia.Input;
-using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
-using Avalonia.Markup.Xaml;
-using Avalonia.Media;
 using Avalonia.Platform.Storage;
-using Avalonia.Controls.Shapes;
-using MacExplorer.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MacExplorer.Models;
 using MacExplorer.Services;
-using MacExplorer.ViewModels;
 
 namespace MacExplorer.Views;
 
