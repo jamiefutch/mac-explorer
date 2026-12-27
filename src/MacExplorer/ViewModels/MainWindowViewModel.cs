@@ -75,8 +75,9 @@ public partial class MainWindowViewModel : ViewModelBase
     public bool CanMoveActiveTabToNewWindow =>
         Tabs.Count > 1 && CanCreateNewWindow && !ActiveTab.LeftBrowser.IsBusy && !ActiveTab.RightBrowser.IsBusy;
     public bool HasBusyTab => Tabs.Any(tab => tab.LeftBrowser.IsBusy || tab.RightBrowser.IsBusy);
-    public bool HasRunningOperation => HasRunningArchive || Tabs.Any(tab => tab.HasRunningOperation);
-    private bool HasRunningArchive => _dialogPaths is { Length: > 0 } || _dialogs?.IsArchiveBusy == true;
+    public bool HasRunningOperation => HasRunningArchive || Queues.Any(queue => queue.HasActive);
+    private IEnumerable<IFileOperationQueue> Queues => AllBrowsers().Select(browser => browser.Queue).Distinct();
+    public bool HasRunningArchive => _dialogPaths is { Length: > 0 } || _dialogs?.IsArchiveBusy == true;
     public bool IsDetailsView => ViewModeIndex == 0;
     public bool IsListView => ViewModeIndex == 1;
     public bool IsIconView => ViewModeIndex == 2;
@@ -383,13 +384,11 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private bool CanCreateTab() => _browserFactory is not null;
 
-    [RelayCommand(CanExecute = nameof(CanCloseTab), AllowConcurrentExecutions = true)]
-    private async Task CloseTabAsync(ExplorerTabViewModel? tab)
+    [RelayCommand(CanExecute = nameof(CanCloseTab))]
+    private Task CloseTabAsync(ExplorerTabViewModel? tab)
     {
-        if (!CanCloseTab(tab)) return;
-        while (Tabs.Count > 1 && tab!.HasRunningOperation)
-            if (!await ConfirmStopAsync(tab, StopOperationScope.Tab, IsCopying([tab]), tab.StopOperationsAsync)) return;
-        CloseTab(tab!);
+        if (CanCloseTab(tab)) CloseTab(tab!);
+        return Task.CompletedTask;
     }
 
     private void CloseTab(ExplorerTabViewModel tab)
@@ -409,11 +408,11 @@ public partial class MainWindowViewModel : ViewModelBase
     }
 
     private bool CanCloseTab(ExplorerTabViewModel? tab) =>
-        tab is not null && (tab.HasRunningOperation || (!tab.LeftBrowser.IsBusy && !tab.RightBrowser.IsBusy));
+        tab is not null && !tab.LeftBrowser.IsBusy && !tab.RightBrowser.IsBusy;
 
     public Task<bool>? PendingStop => _confirmations.Values.FirstOrDefault();
 
-    public bool IsOnlyCopying => IsCopying(Tabs);
+    public bool IsOnlyCopying => !HasRunningArchive && Queues.All(queue => queue.IsOnlyCopying);
 
     public Task<bool> ConfirmStopAsync(StopOperationScope scope, bool? copying = null, Func<Task<bool>>? stop = null) =>
         ConfirmStopAsync(this, scope, copying ?? IsOnlyCopying, stop ?? StopOperationsAsync);
@@ -441,26 +440,25 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public void NotifyRunningOperation() => OnPropertyChanged(nameof(HasRunningOperation));
 
-    public async Task<bool> StopOperationsAsync()
+    public Task<bool> StopOperationsAsync() => StopOperationsAsync(false);
+    public Task<bool> StopArchiveAsync() => StopOperationsAsync(true);
+
+    private async Task<bool> StopOperationsAsync(bool onlyArchive)
     {
         var archive = _dialogPaths is { Length: > 0 } ? _dialogWork : Task.CompletedTask;
         _stopping = true;
         try
         {
             _dialogs?.CancelOperations();
-            var tabs = Task.WhenAll(Tabs.Select(tab => tab.StopOperationsAsync()).ToArray());
+            var queues = Task.WhenAll(onlyArchive ? [] : Queues.Select(queue => queue.StopAllAsync()).ToArray());
             var archiveFailed = _dialogs is not null && await _dialogs.StopArchiveAsync();
-            var succeeded = (await tabs).All(result => result) && !archiveFailed;
+            var succeeded = (await queues).All(result => result) && !archiveFailed;
             await archive.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             return succeeded && !archive.IsFaulted;
         }
         finally { _stopping = false; }
     }
-
-    private bool IsCopying(IEnumerable<ExplorerTabViewModel> tabs) => !HasRunningArchive
-        && tabs.SelectMany(tab => new[] { tab.LeftBrowser, tab.RightBrowser })
-            .Where(browser => browser.HasRunningOperation).All(browser => browser.IsCopying);
 
     private void OnTabsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
@@ -570,8 +568,8 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             if (args.PropertyName == nameof(FileBrowserViewModel.IsBusy))
                 OnPropertyChanged(nameof(HasBusyTab));
-            if (args.PropertyName == nameof(FileBrowserViewModel.HasRunningOperation)) NotifyRunningOperation();
-            if (args.PropertyName is nameof(FileBrowserViewModel.IsBusy) or nameof(FileBrowserViewModel.HasRunningOperation))
+            if (args.PropertyName == nameof(FileBrowserViewModel.Queue)) NotifyRunningOperation();
+            if (args.PropertyName == nameof(FileBrowserViewModel.IsBusy))
                 CloseTabCommand.NotifyCanExecuteChanged();
             if (browser == OtherBrowser && args.PropertyName is nameof(FileBrowserViewModel.IsBusy) or nameof(FileBrowserViewModel.CurrentPath))
                 UpdateCommands();
@@ -599,23 +597,11 @@ public partial class MainWindowViewModel : ViewModelBase
             OnPropertyChanged(nameof(SelectionSummary));
             UpdateCommands();
         };
-        EventHandler<FileOperationCompletedEventArgs> operationCompleted = async (_, args) =>
-        {
-            try
-            {
-                foreach (var peer in Tabs.SelectMany(tab => new[] { tab.LeftBrowser, tab.RightBrowser })
-                             .Where(peer => peer != browser).ToArray())
-                    await peer.RefreshIfAffectedAsync(args.AffectedDirectories);
-                await Task.WhenAll(AllBrowsers().Select(peer => peer.RefreshFreeSpaceAsync()));
-            }
-            catch (Exception ex) { browser.StatusMessage = $"Could not refresh folders: {ex.Message}"; }
-        };
         browser.PropertyChanged += propertyChanged;
         browser.Files.CollectionChanged += filesChanged;
         browser.SelectedItems.CollectionChanged += selectionChanged;
-        browser.FileOperationCompleted += operationCompleted;
         _browserSubscriptions.Add(browser,
-            new BrowserSubscriptions(propertyChanged, filesChanged, selectionChanged, operationCompleted));
+            new BrowserSubscriptions(propertyChanged, filesChanged, selectionChanged));
     }
 
     private void DetachBrowser(FileBrowserViewModel browser, bool dispose = true)
@@ -624,13 +610,11 @@ public partial class MainWindowViewModel : ViewModelBase
         browser.PropertyChanged -= handlers.PropertyChanged;
         browser.Files.CollectionChanged -= handlers.FilesChanged;
         browser.SelectedItems.CollectionChanged -= handlers.SelectionChanged;
-        browser.FileOperationCompleted -= handlers.OperationCompleted;
         if (dispose) browser.Dispose();
     }
 
     private sealed record BrowserSubscriptions(PropertyChangedEventHandler PropertyChanged,
-        NotifyCollectionChangedEventHandler FilesChanged, NotifyCollectionChangedEventHandler SelectionChanged,
-        EventHandler<FileOperationCompletedEventArgs> OperationCompleted);
+        NotifyCollectionChangedEventHandler FilesChanged, NotifyCollectionChangedEventHandler SelectionChanged);
 
     private void SynchronizeChrome()
     {
@@ -700,7 +684,7 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         var paths = e.Volumes.Select(volume => volume.Path).ToArray();
         e.IsBusy |= paths.Any(path => (_dialogPaths is { } busy && FileBrowserViewModel.Overlaps(busy, path))
-            || AllBrowsers().Any(browser => browser.IsOperatingOn(path)));
+            || Queues.Any(queue => queue.IsOperatingOn(path)));
         if (e.IsBusy) return;
         foreach (var path in paths)
         {
@@ -966,7 +950,7 @@ public partial class MainWindowViewModel : ViewModelBase
             name => browser.CreateFileInAsync(parent, name)));
     }
 
-    [RelayCommand(CanExecute = nameof(CanDuplicate))]
+    [RelayCommand(CanExecute = nameof(CanDuplicate), AllowConcurrentExecutions = true)]
     private Task DuplicateAsync() => ActiveBrowser.DuplicateAsync(ActiveBrowser.SelectedItems.Select(item => item.Path).ToArray());
 
     [RelayCommand(CanExecute = nameof(CanOpenInNewTab))]
@@ -1001,16 +985,15 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private FileBrowserViewModel OtherBrowser => IsLeftActive ? RightBrowser : LeftBrowser;
     public bool CanTransferToOtherPane => IsDualPaneVisible && !_dialogBusy && ActiveBrowser.CanOperateOnSelection
-        && !OtherBrowser.IsBusy && !OtherBrowser.IsInTrash && !string.IsNullOrWhiteSpace(OtherBrowser.CurrentPath)
+        && !OtherBrowser.IsInTrash && !string.IsNullOrWhiteSpace(OtherBrowser.CurrentPath)
         && !PathSafety.Comparer.Equals(OtherBrowser.CurrentPath, ActiveBrowser.CurrentPath);
 
-    [RelayCommand(CanExecute = nameof(CanTransferToOtherPane))]
+    [RelayCommand(CanExecute = nameof(CanTransferToOtherPane), AllowConcurrentExecutions = true)]
     private Task CopyToOtherPaneAsync() => TransferToOtherPaneAsync(copy: true);
 
-    [RelayCommand(CanExecute = nameof(CanTransferToOtherPane))]
+    [RelayCommand(CanExecute = nameof(CanTransferToOtherPane), AllowConcurrentExecutions = true)]
     private Task MoveToOtherPaneAsync() => TransferToOtherPaneAsync(copy: false);
 
-    // The other pane refreshes through FileOperationCompleted, like after any transfer.
     private Task TransferToOtherPaneAsync(bool copy) => ActiveBrowser.TransferPathsAsync(
         ActiveBrowser.SelectedItems.Select(item => item.Path).ToArray(), OtherBrowser.CurrentPath, copy);
 
@@ -1120,26 +1103,24 @@ public partial class MainWindowViewModel : ViewModelBase
             newName => browser.RenameItemAsync(path, newName)));
     }
 
-    [RelayCommand(CanExecute = nameof(CanRename))]
+    [RelayCommand(CanExecute = nameof(CanRename), AllowConcurrentExecutions = true)]
     private async Task DeleteAsync()
     {
         var browser = ActiveBrowser;
         var paths = browser.SelectedItems.Select(item => item.Path).Distinct(StringComparer.Ordinal).ToArray();
         if (paths.Length == 0) return;
-        await WithDialogAsync(browser, () => browser.DeleteItemsAsync(paths));
+        await RunOperationAsync(browser, () => browser.DeleteItemsAsync(paths));
     }
 
-    [RelayCommand(CanExecute = nameof(CanDelete))]
+    [RelayCommand(CanExecute = nameof(CanDelete), AllowConcurrentExecutions = true)]
     private async Task PermanentlyDeleteAsync()
     {
         var browser = ActiveBrowser;
         var paths = browser.SelectedItems.Select(item => item.Path).Distinct(PathSafety.Comparer).ToArray();
         if (paths.Length == 0) return;
-        await WithDialogAsync(browser, async () =>
-        {
-            if (await _dialogs!.ConfirmPermanentDeleteAsync(paths))
-                await browser.DeleteItemsPermanentlyAsync(paths);
-        });
+        var isConfirmed = false;
+        await WithDialogAsync(browser, async () => isConfirmed = await _dialogs!.ConfirmPermanentDeleteAsync(paths));
+        if (isConfirmed) await RunOperationAsync(browser, () => browser.DeleteItemsPermanentlyAsync(paths));
     }
 
     [RelayCommand(CanExecute = nameof(CanProperties))]
@@ -1148,6 +1129,16 @@ public partial class MainWindowViewModel : ViewModelBase
         var browser = ActiveBrowser;
         var paths = browser.SelectedItems.Select(item => item.Path).ToArray();
         if (paths.Length > 0) await WithDialogAsync(browser, () => _dialogs!.ShowPropertiesAsync(paths));
+    }
+
+    private async Task RunOperationAsync(FileBrowserViewModel browser, Func<Task> operation)
+    {
+        try { await operation(); }
+        catch (Exception ex)
+        {
+            browser.StatusMessage = ex.Message;
+            if (_dialogs is { IsClosed: false }) await _dialogs.ShowMessageAsync("Operation failed", ex.Message);
+        }
     }
 
     private async Task WithDialogAsync(FileBrowserViewModel browser, Func<Task> action, params string[] paths)

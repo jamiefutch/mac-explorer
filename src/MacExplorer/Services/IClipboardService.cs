@@ -25,7 +25,7 @@ public interface IClipboardService
     /// </summary>
     Task<PasteResult> PasteAsync(string destinationPath, System.Threading.CancellationToken cancellationToken = default,
         IProgress<PasteProgressEventArgs>? progress = null,
-        PasteConflictResolver? resolveConflict = null);
+        PasteConflictResolver? resolveConflict = null, PasteSnapshot? snapshot = null);
 
     event EventHandler? ClipboardChanged;
 

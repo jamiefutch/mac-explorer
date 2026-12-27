@@ -38,7 +38,7 @@ internal sealed class ExplorerFixture
             .Returns((IEnumerable<string> paths) => SetClipboard(paths, ClipboardOperation.Cut));
         Clipboard.Setup(x => x.ClearAsync()).Returns(() => SetClipboard(Array.Empty<string>(), null));
         Clipboard.Setup(x => x.PasteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(),
-                It.IsAny<IProgress<PasteProgressEventArgs>?>(), It.IsAny<PasteConflictResolver?>()))
+                It.IsAny<IProgress<PasteProgressEventArgs>?>(), It.IsAny<PasteConflictResolver?>(), It.IsAny<PasteSnapshot?>()))
             .ReturnsAsync(new PasteResult(Array.Empty<PasteItemResult>()));
         Search.Setup(x => x.SearchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<IReadOnlyList<object>>?>()))
             .ReturnsAsync(Array.Empty<object>());
@@ -53,7 +53,8 @@ internal sealed class ExplorerFixture
     }
 
     public FileBrowserViewModel Browser() =>
-        new(FileSystem.Object, Clipboard.Object, Search.Object, new UndoRedoService(FileSystem.Object));
+        new(FileSystem.Object, Clipboard.Object, Search.Object, new UndoRedoService(FileSystem.Object), queue: Queue);
+    public FileOperationQueue Queue { get; } = new();
     public FileItem File(string name) => new(Path.Combine(Root, name));
     public string Folder(string name) => Path.Combine(Root, name);
 }

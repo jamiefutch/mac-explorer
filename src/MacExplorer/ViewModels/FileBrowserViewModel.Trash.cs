@@ -53,19 +53,20 @@ public partial class FileBrowserViewModel
     /// <summary>Move items back to where Mac Explorer took them from.</summary>
     public async Task PutBackAsync(IReadOnlyList<string> paths)
     {
-        if (_trash is null || IsBusy) return;
-        var (activity, token) = BeginOperation("Put Back");
-        var conflicts = new PasteConflictSession(ResolveConflictAsync);
+        if (_trash is null) return;
         var plan = paths.Select(path => (Source: path, Target: _trash.OriginalOf(path))).ToArray();
         var affected = plan.SelectMany(item => new[] { CurrentPath, Path.GetDirectoryName(item.Source), Path.GetDirectoryName(item.Target) })
             .OfType<string>().Distinct(PathSafety.Comparer).ToArray();
+        var operation = Begin(TitleFor("Putting", "back", paths), [.. paths, .. plan.Select(item => item.Target).OfType<string>()], mayWait: true);
+        var (activity, token) = (operation.Activity!, operation.CancellationToken);
+        var conflicts = new PasteConflictSession((conflict, cancellation) => ResolveConflictAsync(activity, conflict, cancellation));
         var undo = new List<UndoableOperation>();
         var failures = new List<string>();
         var restored = 0;
         var processed = 0;
         try
         {
-            await MutateAsync(affected, () => RecordAfterAsync(undo, async () =>
+            await MutateAsync(operation, affected, () => RecordAfterAsync(undo, async () =>
             {
                 foreach (var (source, target) in plan)
                 {
@@ -139,12 +140,13 @@ public partial class FileBrowserViewModel
         if (_trash is null || paths.Count == 0) return;
         if (paths.Any(path => Path.GetDirectoryName(path) is not { } folder || !_trash.IsInTrash(folder)))
             throw new InvalidOperationException("Only items in the Trash can be deleted this way.");
-        var (activity, token) = BeginOperation("Empty Trash");
+        var operation = Begin("Emptying the Trash", paths, mayWait: true);
+        var (activity, token) = (operation.Activity!, operation.CancellationToken);
         var processed = 0;
         var failures = new List<string>();
         try
         {
-            await MutateAsync([_trash.TrashPath], async () =>
+            await MutateAsync(operation, [_trash.TrashPath], async () =>
             {
                 foreach (var path in paths)
                 {

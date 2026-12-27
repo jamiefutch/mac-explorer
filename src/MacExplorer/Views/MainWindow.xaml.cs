@@ -149,6 +149,9 @@ public partial class MainWindow : Window
     private void OnCloseWindowRequested(object? sender, EventArgs e) => Close();
 
     internal bool HasRunningOperation => ViewModel?.HasRunningOperation == true;
+    private static bool IsLastWindow => App.Windows is not { Windows.Count: > 1 };
+    private bool MustStopBeforeClosing => ViewModel is { } vm && (vm.HasRunningArchive || (IsLastWindow && vm.HasRunningOperation));
+    internal IExplorerDialogService Dialogs => _dialogs;
     internal Task<bool>? PendingStop => ViewModel?.PendingStop;
     internal void BringForward()
     {
@@ -169,7 +172,7 @@ public partial class MainWindow : Window
     private void OnWindowClosing(object? sender, WindowClosingEventArgs e)
     {
         if (e.Cancel) return;
-        if (!HasRunningOperation)
+        if (!MustStopBeforeClosing)
         {
             SaveLayout();
             return;
@@ -181,7 +184,8 @@ public partial class MainWindow : Window
     private async Task ConfirmAndCloseAsync()
     {
         if (ViewModel is not { } vm || !IsVisible) return;
-        if (vm.HasRunningOperation && !await vm.ConfirmStopAsync(StopOperationScope.Window)) return;
+        if (MustStopBeforeClosing && !await vm.ConfirmStopAsync(StopOperationScope.Window, IsLastWindow ? null : false,
+                IsLastWindow ? null : vm.StopArchiveAsync)) return;
         Close();
     }
 

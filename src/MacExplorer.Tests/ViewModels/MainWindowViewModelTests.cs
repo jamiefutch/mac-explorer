@@ -706,12 +706,12 @@ public class MainWindowViewModelTests
         var other = DriveWindow(f, monitor, ejector);
         var paste = new TaskCompletionSource<PasteResult>();
         f.Clipboard.Setup(x => x.PasteAsync(It.IsAny<string>(), It.IsAny<System.Threading.CancellationToken>(),
-            It.IsAny<IProgress<PasteProgressEventArgs>?>())).Returns(paste.Task);
+            It.IsAny<IProgress<PasteProgressEventArgs>?>(), It.IsAny<PasteConflictResolver?>(), It.IsAny<PasteSnapshot?>())).Returns(paste.Task);
         await vm.LeftBrowser.NavigateToAsync(dir.Path);
         await f.Clipboard.Object.CopyAsync(new[] { Path.Combine(involved == "source" ? dir.Path : f.Root, "report.txt") });
         await other.LeftBrowser.NavigateToAsync(involved == "destination" ? dir.Path : f.Folder("target"));
         var pasting = other.LeftBrowser.PasteCommand.ExecuteAsync(null);
-        Assert.True(other.LeftBrowser.IsWorking);
+        Assert.True(other.LeftBrowser.HasRunningOperation);
 
         await vm.EjectDriveAsync(Drive(vm));
 

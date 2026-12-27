@@ -467,7 +467,7 @@ public class MainWindowTests
             window.KeyReleaseQwerty(PhysicalKey.V, primary);
             Dispatcher.UIThread.RunJobs();
             f.Clipboard.Verify(x => x.PasteAsync(destination, It.IsAny<System.Threading.CancellationToken>(),
-                It.IsAny<System.IProgress<PasteProgressEventArgs>?>(), It.IsAny<PasteConflictResolver?>()), Times.Once);
+                It.IsAny<System.IProgress<PasteProgressEventArgs>?>(), It.IsAny<PasteConflictResolver?>(), It.IsAny<PasteSnapshot?>()), Times.Once);
         }
         finally { window.Close(); }
     }

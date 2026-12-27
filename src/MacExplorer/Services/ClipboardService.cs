@@ -102,14 +102,14 @@ public class ClipboardService : IClipboardService
 
     public async Task<PasteResult> PasteAsync(string destinationPath, CancellationToken cancellationToken = default,
         IProgress<PasteProgressEventArgs>? progress = null,
-        PasteConflictResolver? resolveConflict = null)
+        PasteConflictResolver? resolveConflict = null, PasteSnapshot? snapshot = null)
     {
-        try { await _pasteGate.WaitAsync(cancellationToken); }
+        try { if (snapshot is null) await _pasteGate.WaitAsync(cancellationToken); }
         catch (OperationCanceledException) { return new PasteResult(Array.Empty<PasteItemResult>(), true); }
         try
         {
             var destination = PathSafety.FullPath(destinationPath);
-            var (paths, operation) = await GetPasteSnapshotAsync();
+            var (paths, operation) = snapshot is null ? await GetPasteSnapshotAsync() : (snapshot.Paths, snapshot.Operation);
             long revision;
             lock (_gate) revision = _revision;
             var clipboardChanged = false;
@@ -164,7 +164,7 @@ public class ClipboardService : IClipboardService
                             {
                                 lock (_gate)
                                 {
-                                    if (revision == _revision)
+                                    if (_operation == ClipboardOperation.Cut && _paths.Contains(source, PathSafety.Comparer))
                                     {
                                         _paths = _paths.Where(x => !PathSafety.Comparer.Equals(x, source)).ToArray();
                                         if (_paths.Length == 0) _operation = ClipboardOperation.None;
@@ -224,7 +224,7 @@ public class ClipboardService : IClipboardService
         finally
         {
             PathSafety.ClearCanonicalCache();
-            _pasteGate.Release();
+            if (snapshot is null) _pasteGate.Release();
         }
     }
 

@@ -6,7 +6,7 @@ using MacExplorer.Services;
 
 namespace MacExplorer.Dialogs;
 
-public enum StopOperationScope { Tab, Window, Application }
+public enum StopOperationScope { Window, Application }
 public sealed record ArchiveCreationOptions(string ArchivePath, ArchiveFormat Format);
 /// <summary>A window-scoped service. Implementations keep validation failures in the dialog.</summary>
 public interface IExplorerDialogService
@@ -22,6 +22,8 @@ public interface IExplorerDialogService
     Task<bool> ConfirmEmptyTrashAsync(int count) => Task.FromResult(false);
     Task ConfirmStopOperationsAsync(StopOperationScope scope, bool copying, Action onStop);
     void CancelOperations() { }
+    /// <summary>The window that shows the dialogs is gone.</summary>
+    bool IsClosed => false;
     bool IsArchiveBusy => false;
     Task<bool> StopArchiveAsync() => Task.FromResult(false);
     /// <summary>Ask what to do with an item that already exists. Null keeps both.</summary>

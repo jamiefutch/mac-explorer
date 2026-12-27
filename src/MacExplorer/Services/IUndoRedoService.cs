@@ -11,6 +11,9 @@ namespace MacExplorer.Services;
 public interface IUndoRedoService
 {
     event EventHandler<FileOperationCompletedEventArgs>? OperationApplied;
+    /// <summary>What the next undo changes; empty when unknown.</summary>
+    System.Collections.Generic.IReadOnlyCollection<string> UndoPaths => [];
+    System.Collections.Generic.IReadOnlyCollection<string> RedoPaths => [];
 
     bool CanUndo { get; }
     bool CanRedo { get; }

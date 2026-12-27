@@ -370,7 +370,6 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
         var dialog = Create(heading.TrimEnd('.'));
         var action = scope switch
         {
-            StopOperationScope.Tab => "close this tab",
             StopOperationScope.Window => "close this window",
             _ => "quit Mac Explorer"
         };
@@ -400,6 +399,7 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
     }
 
     public void CancelOperations() => _cancelOperations?.Invoke();
+    public bool IsClosed => !_owner.IsVisible;
     public bool IsArchiveBusy => _archiveWork.Count > 0;
 
     public async Task<bool> StopArchiveAsync()
@@ -853,7 +853,6 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
             HorizontalAlignment = HorizontalAlignment.Right,
             Opacity = 0.7
         };
-        var bytesText = new TextBlock { FontSize = 11, Opacity = 0.7, IsVisible = false };
         var progressBar = new ProgressBar
         {
             Minimum = 0,
@@ -907,7 +906,6 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
                 statusText,
                 progressBar,
                 infoGrid,
-                bytesText,
                 cancel
             }
         };
@@ -922,16 +920,6 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
             statusText.Text = caption;
             dialog.Title = caption;
             currentFileText.Text = $"{opName} {fileName}";
-            bytesText.IsVisible = args.Bytes is not null;
-            if (args.Bytes is { } bytes)
-            {
-                bytesText.Text = bytes.Text;
-                countText.Text = bytes.Percent;
-                progressBar.IsIndeterminate = bytes.Fraction is null;
-                progressBar.Maximum = 1;
-                progressBar.Value = bytes.Fraction ?? 0;
-                return;
-            }
             countText.Text = $"{args.CompletedCount} of {args.TotalCount}";
             progressBar.IsIndeterminate = false;
             progressBar.Maximum = Math.Max(1, args.TotalCount);

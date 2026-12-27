@@ -53,6 +53,7 @@ public partial class App : Application
 
         Themes = new ThemeService(this, provider.GetRequiredService<ExplorerLocations>(), provider.GetRequiredService<SettingsService>());
         Windows = provider.GetRequiredService<WindowRegistryService>();
+        provider.GetRequiredService<IFileOperationQueue>().OpenDialogs = () => Windows.ActiveWindow is { IsVisible: true } window ? window.Dialogs : null;
         Windows.Changed += (_, _) => { if (Windows.Windows.Count == 0) _settingsWindow?.Close(); };
         _settings = new SettingsViewModel(provider.GetRequiredService<ExplorerLocations>(), provider.GetRequiredService<SettingsService>(), Themes);
 
@@ -125,6 +126,7 @@ public partial class App : Application
         if (TrashService.CreateDefault() is { } trash) services.AddSingleton(trash);
         services.AddSingleton<IFileSystemService, FileSystemService>();
         services.AddSingleton<SettingsService>();
+        services.AddSingleton<IFileOperationQueue, FileOperationQueue>();
         services.AddSingleton<WindowRegistryService>();
         services.AddSingleton<ExplorerLocations>(provider =>
         {
