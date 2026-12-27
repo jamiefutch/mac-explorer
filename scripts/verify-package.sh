@@ -31,7 +31,8 @@ grep -Fq "Applications/MacExplorer.app/Contents/MacOS/MacExplorer" <<< "$CONTENT
   fail "The PKG does not contain the application."
 hdiutil verify -quiet "$PACKAGE.dmg"
 
-TEST_HOME="$(mktemp -d "${TMPDIR:-/tmp}/macexplorer-verify.XXXXXX")"
+TEMPORARY="${TMPDIR:-/tmp}"
+TEST_HOME="$(mktemp -d "${TEMPORARY%/}/macexplorer-verify.XXXXXX")"
 APP_PID=""
 cleanup() {
   if [ -n "$APP_PID" ]; then
@@ -56,11 +57,19 @@ for _ in {1..10}; do
   fi
 done
 opened() { grep -Fc "Opened $TEST_HOME/$1 folder" "$TEST_HOME/output.log" || true; }
+wait_until_opened() {
+  for _ in {1..60}; do
+    [ "$(opened "$1")" = 0 ] || break
+    sleep 1
+  done
+  sleep 2
+}
+wait_until_opened first
 [ "$(opened first)" = 1 ] || { cat "$TEST_HOME/output.log" >&2; fail "The folder on the command line was opened $(opened first) times."; }
 # Elsewhere macOS could start a second copy, which would use the real settings.
 if [ "${CI:-}" = true ]; then
   open -a "$BUNDLE" "$TEST_HOME/second folder"
-  sleep 5
+  wait_until_opened second
   [ "$(opened second)" = 1 ] || { cat "$TEST_HOME/output.log" >&2; fail "The folder from macOS was opened $(opened second) times."; }
 fi
 echo "Verified Mac Explorer $EXPECTED for $RID."
