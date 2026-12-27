@@ -503,6 +503,7 @@ public partial class MainWindow : Window
         if (action == ExplorerAction.FocusSearch) { FocusSearchBox(); return; }
         if (action == ExplorerAction.TogglePreview) { vm.TogglePreviewCommand.Execute(null); return; }
         if (action == ExplorerAction.QuickJump) { await vm.QuickJumpCommand.ExecuteAsync(null); return; }
+        if (action == ExplorerAction.QuickLook) { if ((FocusedPane ?? ActivePane)?.QuickLook is { } quickLook) await quickLook.ToggleAsync(); return; }
         if (action == ExplorerAction.FilterFolder) { (FocusedPane ?? ActivePane)?.ShowFilter(); return; }
         if (action == ExplorerAction.ToggleHiddenFiles) { vm.ToggleShowDotFilesCommand.Execute(null); return; }
         if (action == ExplorerAction.ToggleStatusMessages) { vm.ToggleShowStatusMessagesCommand.Execute(null); return; }
@@ -668,6 +669,7 @@ public partial class MainWindow : Window
 
         var file = new NativeMenu();
         file.Items.Add(ActionMenu("Open", ExplorerAction.Open));
+        if (ExplorerShortcuts.IsMacOS) file.Items.Add(ActionMenu("Quick Look", ExplorerAction.QuickLook));
         file.Items.Add(ActionMenu("New tab", ExplorerAction.NewTab));
         file.Items.Add(ActionMenu("New window", ExplorerAction.NewWindow));
         file.Items.Add(ActionMenu("Close tab", ExplorerAction.CloseTab));
@@ -1222,6 +1224,7 @@ public partial class MainWindow : Window
     {
         if (ViewModel is not { } vm) return false;
         if (action == ExplorerAction.NewWindow) return vm.CanCreateNewWindow;
+        if (action == ExplorerAction.QuickLook) return App.QuickLook is not null && vm.ActiveBrowser.SelectedItems.Count > 0;
         if (action == ExplorerAction.MinimizeWindow) return WindowState is not (WindowState.Minimized or WindowState.FullScreen);
         if (action == ExplorerAction.FillWindow) return !IsEditing && CanArrangeCurrentWindow();
         if (action == ExplorerAction.ToggleFullScreen) return true;

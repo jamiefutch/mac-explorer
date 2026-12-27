@@ -15,6 +15,8 @@ namespace MacExplorer;
 public partial class App : Application
 {
     public static ThemeService? Themes { get; internal set; }
+    /// <summary>Null where the system has no Quick Look.</summary>
+    public static IQuickLook? QuickLook { get; internal set; }
     public static WindowRegistryService? Windows { get; private set; }
     private SettingsViewModel? _settings;
     private SettingsWindow? _settingsWindow;
@@ -52,6 +54,7 @@ public partial class App : Application
         var provider = services.BuildServiceProvider();
 
         Themes = new ThemeService(this, provider.GetRequiredService<ExplorerLocations>(), provider.GetRequiredService<SettingsService>());
+        if (OperatingSystem.IsMacOS()) QuickLook = new MacQuickLook();
         Windows = provider.GetRequiredService<WindowRegistryService>();
         provider.GetRequiredService<IFileOperationQueue>().OpenDialogs = () => Windows.ActiveWindow is { IsVisible: true } window ? window.Dialogs : null;
         Windows.Changed += (_, _) => { if (Windows.Windows.Count == 0) _settingsWindow?.Close(); };

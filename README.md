@@ -27,7 +27,7 @@ File operations target the focused folder pane rather than text editors. Address
 | Jump to item (type-ahead) | Type the start of its name | Type the start of its name |
 | Navigate items | `Up` / `Down` (or `Left` / `Right` in Icons) | `Up` / `Down` (or `Left` / `Right` in Icons) |
 | Range selection | `Shift + Up/Down` (`Shift + Left/Right`) | `Shift + Up/Down` (`Shift + Left/Right`) |
-| Toggle item selection | `Space` (not while typing a name) | `Space` (not while typing a name) |
+| Quick Look (macOS) or toggle item selection | `Space` opens and closes Quick Look; `⌘`-click toggles an item | `Space` toggles the item |
 | First / last item | `Home` / `End` | `Home` / `End` |
 | Filter the current folder | `⌘F` | `Ctrl+F` |
 | Go to a recent or Quick Access folder | `⌘P` | `Ctrl+P` |
@@ -78,7 +78,7 @@ This list describes the source code on this branch. The [release notes](https://
 - **Folder Navigation & History**: Folder navigation with history committed after successful loading, refresh selection retention by path, and busy-state command availability. Directory enumeration accepts cancellation tokens.
 - **Keyboard Navigation & Type-to-Select**:
   - **Type-ahead / Jump-to-letter**: Typing the start of a name selects and scrolls to it. Letters typed within a second of each other form a prefix, and any character works, including accented and non-Latin letters. Repeating one letter steps through the names that start with it.
-  - **Full Keyboard Navigation**: Arrow keys (`Up`/`Down` across all presentations, `Left`/`Right` in Icons view), `Home`/`End` to jump to the first/last item, and `Space` to toggle item selection.
+  - **Full Keyboard Navigation**: Arrow keys (`Up`/`Down` across all presentations, `Left`/`Right` in Icons view), `Home`/`End` to jump to the first/last item, and `Space` for Quick Look (on other systems, to toggle the item)em selection.
   - **Windows Explorer-Style Multi-Selection**: `Shift + Arrow Up/Down` (and `Shift + Left/Right` in Icons view) smoothly expands and contracts range selection anchored to the initial item. `Ctrl/Cmd + Click` and `Cmd/Ctrl + A` provide standard multi-selection.
 - **Hidden Files & Status Message Toggles**:
   - **Show/Hide Hidden (Dot) Files**: Toggle hidden files and folders (`.`-prefixed and hidden-attribute entries) via toolbar button or keyboard shortcut (`⌘⇧.` on macOS / `Ctrl+H` on Windows).
@@ -93,7 +93,8 @@ This list describes the source code on this branch. The [release notes](https://
   - Details shows a **Location** column with the results: the folder of each item, relative to the searched folder. List and Icons show the full path in the tooltip. **Show in Enclosing Folder** in the context menu opens the folder and selects the item.
   - **Save** keeps a search in Quick Access. Right-click it there to remove it.
 - **Folder Filter**: `⌘F` narrows the current folder as you type, without searching subfolders. On macOS, `tag:red` filters by Finder tag.
-- **Preview Pane**: Shows text files (the first 256 KB), common image formats, and basic details of the selected item.
+- **Quick Look**: On macOS, `Space` opens the system preview for the selected items. With one item selected, the arrow keys move through the folder and the preview follows; with several, they step through the selection. `Space` or `Escape` closes it.
+- **Preview Pane**: Shows text files (the first 256 KB), common image formats, and basic details of the selected item. On macOS it also shows a still image of PDF, HEIC, TIFF, video, audio and other types that the system can draw. Files that are only in the cloud are not downloaded for a preview.
 - **Git Status**: Inside a repository, the pane shows the branch and marks items as modified (M), added (A), untracked (U), ignored (I) or conflicted (C). Requires Git; turn it off under **View → Git Status**.
 - **Folder Sizes & Disk Usage**: **View → Folder Sizes** measures folders in the background for the Size column. **Disk Usage…** ranks the items inside a folder. Symbolic links are not followed.
 - **Finder Tags (macOS)**: Tags appear beside item names and can be changed from the context menu.
