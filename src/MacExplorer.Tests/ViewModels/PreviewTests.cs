@@ -54,6 +54,36 @@ public class PreviewTests
     }
 
     [AvaloniaFact]
+    public async Task MacDrawsTypesThatTheAppCannotRead()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        using var temp = new TemporaryDirectory();
+        var pdf = Write(temp, "a.pdf", Encoding.ASCII.GetBytes("""
+            %PDF-1.1
+            1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj
+            2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 200 100]>> endobj
+            3 0 obj <</Type/Page/Parent 2 0 R/Contents 4 0 R>> endobj
+            4 0 obj <</Length 23>> stream
+            1 0 0 rg 20 20 90 60 re f
+            endstream endobj
+            trailer <</Root 1 0 R>>
+            """));
+        var preview = await FilePreviewLoader.LoadAsync(pdf, TestContext.Current.CancellationToken);
+        Assert.Null(preview.Text);
+        Assert.NotNull(preview.Image);
+        var thumbnail = await MacThumbnail.CreateAsync(pdf, 400, TestContext.Current.CancellationToken);
+        using (var image = SKBitmap.Decode(thumbnail)) Assert.Equal(2.0, (double)image.Width / image.Height, 0.1);
+        File.Delete(thumbnail!);
+    }
+
+    [AvaloniaFact]
+    public async Task AFileThatIsOnlyInTheCloudIsNotRead()
+    {
+        var preview = await FilePreviewLoader.LoadAsync("/missing/file.txt", _ => true, TestContext.Current.CancellationToken);
+        Assert.Contains("Not downloaded", preview.Note);
+    }
+
+    [AvaloniaFact]
     public async Task ANewerSelectionWinsAndClearingRemovesThePreview()
     {
         using var temp = new TemporaryDirectory();

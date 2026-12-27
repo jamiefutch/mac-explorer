@@ -18,12 +18,16 @@ public static class FilePreviewLoader
     private const int MaxImageWidth = 1200;
     private const long MaxImagePixels = 200_000_000;
 
-    public static Task<FilePreview> LoadAsync(string path, CancellationToken cancellationToken) => Task.Run(() =>
+    public static Task<FilePreview> LoadAsync(string path, CancellationToken cancellationToken) => LoadAsync(path, ItemProperties.IsOnlyInCloud, cancellationToken);
+
+    internal static Task<FilePreview> LoadAsync(string path, Func<string, bool> isOnlyInCloud, CancellationToken cancellationToken) => Task.Run(async () =>
     {
+        if (isOnlyInCloud(path)) return new FilePreview(Note: "Not downloaded from the cloud. Open the file to download it.");
         var info = new FileInfo(path);
         // Pipes and devices also report no length; opening one could block forever.
         if (info.Length == 0) return new FilePreview(Note: "Empty file");
-        return LoadImage(path, cancellationToken) ?? LoadText(path, info.Length, cancellationToken);
+        return LoadImage(path, cancellationToken) ?? LoadText(path, info.Length, cancellationToken)
+            ?? await LoadThumbnailAsync(path, cancellationToken) ?? new FilePreview(Note: "No preview available");
     }, cancellationToken);
 
     private static FilePreview? LoadImage(string path, CancellationToken cancellationToken)
@@ -43,7 +47,15 @@ public static class FilePreviewLoader
         return new FilePreview(Image: width > MaxImageWidth ? Bitmap.DecodeToWidth(stream, MaxImageWidth) : new Bitmap(stream), Note: note);
     }
 
-    private static FilePreview LoadText(string path, long length, CancellationToken cancellationToken)
+    /// <summary>macOS knows how to draw many more types, such as PDF, HEIC and video.</summary>
+    private static async Task<FilePreview?> LoadThumbnailAsync(string path, CancellationToken cancellationToken)
+    {
+        if (await MacThumbnail.CreateAsync(path, MaxImageWidth, cancellationToken) is not { } thumbnail) return null;
+        try { return new FilePreview(Image: new Bitmap(thumbnail)); }
+        finally { File.Delete(thumbnail); }
+    }
+
+    private static FilePreview? LoadText(string path, long length, CancellationToken cancellationToken)
     {
         var buffer = new byte[(int)Math.Min(length, MaxTextBytes)];
         int read;
@@ -51,7 +63,7 @@ public static class FilePreviewLoader
             read = stream.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
         cancellationToken.ThrowIfCancellationRequested();
         var hasByteOrderMark = read >= 2 && (buffer[0], buffer[1]) is (0xFF, 0xFE) or (0xFE, 0xFF);
-        if (!hasByteOrderMark && buffer.AsSpan(0, read).Contains((byte)0)) return new FilePreview(Note: "No preview available");
+        if (!hasByteOrderMark && buffer.AsSpan(0, read).Contains((byte)0) || buffer.AsSpan(0, read).StartsWith("%PDF-"u8)) return null;
         using var reader = new StreamReader(new MemoryStream(buffer, 0, read), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
         return new FilePreview(reader.ReadToEnd(), Note: length > read ? $"Showing the first {read / 1024} KB" : null);
     }

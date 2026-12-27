@@ -107,6 +107,8 @@ public partial class FolderPaneView : UserControl
     public event EventHandler? ArchiveExtractRequested;
     public event EventHandler? ArchiveCreateRequested;
 
+    internal PaneQuickLook QuickLook { get; }
+
     private readonly DataGrid _details;
     private readonly ListBox _list;
     private readonly ListBox _icons;
@@ -141,6 +143,9 @@ public partial class FolderPaneView : UserControl
     {
         AvaloniaXamlLoader.Load(this);
         FindStorageItem = FindStorageItemAsync;
+        QuickLook = new PaneQuickLook(() => _browser?.SelectedItems.Select(item => item.Path).ToArray() ?? [],
+            key => MoveSelection(Enum.Parse<Key>(key.ToString())),
+            message => { if (_browser is not null) _browser.StatusMessage = message; });
         _details = this.FindControl<DataGrid>("Details")!;
         _list = this.FindControl<ListBox>("List")!;
         _icons = this.FindControl<ListBox>("Icons")!;
@@ -194,6 +199,7 @@ public partial class FolderPaneView : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         SetDropTarget(null);
+        QuickLook.Detach();
         CloseRename();
         if (e.RootVisual.FindAncestorOfType<Window>(true) is { } window) window.Activated -= OnWindowActivated;
         AttachBrowser(null);
@@ -465,6 +471,7 @@ public partial class FolderPaneView : UserControl
 
     private void BrowserSelectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        QuickLook.OnSelectionChanged();
         // A VM Select All may emit one notification per item. Coalesce the burst
         // instead of repeatedly restoring an ever-growing visual selection.
         if (_syncing || _selectionSyncQueued) return;
@@ -555,7 +562,7 @@ public partial class FolderPaneView : UserControl
         ScrollItemIntoView(items[toIndex]);
     }
 
-    private void OnPaneKeyDown(object? sender, KeyEventArgs e)
+    private async void OnPaneKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Handled) return;
         _renameDelay.Stop();
@@ -616,38 +623,8 @@ public partial class FolderPaneView : UserControl
             return;
         }
 
-        // Plain Up/Down arrow navigation (Requirement 6)
-        if (e.KeyModifiers == KeyModifiers.None && (e.Key == Key.Up || e.Key == Key.Down))
+        if (e.KeyModifiers == KeyModifiers.None && MoveSelection(e.Key))
         {
-            var cur = VisibleSelection.Cast<FileSystemObject>().FirstOrDefault();
-            int curIndex = cur is not null ? items.IndexOf(cur) : -1;
-            int nextIndex;
-            if (curIndex < 0)
-            {
-                nextIndex = e.Key == Key.Down ? 0 : items.Count - 1;
-            }
-            else
-            {
-                nextIndex = e.Key == Key.Down ? Math.Min(items.Count - 1, curIndex + 1) : Math.Max(0, curIndex - 1);
-            }
-            _anchorIndex = nextIndex;
-            _targetIndex = nextIndex;
-            SelectSingle(items[nextIndex]);
-            e.Handled = true;
-            return;
-        }
-
-        // Plain Left/Right arrow navigation in Icon view
-        if (ViewModeIndex == 2 && e.KeyModifiers == KeyModifiers.None && (e.Key == Key.Left || e.Key == Key.Right))
-        {
-            var cur = VisibleSelection.Cast<FileSystemObject>().FirstOrDefault();
-            int curIndex = cur is not null ? items.IndexOf(cur) : -1;
-            int nextIndex = curIndex < 0
-                ? (e.Key == Key.Right ? 0 : items.Count - 1)
-                : (e.Key == Key.Right ? Math.Min(items.Count - 1, curIndex + 1) : Math.Max(0, curIndex - 1));
-            _anchorIndex = nextIndex;
-            _targetIndex = nextIndex;
-            SelectSingle(items[nextIndex]);
             e.Handled = true;
             return;
         }
@@ -663,8 +640,14 @@ public partial class FolderPaneView : UserControl
             return;
         }
 
-        // Space key: toggle selection of current item
         if (e.Key == Key.Escape) _typeAhead.Clear();
+        if (App.QuickLook is not null && e.KeyModifiers == KeyModifiers.None && e.Key == Key.Space && !_typeAhead.IsActive)
+        {
+            if (focused is Button || !VisibleView.IsKeyboardFocusWithin) return;
+            e.Handled = true;
+            await QuickLook.ToggleAsync();
+            return;
+        }
         if (e.KeyModifiers == KeyModifiers.None && e.Key == Key.Space && !_typeAhead.IsActive)
         {
             if (_targetIndex >= 0 && _targetIndex < items.Count)
@@ -689,6 +672,24 @@ public partial class FolderPaneView : UserControl
                 return;
             }
         }
+    }
+
+    private bool MoveSelection(Key key)
+    {
+        var step = key switch
+        {
+            Key.Up => -1, Key.Down => 1,
+            Key.Left when ViewModeIndex == 2 => -1, Key.Right when ViewModeIndex == 2 => 1, _ => 0
+        };
+        var items = GetDisplayItems();
+        if (step == 0 || items.Count == 0) return false;
+        var current = VisibleSelection.Cast<FileSystemObject>().FirstOrDefault();
+        var index = current is null ? -1 : items.IndexOf(current);
+        var next = index < 0 ? (step > 0 ? 0 : items.Count - 1) : Math.Clamp(index + step, 0, items.Count - 1);
+        _anchorIndex = next;
+        _targetIndex = next;
+        SelectSingle(items[next]);
+        return true;
     }
 
     private void OnTypeAhead(object? sender, TextInputEventArgs e)
@@ -1095,6 +1096,7 @@ public partial class FolderPaneView : UserControl
                 OpenRequested?.Invoke(this, new FileOpenRequestedEventArgs(browser.SelectedItems[0]));
         }));
         AddWhen(Requested("Open in New Tab", ExplorerAction.OpenInNewTab, "IconNewTab"), () => browser.SelectedFile is { OpensAsFolder: true });
+        if (ExplorerShortcuts.IsMacOS) AddForSelection(Requested("Quick Look", ExplorerAction.QuickLook, "IconFile"));
         AddWhen(ActionItem(browser, "Show Package Contents", null, "IconFolder", "HasSingleSelection", async () =>
         {
             if (browser.SelectedFile is { IsPackage: true } package) await browser.NavigateToAsync(package.Path);
