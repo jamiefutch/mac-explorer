@@ -25,30 +25,16 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     private readonly IUndoRedoService _undoRedoService;
     private readonly NavigationHistoryService _history = new();
     private IExplorerDialogService? _dialogs;
-    private CancellationTokenSource? _searchCts;
-    private long _searchGeneration;
-    private long? _deferredSearchGeneration;
-    private long _clipboardGeneration;
-    private FileSystemWatcher? _watcher;
+    private readonly FolderWatcher _watcher;
     private bool _listingIsStale;
-    private System.Threading.Timer? _watchDebounce;
-    private readonly object _watchGate = new();
-    private readonly Queue<(string Mount, string? Message)> _removedVolumes = new();
-    private readonly HashSet<string> _releasedVolumes = new(PathSafety.Comparer);
-    private string? _watchedPath;
     private bool _liveRefreshEnabled;
     private bool _disposed;
     private const int FileBatchSize = 500;
-    private const int MaxWatchDelay = 2000;
-    private bool _suppressQuery;
     private bool _suppressSelection;
-    private bool _hasClipboard;
     private bool _refreshPending;
     private bool _isRefreshing;
     private CancellationTokenSource? _backgroundRefresh;
     private Task _backgroundRefreshFinished = Task.CompletedTask;
-    private long _lastRefreshDuration;
-    private long? _watchPendingSince;
     private List<FileSystemObject> _listing = new();
     private string[]? _preferredSelection;
 
@@ -142,6 +128,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         ISearchService searchService, IUndoRedoService undoRedoService, ItemAnnotationService? annotations = null, TrashService? trash = null,
         IFileOperationQueue? queue = null)
     {
+        _watcher = new FolderWatcher(OnFolderChanged);
         _queue = queue ?? new FileOperationQueue();
         _queue.Changed += OnQueueChanged;
         _queue.FoldersChanged += OnFoldersChanged;
@@ -165,7 +152,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     {
         _disposed = true;
         _annotationCts?.Cancel();
-        StopWatcher();
+        _watcher.Dispose();
         StopSearch();
         _queue.Changed -= OnQueueChanged;
         _queue.FoldersChanged -= OnFoldersChanged;
@@ -236,21 +223,6 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         ClearStatusCommand.NotifyCanExecuteChanged();
         ClearMessagesCommand.NotifyCanExecuteChanged();
     }
-    private void OnOperationHistoryChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        OnPropertyChanged(nameof(VisibleOperations));
-        OnPropertyChanged(nameof(HasVisibleOperations));
-        OnPropertyChanged(nameof(HasOperationHistory));
-        OnPropertyChanged(nameof(HasCompletedOperations));
-        ClearCompletedOperationsCommand.NotifyCanExecuteChanged();
-        ClearMessagesCommand.NotifyCanExecuteChanged();
-    }
-    partial void OnSearchQueryChanged(string value)
-    {
-        if (_suppressQuery) return;
-        _ = StartSearchAsync(value, true);
-    }
-
     public void SetSelectedItems(IEnumerable<FileSystemObject> items)
     {
         var snapshot = items.Distinct().ToArray();
@@ -298,57 +270,6 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         ClearCompletedOperationsCommand.NotifyCanExecuteChanged();
         ClearStatusCommand.NotifyCanExecuteChanged();
         ClearMessagesCommand.NotifyCanExecuteChanged();
-    }
-
-    [RelayCommand]
-    public void DismissOperation(FileOperationActivityViewModel? activity)
-    {
-        if (activity is null || activity.IsActive) return;
-        OperationHistory.Remove(activity);
-        if (OperationHistory.Count == 0 || !OperationHistory.Any(op => op.IsActive))
-        {
-            StatusMessage = string.Empty;
-        }
-        OnPropertyChanged(nameof(VisibleOperations));
-        OnPropertyChanged(nameof(HasVisibleOperations));
-        OnPropertyChanged(nameof(HasOperationHistory));
-        OnPropertyChanged(nameof(HasCompletedOperations));
-        ClearCompletedOperationsCommand.NotifyCanExecuteChanged();
-        NotifyAvailability();
-    }
-
-    [RelayCommand(CanExecute = nameof(HasCompletedOperations))]
-    public void ClearCompletedOperations()
-    {
-        var completed = OperationHistory.Where(op => !op.IsActive).ToList();
-        foreach (var op in completed)
-        {
-            OperationHistory.Remove(op);
-        }
-        if (OperationHistory.Count == 0 || !OperationHistory.Any(op => op.IsActive))
-        {
-            StatusMessage = string.Empty;
-        }
-        OnPropertyChanged(nameof(VisibleOperations));
-        OnPropertyChanged(nameof(HasVisibleOperations));
-        OnPropertyChanged(nameof(HasOperationHistory));
-        OnPropertyChanged(nameof(HasCompletedOperations));
-        ClearCompletedOperationsCommand.NotifyCanExecuteChanged();
-        NotifyAvailability();
-    }
-
-    [RelayCommand(CanExecute = nameof(HasStatusMessage))]
-    public void ClearStatus()
-    {
-        StatusMessage = string.Empty;
-    }
-
-    /// <summary>Dismisses the status text and all completed operation cards; active operations keep running.</summary>
-    [RelayCommand(CanExecute = nameof(HasDismissibleMessages))]
-    public void ClearMessages()
-    {
-        ClearCompletedOperations();
-        StatusMessage = string.Empty;
     }
 
     [RelayCommand(CanExecute = nameof(CanNavigate))]
@@ -509,133 +430,9 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         return false;
     }
 
-    /// <summary>Leaves an ejected volume, now or as soon as the pane finishes its current work.</summary>
-    internal Task LeaveRemovedVolumeAsync(string mountPath, string? message = null)
-    {
-        _removedVolumes.Enqueue((PathSafety.FullPath(mountPath), message));
-        return LeaveRemovedVolumesAsync();
-    }
-
-    private async Task LeaveRemovedVolumesAsync()
-    {
-        while (!_disposed && !IsWorking && _removedVolumes.TryDequeue(out var removed))
-        {
-            var (mount, message) = removed;
-            if (!IsOnVolume(mount)) continue;
-            _refreshPending = false;
-            StopSearch();
-            _searchService.ClearCache(CurrentPath);
-            SetQuerySilently(string.Empty);
-            IsWorking = true;
-            // Start above the mount: an empty mount directory can linger and would list successfully.
-            try { await OpenNearestParentAsync(mount, CancellationToken.None); }
-            finally { IsWorking = false; }
-            if (_refreshPending) await RefreshCoreAsync(CancellationToken.None);
-            var name = Path.GetFileName(mount) is { Length: > 0 } segment ? segment : mount;
-            StatusMessage = message ?? $"The drive \"{name}\" is no longer available."
-                + (string.IsNullOrWhiteSpace(CurrentPath) ? " No accessible parent folder." : " Opened the nearest accessible parent.");
-            await ResumeDeferredSearchAsync();
-        }
-    }
-
-    private bool IsOnVolume(string root) => !string.IsNullOrWhiteSpace(CurrentPath)
-        && (PathSafety.Comparer.Equals(CurrentPath, root) || IsLexicalDescendant(CurrentPath, root));
-
-    /// <summary>Whether a file operation reads or writes below <paramref name="root"/>, or replaces one of its parents.</summary>
-    internal bool IsOperatingOn(string root) => _queue.IsOperatingOn(root);
-
-    internal static bool Overlaps(IEnumerable<string> paths, string root) => paths.Any(path =>
-        PathSafety.Comparer.Equals(PathSafety.FullPath(path), root) || IsLexicalDescendant(path, root) || IsLexicalDescendant(root, path));
-
-    /// <summary>Stops this pane's own reads of a volume that is about to be ejected, until <see cref="ResumeWatching"/>.</summary>
-    internal void ReleaseVolume(string root)
-    {
-        _releasedVolumes.Add(root);
-        if (IsSearching && Overlaps([CurrentPath], root)) ClearSearch();
-        if (IsShowingReleasedVolume) _annotationCts?.Cancel();
-        UpdateWatcher();
-    }
-
-    internal bool IsWatching => _watcher is not null;
-    internal void ResumeWatching(string root)
-    {
-        var wasPaused = IsShowingReleasedVolume;
-        if (!_releasedVolumes.Remove(root)) return;
-        UpdateWatcher();
-        if (wasPaused && Directory.Exists(CurrentPath)) _ = AnnotateAsync();
-    }
-
-    private Task ResumeDeferredSearchAsync()
-    {
-        var generation = _deferredSearchGeneration;
-        _deferredSearchGeneration = null;
-        // Query edits replace this request; cancellation invalidates it. Never
-        // resurrect a query captured before an asynchronous directory load.
-        return generation == _searchGeneration && !string.IsNullOrWhiteSpace(SearchQuery)
-            ? StartSearchAsync(SearchQuery, false) : Task.CompletedTask;
-    }
-
-    public async Task RefreshIfAffectedAsync(IReadOnlyCollection<string> dirs)
-    {
-        var affected = dirs.ToArray();
-        if (string.IsNullOrWhiteSpace(CurrentPath)) return;
-        // A mutation in an ancestor may have removed/renamed our current folder.
-        // Search results can also include descendants of the current folder.
-        if (affected.Any(x => PathSafety.Comparer.Equals(PathSafety.FullPath(x), CurrentPath)
-            || IsLexicalDescendant(CurrentPath, PathSafety.FullPath(x))
-            || (!string.IsNullOrWhiteSpace(SearchQuery) && IsLexicalDescendant(x, CurrentPath)))
-            || (IsTrash && affected.Any(_trash!.IsInTrash)))
-        {
-            if (IsWorking)
-            {
-                _refreshPending = true;
-                if (_isRefreshing) await _backgroundRefreshFinished;
-                return;
-            }
-            await RefreshInBackgroundAsync();
-        }
-    }
-
-    /// <summary>The pane stays usable meanwhile, and opening another folder ends it.</summary>
-    private async Task RefreshInBackgroundAsync()
-    {
-        using var cancellation = new CancellationTokenSource();
-        var finished = new TaskCompletionSource();
-        var started = Environment.TickCount64;
-        (_backgroundRefresh, _backgroundRefreshFinished, _isRefreshing) = (cancellation, finished.Task, true);
-        try { await RefreshCoreAsync(cancellation.Token); }
-        finally
-        {
-            _lastRefreshDuration = Environment.TickCount64 - started;
-            (_backgroundRefresh, _isRefreshing) = (null, false);
-            NotifyAvailability();
-            finished.SetResult();
-        }
-    }
-
-    private Task StopBackgroundRefreshAsync()
-    {
-        _backgroundRefresh?.Cancel();
-        return _backgroundRefreshFinished;
-    }
-
     private static bool IsLexicalDescendant(string path, string parent) => PathSafety.FullPath(path).StartsWith(
         Path.EndsInDirectorySeparator(parent) ? parent : parent + Path.DirectorySeparatorChar,
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
-
-    private void OnUndoRedoOperationApplied(object? sender, FileOperationCompletedEventArgs args)
-    {
-        if (args.AffectedDirectories.Count == 0)
-        {
-            NotifyAvailability();
-            return;
-        }
-
-        if (Avalonia.Application.Current == null || Dispatcher.UIThread.CheckAccess())
-            RunInBackground(() => RefreshIfAffectedAsync(args.AffectedDirectories), "Undo/redo refresh");
-        else
-            Dispatcher.UIThread.Post(() => RunInBackground(() => RefreshIfAffectedAsync(args.AffectedDirectories), "Undo/redo refresh"));
-    }
 
     /// <summary>Set by the pane that shows this folder. Returns false when it cannot edit the name in place.</summary>
     public Func<FileSystemObject, bool>? InlineRename { get; set; }
@@ -663,195 +460,6 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         try { await RenameItemAsync(source, name); StatusMessage = $"Renamed to {name}"; }
         catch (Exception ex) { StatusMessage = $"Rename failed: {ex.Message}"; }
     }
-    [RelayCommand(CanExecute = nameof(CanOperateOnSelection))]
-    private async Task CopyAsync()
-    {
-        var paths = SelectedItems.Select(x => x.Path).ToArray();
-        try { await _clipboardService.CopyAsync(paths); StatusMessage = $"Copied {paths.Length} items"; }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Copy failed: {ex.Message}";
-            await NotifyOperationFailureAsync("Copy failed", StatusMessage);
-        }
-    }
-    [RelayCommand(CanExecute = nameof(CanOperateOnSelection))]
-    private async Task CutAsync()
-    {
-        var paths = SelectedItems.Select(x => x.Path).ToArray();
-        try { await _clipboardService.CutAsync(paths); StatusMessage = $"Cut {paths.Length} items"; }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Cut failed: {ex.Message}";
-            await NotifyOperationFailureAsync("Cut failed", StatusMessage);
-        }
-    }
-    private void OnClipboardChanged(object? sender, EventArgs args)
-    {
-        if (Avalonia.Application.Current == null || Dispatcher.UIThread.CheckAccess()) RunInBackground(UpdateClipboardAsync, "Clipboard refresh");
-        else Dispatcher.UIThread.Post(() => RunInBackground(UpdateClipboardAsync, "Clipboard refresh"));
-    }
-    private async Task UpdateClipboardAsync()
-    {
-        var generation = ++_clipboardGeneration;
-        try
-        {
-            var paths = (await _clipboardService.GetClipboardPathsAsync()).ToArray();
-            var cut = _clipboardService.GetClipboardOperation() == ClipboardOperation.Cut;
-            if (generation != _clipboardGeneration) return;
-            _hasClipboard = paths.Length > 0;
-            var selected = new HashSet<string>(paths, PathSafety.Comparer);
-            foreach (var item in Files.Concat(_listing).Distinct()) item.IsCut = cut && selected.Contains(item.Path);
-            NotifyAvailability();
-        }
-        catch (Exception ex)
-        {
-            Serilog.Log.Warning(ex, "Clipboard unavailable");
-            _hasClipboard = false;
-            NotifyAvailability();
-            StatusMessage = $"Clipboard unavailable: {ex.Message}";
-        }
-    }
-
-    public Task RefreshClipboardAvailabilityAsync() => UpdateClipboardAsync();
-
-    [RelayCommand]
-    private Task SearchAsync() => StartSearchAsync(SearchQuery, false);
-    [RelayCommand(CanExecute = nameof(CanCancelSearch))]
-    private void CancelSearch()
-    {
-        if (!IsSearching || !HasPartialResults) { ClearSearch(); return; }
-        StopSearch();
-        _searchService.ClearCache(CurrentPath);
-        _ = AnnotateAsync();
-        RunInBackground(UpdateClipboardAsync, "Clipboard refresh");
-        StatusMessage = $"Search stopped. {_unfiltered.Count} found so far; the results are incomplete.";
-        NotifyAvailability();
-    }
-    private void ClearSearch()
-    {
-        StopSearch();
-        _searchService.ClearCache(CurrentPath);
-        SetQuerySilently(string.Empty);
-        ShowListing();
-    }
-    private void ShowListing()
-    {
-        IsShowingSearchResults = false;
-        ReplaceFiles(_listing);
-        _ = AnnotateAsync();
-        StatusMessage = string.Empty;
-        if (_listingIsStale) RunInBackground(() => RefreshIfAffectedAsync(new[] { CurrentPath }), "Live refresh");
-    }
-    private void StopSearch()
-    {
-        ++_searchGeneration;
-        _deferredSearchGeneration = null;
-        _searchCts?.Cancel();
-        _searchCts?.Dispose();
-        _searchCts = null;
-        HasPartialResults = false;
-        IsSearching = false;
-    }
-    private void SetQuerySilently(string query)
-    {
-        _suppressQuery = true;
-        try { SearchQuery = query; }
-        finally { _suppressQuery = false; }
-        NotifyAvailability();
-    }
-    private async Task StartSearchAsync(string query, bool debounce)
-    {
-        StopSearch();
-        if (_disposed) return;
-        if (IsWorking)
-        {
-            if (!string.IsNullOrWhiteSpace(query)) _deferredSearchGeneration = _searchGeneration;
-            NotifyAvailability();
-            return;
-        }
-        if (string.IsNullOrWhiteSpace(query))
-        {
-            _searchService.ClearCache(CurrentPath);
-            ShowListing();
-            return;
-        }
-        if (string.IsNullOrWhiteSpace(CurrentPath)) return;
-        var path = CurrentPath;
-        var generation = _searchGeneration;
-        var cts = new CancellationTokenSource();
-        _searchCts = cts;
-        var token = cts.Token;
-        IsSearching = true;
-        const string searching = "Searching…";
-        var followsOperation = HasRunningOperation;
-        StatusMessage = searching;
-        bool MayReport() => !followsOperation || StatusMessage.Length == 0 || StatusMessage.StartsWith(searching, StringComparison.Ordinal);
-        var shown = new List<FileSystemObject>();
-        var finished = false;
-        void Show(IReadOnlyList<object> batch)
-        {
-            if (finished || generation != _searchGeneration || !IsSearching || !PathSafety.Comparer.Equals(path, CurrentPath) || query != SearchQuery) return;
-            var first = shown.Count == 0;
-            var items = batch.OfType<FileSystemObject>().ToList();
-            foreach (var item in items) item.Location = RelativeLocation(path, item.Path);
-            shown.AddRange(items);
-            if (first)
-            {
-                IsShowingSearchResults = true;
-                HasPartialResults = true;
-                ReplaceFiles(shown);
-            }
-            else
-            {
-                foreach (var item in items.Where(IsShown)) Files.Add(item);
-                InvalidateSummary();
-            }
-            if (MayReport()) StatusMessage = $"{searching} {shown.Count} found";
-        }
-        var progress = Avalonia.Application.Current is null ? null : new SearchBatches(batch => Dispatcher.UIThread.Post(() => Show(batch)));
-        try
-        {
-            if (debounce) await Task.Delay(300, token);
-            var results = await _searchService.SearchAsync(query, path, token, progress);
-            token.ThrowIfCancellationRequested();
-            if (generation != _searchGeneration || !PathSafety.Comparer.Equals(path, CurrentPath) || query != SearchQuery) return;
-            var items = results.OfType<FileSystemObject>().ToList();
-            if (shown.Count > 0)
-            {
-                Show(items.GetRange(shown.Count, items.Count - shown.Count));
-                RunInBackground(UpdateClipboardAsync, "Clipboard refresh");
-            }
-            else
-            {
-                foreach (var item in items) item.Location = RelativeLocation(path, item.Path);
-                IsShowingSearchResults = true;
-                await ReplaceFilesBatchedAsync(items, null, token);
-            }
-            finished = true;
-            _ = AnnotateAsync();
-            var warnings = (results as SearchResults)?.Warnings.Count ?? 0;
-            if (MayReport()) StatusMessage = $"Found {Files.Count} items" + (warnings > 0 ? $"; {warnings} folders could not be read. {(results as SearchResults)!.Warnings[0]}" : "");
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            Serilog.Log.Warning(ex, "Search failed for query {Query}", query);
-            if (generation == _searchGeneration && MayReport()) StatusMessage = $"Search failed: {ex.Message}";
-        }
-        finally
-        {
-            if (generation == _searchGeneration) { IsSearching = false; HasPartialResults = false; _searchCts = null; }
-            cts.Dispose();
-        }
-    }
-    private sealed class SearchBatches(Action<IReadOnlyList<object>> show) : IProgress<IReadOnlyList<object>>
-    {
-        public void Report(IReadOnlyList<object> value) => show(value);
-    }
-
-    private static string RelativeLocation(string root, string path) =>
-        Path.GetDirectoryName(path) is { } folder && Path.GetRelativePath(root, folder) is var relative && relative != "." ? relative : string.Empty;
-
     /// <summary>Raised when an item was selected by the program and should be scrolled into view.</summary>
     public event EventHandler<FileSystemObject>? ItemRevealed;
 
@@ -935,95 +543,5 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
             try { await action(); }
             catch (Exception ex) { Serilog.Log.Error(ex, "{Context} failed", context); }
         }
-    }
-
-    private void UpdateWatcher()
-    {
-        if (_disposed) return;
-        var path = _liveRefreshEnabled ? CurrentPath : null;
-        if (string.IsNullOrWhiteSpace(path) || _releasedVolumes.Any(IsOnVolume) || !Directory.Exists(path))
-        {
-            StopWatcher();
-            return;
-        }
-        if (_watcher is not null && _watchedPath is not null && PathSafety.Comparer.Equals(_watchedPath, path))
-            return;
-        StopWatcher();
-        try
-        {
-            var watcher = new FileSystemWatcher(path)
-            {
-                IncludeSubdirectories = false,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
-                EnableRaisingEvents = true
-            };
-            watcher.Changed += OnWatchedEntryChanged;
-            watcher.Created += OnWatchedEntryChanged;
-            watcher.Deleted += OnWatchedEntryChanged;
-            watcher.Renamed += OnWatchedEntryChanged;
-            watcher.Error += OnWatcherError;
-            _watcher = watcher;
-            _watchedPath = path;
-        }
-        catch (Exception ex)
-        {
-            Serilog.Log.Warning(ex, "Unable to watch {Path}", path);
-            StopWatcher();
-        }
-    }
-
-    private void StopWatcher()
-    {
-        lock (_watchGate)
-        {
-            _watchDebounce?.Dispose();
-            _watchDebounce = null;
-            _watchPendingSince = null;
-        }
-        if (_watcher is not null)
-        {
-            _watcher.Changed -= OnWatchedEntryChanged;
-            _watcher.Created -= OnWatchedEntryChanged;
-            _watcher.Deleted -= OnWatchedEntryChanged;
-            _watcher.Renamed -= OnWatchedEntryChanged;
-            _watcher.Error -= OnWatcherError;
-            _watcher.EnableRaisingEvents = false;
-            _watcher.Dispose();
-            _watcher = null;
-        }
-        _watchedPath = null;
-    }
-
-    private void OnWatchedEntryChanged(object sender, FileSystemEventArgs e) => ScheduleWatchRefresh();
-    private void OnWatcherError(object sender, ErrorEventArgs e) => ScheduleWatchRefresh();
-
-    private void ScheduleWatchRefresh()
-    {
-        if (_disposed) return;
-        lock (_watchGate)
-        {
-            _watchDebounce ??= new System.Threading.Timer(_ => OnWatchDebounceElapsed(), null, Timeout.Infinite, Timeout.Infinite);
-            _watchPendingSince ??= Environment.TickCount64;
-            var delay = Math.Clamp(_lastRefreshDuration * 4, 300, 5000);
-            if (Environment.TickCount64 - _watchPendingSince < Math.Max(MaxWatchDelay, delay * 2)) _watchDebounce.Change(delay, Timeout.Infinite);
-        }
-    }
-
-    private void OnWatchDebounceElapsed()
-    {
-        lock (_watchGate) _watchPendingSince = null;
-        if (_disposed || !_liveRefreshEnabled) return;
-        void Trigger()
-        {
-            if (_disposed || !_liveRefreshEnabled || string.IsNullOrWhiteSpace(CurrentPath) || _releasedVolumes.Any(IsOnVolume)) return;
-            if (!string.IsNullOrWhiteSpace(SearchQuery) && Directory.Exists(CurrentPath))
-            {
-                _listingIsStale = true;
-                return;
-            }
-            RunInBackground(() => RefreshIfAffectedAsync(new[] { CurrentPath }), "Live refresh");
-        }
-        if (Avalonia.Application.Current == null) Trigger();
-        else Dispatcher.UIThread.Post(Trigger);
     }
 }
