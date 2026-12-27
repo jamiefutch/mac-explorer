@@ -25,11 +25,11 @@ public class ExplorerDialogServiceTests
     [InlineData("folder/name")]
     [InlineData("folder\\name")]
     public void NameValidationRejectsEmptyAndPathSegments(string name) =>
-        Assert.Throws<ArgumentException>(() => ExplorerDialogService.ValidateName(name));
+        Assert.Throws<ArgumentException>(() => NameDialog.ValidateName(name));
 
     [Fact]
     public void NameValidationAcceptsSingleNameWithSpacesAndExtension() =>
-        ExplorerDialogService.ValidateName("Quarterly report.txt");
+        NameDialog.ValidateName("Quarterly report.txt");
 
     [AvaloniaFact]
     public async Task PermanentDeleteDefaultsToCancelAndEnterNeverDeletes()
