@@ -564,6 +564,45 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
         return await dialog.ShowDialog<string?>(_owner);
     }
 
+    public async Task<string?> PromptArchivePasswordAsync(string archivePath, bool wasWrong, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var dialog = Create("Archive password");
+        dialog.Width = 440;
+        var input = new TextBox { PasswordChar = '•' };
+        var message = $"Enter the password for “{Path.GetFileName(archivePath)}”.";
+        Avalonia.Automation.AutomationProperties.SetName(input, wasWrong ? $"The password was wrong. {message}" : message);
+        var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 88 };
+        var accept = new Button { Content = "Open", IsDefault = true, IsEnabled = false, MinWidth = 88 };
+        accept.Classes.Add("primary");
+        input.TextChanged += (_, _) => accept.IsEnabled = !string.IsNullOrEmpty(input.Text);
+        cancel.Click += (_, _) => dialog.Close((string?)null);
+        accept.Click += (_, _) => dialog.Close(input.Text);
+        dialog.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) { e.Handled = true; dialog.Close((string?)null); }
+        };
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(20),
+            Spacing = 12,
+            Children =
+            {
+                new TextBlock { Text = "The password was wrong. Try again.", IsVisible = wasWrong, FontWeight = Avalonia.Media.FontWeight.SemiBold },
+                new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                input,
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8,
+                    Children = { cancel, accept }
+                }
+            }
+        };
+        dialog.Opened += (_, _) => input.Focus();
+        using var registration = cancellationToken.Register(() => Dispatcher.UIThread.Post(() => dialog.Close((string?)null)));
+        return await dialog.ShowDialog<string?>(_archiveDialog ?? _owner);
+    }
+
     public async Task<ArchiveCreationOptions?> PromptArchiveCreationAsync(string initialName, bool zipOnly)
     {
         var dialog = Create("Create archive");
@@ -675,6 +714,7 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
             return grid;
         }, true);
 
+        var password = new ArchivePassword((wasWrong, token) => PromptArchivePasswordAsync(archivePath, wasWrong, token));
         var allEntries = new List<ArchiveEntry>();
         var currentFolder = string.Empty;
         var busy = false;
@@ -730,12 +770,13 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
             Exception? error = null;
             try
             {
-                var info = await archive.ListAsync(archivePath);
+                var info = await archive.ListAsync(archivePath, password: password);
                 allEntries.Clear();
                 allEntries.AddRange(info.Entries);
                 currentFolder = string.Empty;
                 RefreshVisible();
             }
+            catch (OperationCanceledException) { error = new InvalidOperationException("The archive cannot be shown without its password. Close this window and open the archive again to enter it."); }
             catch (Exception ex) { error = ex; }
             busy = false;
             RefreshVisible();
@@ -769,7 +810,7 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
             {
                 var message = string.Empty;
                 await WorkAsync("Extracting archive", async (progress, token) =>
-                    message = (await archive.ExtractAsync(archivePath, selected, destination, ResolveArchiveConflictsAsync, progress, token)).Message);
+                    message = (await archive.ExtractAsync(archivePath, selected, destination, ResolveArchiveConflictsAsync, progress, token, password)).Message);
                 status.Text = message;
             }
             catch (OperationCanceledException) { status.Text = "Extraction cancelled"; }
@@ -802,10 +843,13 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
             if (sources.Count == 0) return;
             try
             {
-                await WorkAsync("Adding to archive", (progress, token) => archive.AddAsync(archivePath, sources, progress, token));
-                allEntries = (await archive.ListAsync(archivePath)).Entries.ToList();
+                await WorkAsync("Adding to archive", (progress, token) => archive.AddAsync(archivePath, sources, progress, token, password));
+                allEntries = (await archive.ListAsync(archivePath, password: password)).Entries.ToList();
                 RefreshVisible();
-                status.Text = "Archive updated";
+                var names = sources.Select(source => Path.GetFileName(source.TrimEnd('/'))).ToArray();
+                var isExposed = allEntries.Any(entry => entry.IsEncrypted)
+                    && allEntries.Any(entry => entry is { IsEncrypted: false, IsDirectory: false, Size: > 0 } && ArchivePaths.IsSelected(entry.Path, names));
+                status.Text = isExposed ? "Archive updated. The added files are not protected by the password." : "Archive updated";
             }
             catch (OperationCanceledException) { status.Text = "Cancelled. The archive was not changed."; }
             catch (Exception ex) { ShowError(ex); }
@@ -821,8 +865,8 @@ public sealed partial class ExplorerDialogService : IExplorerDialogService
             if (!await ConfirmPermanentDeleteAsync(selected)) return;
             try
             {
-                await WorkAsync("Deleting from archive", (progress, token) => archive.DeleteAsync(archivePath, selected, progress, token));
-                allEntries = (await archive.ListAsync(archivePath)).Entries.ToList();
+                await WorkAsync("Deleting from archive", (progress, token) => archive.DeleteAsync(archivePath, selected, progress, token, password));
+                allEntries = (await archive.ListAsync(archivePath, password: password)).Entries.ToList();
                 RefreshVisible();
                 status.Text = "Archive entries deleted";
             }

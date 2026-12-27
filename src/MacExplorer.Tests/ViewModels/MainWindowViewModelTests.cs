@@ -589,7 +589,7 @@ public class MainWindowViewModelTests
         var tool = new TaskCompletionSource<ArchiveProcessResult>();
         var runner = new Mock<IArchiveProcessRunner>();
         runner.Setup(x => x.RunAsync(It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<IProgress<string>?>(),
-            It.IsAny<System.Threading.CancellationToken>())).Returns(tool.Task);
+            It.IsAny<System.Threading.CancellationToken>(), It.IsAny<string?>())).Returns(tool.Task);
         return (new DriveEjector(monitor, runner.Object), tool, runner);
     }
 

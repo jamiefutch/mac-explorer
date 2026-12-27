@@ -61,20 +61,21 @@ public sealed class ArchiveService : IArchiveService
         return null;
     }
 
-    public async Task<ArchiveInfo> ListAsync(string archivePath, CancellationToken cancellationToken = default)
+    public async Task<ArchiveInfo> ListAsync(string archivePath, CancellationToken cancellationToken = default,
+        ArchivePassword? password = null)
     {
         var fullArchive = PathSafety.FullPath(archivePath);
         RequireAvailable(fullArchive);
         RequireExistingFile(fullArchive);
-        var entries = await WithContentsAsync(fullArchive, contents => ListCoreAsync(contents, cancellationToken), null, cancellationToken);
+        var entries = await WithContentsAsync(fullArchive, contents => ListCoreAsync(contents, password, cancellationToken), null, cancellationToken);
         if (entries.Count == 0) throw new InvalidOperationException("The archive is empty or could not be parsed.");
         return new ArchiveInfo(fullArchive, entries);
     }
 
-    private async Task<IReadOnlyList<ArchiveEntry>> ListCoreAsync(string archive, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<ArchiveEntry>> ListCoreAsync(string archive, ArchivePassword? password, CancellationToken cancellationToken)
     {
         if (UsesBuiltInZip(archive)) return await Task.Run(() => ZipArchiveTool.List(archive, cancellationToken), cancellationToken);
-        var result = await _runner.RunAsync(ExecutablePath!, new[] { "l", "-slt", "--", archive }, null, cancellationToken);
+        var result = await RunAsync(["l", "-slt", "--", archive], null, password, cancellationToken);
         ThrowForFailure("Could not read archive", result);
         return ParseListing(result.StandardOutput);
     }
@@ -103,7 +104,8 @@ public sealed class ArchiveService : IArchiveService
     }
 
     public async Task<ArchiveExtraction> ExtractAsync(string archivePath, IReadOnlyList<string>? entryPaths, string destination,
-        ArchiveConflictResolver? resolveConflicts, IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default)
+        ArchiveConflictResolver? resolveConflicts, IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default,
+        ArchivePassword? password = null)
     {
         var fullArchive = PathSafety.FullPath(archivePath);
         RequireAvailable(fullArchive);
@@ -117,8 +119,9 @@ public sealed class ArchiveService : IArchiveService
         var output = progress is null ? null : new SevenZipProgress(progress, "Extracting", split);
         var extraction = await WithContentsAsync(fullArchive, async contents =>
         {
-            var entries = await ListCoreAsync(contents, cancellationToken);
+            var entries = await ListCoreAsync(contents, password, cancellationToken);
             var files = FilesToExtract(entries, entryPaths);
+            if (!UsesBuiltInZip(contents)) await VerifyPasswordAsync(contents, entries, entryPaths, password, cancellationToken);
             var existing = files.Where(file => ArchivePaths.IsTaken(Path.Combine(fullDestination, file))).ToArray();
             var action = existing.Length > 0 && resolveConflicts is not null
                 ? await resolveConflicts(existing, cancellationToken) : PasteConflictAction.Skip;
@@ -137,7 +140,7 @@ public sealed class ArchiveService : IArchiveService
             try
             {
                 result = await _runner.RunAsync(ExecutablePath!,
-                    ["x", mode, "-bsp1", $"-o{fullDestination}", "-spd", "--", contents, .. entryPaths ?? []], output, cancellationToken);
+                    ["x", mode, "-bsp1", $"-o{fullDestination}", "-spd", "--", contents, .. entryPaths ?? []], output, cancellationToken, password?.Value);
             }
             catch (OperationCanceledException)
             {
@@ -149,6 +152,35 @@ public sealed class ArchiveService : IArchiveService
             return new ArchiveExtraction(files.Count - skipped, skipped);
         }, unpacking, cancellationToken);
         return extraction;
+    }
+
+    /// <summary>Asks until the password is right.</summary>
+    private async Task<ArchiveProcessResult> RunAsync(IReadOnlyList<string> arguments, IProgress<string>? output, ArchivePassword? password,
+        CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            var result = await _runner.RunAsync(ExecutablePath!, arguments, output, cancellationToken, password?.Value);
+            var needsPassword = result.ExitCode != 0 && (password?.Value is null
+                ? result.StandardOutput.Contains("Enter password", StringComparison.Ordinal)
+                : result.StandardError.Contains("Wrong password", StringComparison.Ordinal));
+            if (!needsPassword) return result;
+            if (password is null) throw new InvalidOperationException("The archive has a password.");
+            await password.AskAsync(cancellationToken);
+        }
+    }
+
+    /// <summary>With a wrong password, 7-Zip would replace files with empty ones. So one entry is tested before anything is written.</summary>
+    private async Task VerifyPasswordAsync(string archive, IReadOnlyList<ArchiveEntry> entries, IReadOnlyList<string>? selected,
+        ArchivePassword? password, CancellationToken cancellationToken)
+    {
+        if (password is { IsVerified: true }) return;
+        var smallest = entries.Where(entry => entry is { IsEncrypted: true, IsDirectory: false, Size: > 0 } && ArchivePaths.IsSelected(entry.Path, selected))
+            .MinBy(entry => entry.Size);
+        if (smallest is null) return;
+        var result = await RunAsync(["t", "-spd", "--", archive, smallest.Path], null, password, cancellationToken);
+        ThrowForFailure("Could not extract archive", result);
+        if (password is not null) password.IsVerified = true;
     }
 
     /// <summary>7-Zip leaves the file it was writing. It is new and shorter than the entry; an older file is never touched.</summary>
@@ -170,12 +202,12 @@ public sealed class ArchiveService : IArchiveService
 
     /// <summary>Runs a change and removes what an interrupted 7-Zip may leave next to the archive.</summary>
     private async Task<ArchiveProcessResult> ChangeAsync(string archive, IReadOnlyList<string> arguments, string verb,
-        IProgress<ArchiveProgress>? progress, CancellationToken cancellationToken)
+        IProgress<ArchiveProgress>? progress, ArchivePassword? password, CancellationToken cancellationToken)
     {
         var before = Leftovers(archive).ToHashSet(StringComparer.Ordinal);
         try
         {
-            return await _runner.RunAsync(ExecutablePath!, arguments, progress is null ? null : new SevenZipProgress(progress, verb), cancellationToken);
+            return await RunAsync(arguments, progress is null ? null : new SevenZipProgress(progress, verb), password, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -205,17 +237,17 @@ public sealed class ArchiveService : IArchiveService
 
     public Task CreateAsync(string archivePath, IReadOnlyList<string> sourcePaths, ArchiveFormat format,
         IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default) =>
-        AddCoreAsync(archivePath, sourcePaths, format, progress, cancellationToken);
+        AddCoreAsync(archivePath, sourcePaths, format, progress, null, cancellationToken);
 
     public Task AddAsync(string archivePath, IReadOnlyList<string> sourcePaths,
-        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default)
+        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default, ArchivePassword? password = null)
     {
         RequireEditable(archivePath);
-        return AddCoreAsync(archivePath, sourcePaths, null, progress, cancellationToken);
+        return AddCoreAsync(archivePath, sourcePaths, null, progress, password, cancellationToken);
     }
 
     public async Task DeleteAsync(string archivePath, IReadOnlyList<string> entryPaths,
-        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default)
+        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default, ArchivePassword? password = null)
     {
         RequireAvailable(archivePath);
         RequireEditable(archivePath);
@@ -229,12 +261,12 @@ public sealed class ArchiveService : IArchiveService
         }
         var arguments = new List<string> { "d", "-y", "-bsp1", "--", fullArchive };
         arguments.AddRange(entryPaths);
-        var result = await ChangeAsync(fullArchive, arguments, "Keeping", progress, cancellationToken);
+        var result = await ChangeAsync(fullArchive, arguments, "Keeping", progress, password, cancellationToken);
         ThrowForFailure("Could not delete archive entries", result);
     }
 
     private async Task AddCoreAsync(string archivePath, IReadOnlyList<string> sourcePaths, ArchiveFormat? format,
-        IProgress<ArchiveProgress>? progress, CancellationToken cancellationToken)
+        IProgress<ArchiveProgress>? progress, ArchivePassword? password, CancellationToken cancellationToken)
     {
         if (sourcePaths.Count == 0) throw new ArgumentException("Select at least one file or folder.", nameof(sourcePaths));
         var fullArchive = PathSafety.FullPath(archivePath);
@@ -259,7 +291,7 @@ public sealed class ArchiveService : IArchiveService
         var arguments = new List<string> { "a", "-y", "-bsp1", $"-t{(target.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? "zip" : "7z")}", "--", target };
         arguments.AddRange(sources);
 
-        var result = await ChangeAsync(target, arguments, "Adding", progress, cancellationToken);
+        var result = await ChangeAsync(target, arguments, "Adding", progress, password, cancellationToken);
         ThrowForFailure(format is null ? "Could not update archive" : "Could not create archive", result);
     }
 
@@ -355,7 +387,7 @@ public sealed class ArchiveService : IArchiveService
                 {
                     case "Path": path = value; break;
                     case "Size": long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out size); break;
-                    case "Encrypted": encrypted = value == "1" || value.Equals("yes", StringComparison.OrdinalIgnoreCase); break;
+                    case "Encrypted": encrypted = value is "+" or "1" || value.Equals("yes", StringComparison.OrdinalIgnoreCase); break;
                     case "Folder": directory = value == "+" || value == "1"; break;
                     case "Attributes": attributes = value; break;
                     case "Modified":

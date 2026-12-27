@@ -16,7 +16,7 @@ public sealed class ArchiveProcessRunner : IArchiveProcessRunner
     private static readonly TimeSpan KillTimeout = TimeSpan.FromSeconds(5);
 
     public async Task<ArchiveProcessResult> RunAsync(string executable, IReadOnlyList<string> arguments,
-        IProgress<string>? output, CancellationToken cancellationToken)
+        IProgress<string>? output, CancellationToken cancellationToken, string? input = null)
     {
         var startInfo = new ProcessStartInfo
         {
@@ -24,6 +24,7 @@ public sealed class ArchiveProcessRunner : IArchiveProcessRunner
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardInput = true,
+            StandardInputEncoding = new UTF8Encoding(false),
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
@@ -33,7 +34,12 @@ public sealed class ArchiveProcessRunner : IArchiveProcessRunner
         using var process = new Process { StartInfo = startInfo };
         if (!process.Start())
             throw new InvalidOperationException($"Could not start archive tool: {executable}");
-        process.StandardInput.Close();
+        try
+        {
+            if (input is not null) process.StandardInput.Write(input + "\n");
+            process.StandardInput.Close();
+        }
+        catch (IOException) { }
 
         var stdout = new ConsoleText(output);
         var stderr = new ConsoleText(null);

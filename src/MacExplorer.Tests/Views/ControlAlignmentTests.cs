@@ -53,7 +53,7 @@ public class ControlAlignmentTests
         var file = temp.File("a.txt", "x");
         var archive = new Mock<IArchiveService>();
         archive.Setup(x => x.IsAvailable).Returns(true);
-        archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+        archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<ArchivePassword?>()))
             .ReturnsAsync(new ArchiveInfo(file, [new ArchiveEntry("inside.txt", 1, false, false, null, null)]));
         var owner = new Window();
         owner.Show();

@@ -238,8 +238,8 @@ public class CloseWarningTests
         using var setup = await Setup.CreateAsync();
         var token = new TaskCompletionSource<CancellationToken>();
         setup.Archive.Setup(x => x.ExtractAsync(It.IsAny<string>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<string>(),
-                It.IsAny<ArchiveConflictResolver?>(), It.IsAny<IProgress<ArchiveProgress>?>(), It.IsAny<CancellationToken>()))
-            .Returns((string _, IReadOnlyList<string>? _, string _, ArchiveConflictResolver? _, IProgress<ArchiveProgress>? _, CancellationToken cancellation) =>
+                It.IsAny<ArchiveConflictResolver?>(), It.IsAny<IProgress<ArchiveProgress>?>(), It.IsAny<CancellationToken>(), It.IsAny<ArchivePassword?>()))
+            .Returns((string _, IReadOnlyList<string>? _, string _, ArchiveConflictResolver? _, IProgress<ArchiveProgress>? _, CancellationToken cancellation, ArchivePassword? _) =>
             {
                 token.SetResult(cancellation);
                 return ExtractedAsync(Task.Delay(Timeout.Infinite, cancellation));
@@ -327,14 +327,14 @@ public class CloseWarningTests
             return cancellable ? release.Task.WaitAsync(cancellation) : release.Task;
         }
         setup.Archive.Setup(x => x.IsAvailable).Returns(true);
-        setup.Archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+        setup.Archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<ArchivePassword?>()))
             .ReturnsAsync(new ArchiveInfo("files.zip", [new ArchiveEntry("inside.txt", 1, false, false, null, null)]));
         setup.Archive.Setup(x => x.ExtractAsync(It.IsAny<string>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<string>(),
-                It.IsAny<ArchiveConflictResolver?>(), It.IsAny<IProgress<ArchiveProgress>?>(), It.IsAny<CancellationToken>()))
-            .Returns((string _, IReadOnlyList<string>? _, string _, ArchiveConflictResolver? _, IProgress<ArchiveProgress>? _, CancellationToken token) => ExtractedAsync(Work(token)));
+                It.IsAny<ArchiveConflictResolver?>(), It.IsAny<IProgress<ArchiveProgress>?>(), It.IsAny<CancellationToken>(), It.IsAny<ArchivePassword?>()))
+            .Returns((string _, IReadOnlyList<string>? _, string _, ArchiveConflictResolver? _, IProgress<ArchiveProgress>? _, CancellationToken token, ArchivePassword? _) => ExtractedAsync(Work(token)));
         setup.Archive.Setup(x => x.DeleteAsync(It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(),
-                It.IsAny<IProgress<ArchiveProgress>?>(), It.IsAny<CancellationToken>()))
-            .Returns((string _, IReadOnlyList<string> _, IProgress<ArchiveProgress>? _, CancellationToken token) => Work(token));
+                It.IsAny<IProgress<ArchiveProgress>?>(), It.IsAny<CancellationToken>(), It.IsAny<ArchivePassword?>()))
+            .Returns((string _, IReadOnlyList<string> _, IProgress<ArchiveProgress>? _, CancellationToken token, ArchivePassword? _) => Work(token));
         var open = setup.ViewModel.OpenItemAsync(setup.ViewModel.LeftBrowser, setup.Fixture.File("files.zip"));
         await SettleAsync();
         var archive = setup.Window.OwnedWindows.Single();
@@ -688,10 +688,10 @@ public class CloseWarningTests
         using var setup = await Setup.CreateAsync();
         var extraction = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         setup.Archive.Setup(x => x.IsAvailable).Returns(true);
-        setup.Archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+        setup.Archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<ArchivePassword?>()))
             .ReturnsAsync(new ArchiveInfo("files.zip", [new ArchiveEntry("inside.txt", 1, false, false, null, null)]));
         setup.Archive.Setup(x => x.ExtractAsync(It.IsAny<string>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<string>(),
-            It.IsAny<ArchiveConflictResolver?>(), It.IsAny<IProgress<ArchiveProgress>?>(), It.IsAny<CancellationToken>())).Returns(ExtractedAsync(extraction.Task));
+            It.IsAny<ArchiveConflictResolver?>(), It.IsAny<IProgress<ArchiveProgress>?>(), It.IsAny<CancellationToken>(), It.IsAny<ArchivePassword?>())).Returns(ExtractedAsync(extraction.Task));
         var open = setup.ViewModel.OpenItemAsync(setup.ViewModel.LeftBrowser, setup.Fixture.File("files.zip"));
         await SettleAsync();
         var archive = setup.Window.OwnedWindows.Single();
@@ -1011,10 +1011,10 @@ public class CloseWarningTests
                     break;
                 default:
                     Archive.Setup(x => x.IsAvailable).Returns(true);
-                    Archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                    Archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<ArchivePassword?>()))
                         .ReturnsAsync(new ArchiveInfo("files.zip", [new ArchiveEntry("inside.txt", 1, false, false, null, null)]));
                     Archive.Setup(x => x.ExtractAsync(It.IsAny<string>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<string>(),
-                        It.IsAny<ArchiveConflictResolver?>(), It.IsAny<IProgress<ArchiveProgress>?>(), It.IsAny<CancellationToken>())).Returns(ExtractedAsync(pending.Task));
+                        It.IsAny<ArchiveConflictResolver?>(), It.IsAny<IProgress<ArchiveProgress>?>(), It.IsAny<CancellationToken>(), It.IsAny<ArchivePassword?>())).Returns(ExtractedAsync(pending.Task));
                     browser.SetSelectedItems([Fixture.File("files.zip")]);
                     if (kind == "extract") _ = ViewModel.ExtractArchiveAsync(browser);
                     else
