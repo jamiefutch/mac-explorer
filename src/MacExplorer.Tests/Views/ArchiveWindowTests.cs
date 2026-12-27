@@ -31,7 +31,7 @@ public class ArchiveWindowTests
     {
         var archive = new Mock<IArchiveService>();
         archive.Setup(x => x.IsAvailable).Returns(true);
-        archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+        archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<ArchivePassword?>()))
             .ReturnsAsync(new ArchiveInfo(name, [new ArchiveEntry("inside.txt", 1, false, false, null, null)]));
         var owner = new Window();
         owner.Show();
@@ -65,7 +65,7 @@ public class ArchiveWindowTests
     {
         var archive = new Mock<IArchiveService>();
         archive.Setup(x => x.IsAvailable).Returns(true);
-        archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+        archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<ArchivePassword?>()))
             .ReturnsAsync(new ArchiveInfo("a.zip", Enumerable.Range(0, 10_000).Select(i => new ArchiveEntry($"file {i}.txt", 1, false, false, null, null)).ToArray()));
         var owner = new Window();
         owner.Show();
@@ -109,7 +109,7 @@ public class ArchiveWindowTests
             installed = true;
             return new ArchiveInstallResult(true, "Installed");
         });
-        archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+        archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<ArchivePassword?>()))
             .ReturnsAsync(new ArchiveInfo("a.zip", [new ArchiveEntry("inside.txt", 1, false, false, null, null)]));
         var owner = new Window();
         owner.Show();
@@ -135,7 +135,7 @@ public class ArchiveWindowTests
     public async Task AZipOpensWithoutSevenZipUnlessItNeedsIt(bool needed)
     {
         var archive = new Mock<IArchiveService>();
-        var listing = archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()));
+        var listing = archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<ArchivePassword?>()));
         if (needed) listing.ThrowsAsync(new ArchiveToolRequiredException("Needs 7-Zip"));
         else listing.ReturnsAsync(new ArchiveInfo("a.zip", [new ArchiveEntry("inside.txt", 1, false, false, null, null)]));
         var owner = new Window();
@@ -157,10 +157,10 @@ public class ArchiveWindowTests
     {
         var archive = new Mock<IArchiveService>();
         archive.Setup(x => x.IsAvailable).Returns(true);
-        archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+        archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<ArchivePassword?>()))
             .ReturnsAsync(new ArchiveInfo("a.zip", [new ArchiveEntry("inside.txt", 1, false, false, null, null)]));
-        archive.Setup(x => x.DeleteAsync(It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<IProgress<ArchiveProgress>?>(), It.IsAny<CancellationToken>()))
-            .Returns((string _, IReadOnlyList<string> _, IProgress<ArchiveProgress>? progress, CancellationToken token) =>
+        archive.Setup(x => x.DeleteAsync(It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<IProgress<ArchiveProgress>?>(), It.IsAny<CancellationToken>(), It.IsAny<ArchivePassword?>()))
+            .Returns((string _, IReadOnlyList<string> _, IProgress<ArchiveProgress>? progress, CancellationToken token, ArchivePassword? _) =>
             {
                 progress!.Report(new ArchiveProgress(30, "Keeping other.txt"));
                 return Task.Delay(Timeout.Infinite, token);
@@ -184,6 +184,42 @@ public class ArchiveWindowTests
             Click(progress, "Cancel");
             await WaitUntilAsync(() => window.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "Cancelled. The archive was not changed."));
             Assert.True(delete.IsEffectivelyEnabled);
+            window.Close();
+            await open;
+        }
+        finally { owner.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task ThePasswordIsAskedForAgainWhenItWasWrong()
+    {
+        var archive = new Mock<IArchiveService>();
+        archive.Setup(x => x.IsAvailable).Returns(true);
+        archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<ArchivePassword?>()))
+            .Returns(async (string _, CancellationToken token, ArchivePassword? password) =>
+            {
+                while (password!.Value != "right") await password.AskAsync(token);
+                return new ArchiveInfo("a.7z", [new ArchiveEntry("inside.txt", 1, false, true, null, null)]);
+            });
+        var owner = new Window();
+        owner.Show();
+        try
+        {
+            var open = new ExplorerDialogService(owner).ShowArchiveAsync("/tmp/a.7z", archive.Object);
+            foreach (var (answer, again) in new[] { ("wrong", false), ("right", true) })
+            {
+                var asking = await WaitForAsync(owner.OwnedWindows.Single(), child => child.Title == "Archive password"
+                    && child.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text?.StartsWith("The password was wrong") == true && text.IsVisible == again));
+                var input = asking.GetVisualDescendants().OfType<TextBox>().Single();
+                Assert.Equal('•', input.PasswordChar);
+                Assert.True(input.IsFocused);
+                input.Text = answer;
+                Dispatcher.UIThread.RunJobs();
+                Click(asking, "Open");
+            }
+            var window = owner.OwnedWindows.Single();
+            await WaitUntilAsync(() => window.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "1 entries"));
+            await WaitUntilAsync(() => window.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "Encrypted"));
             window.Close();
             await open;
         }
@@ -221,11 +257,11 @@ public class ArchiveWindowTests
     {
         var archive = new Mock<IArchiveService>();
         archive.Setup(x => x.IsAvailable).Returns(true);
-        archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+        archive.Setup(x => x.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<ArchivePassword?>()))
             .ReturnsAsync(new ArchiveInfo("a.zip", [new ArchiveEntry("inside.txt", 1, false, false, null, null)]));
         archive.Setup(x => x.ExtractAsync(It.IsAny<string>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<string>(),
-                It.IsAny<ArchiveConflictResolver?>(), It.IsAny<IProgress<ArchiveProgress>?>(), It.IsAny<CancellationToken>()))
-            .Returns(async (string _, IReadOnlyList<string>? selected, string _, ArchiveConflictResolver? resolve, IProgress<ArchiveProgress>? _, CancellationToken token) =>
+                It.IsAny<ArchiveConflictResolver?>(), It.IsAny<IProgress<ArchiveProgress>?>(), It.IsAny<CancellationToken>(), It.IsAny<ArchivePassword?>()))
+            .Returns(async (string _, IReadOnlyList<string>? selected, string _, ArchiveConflictResolver? resolve, IProgress<ArchiveProgress>? _, CancellationToken token, ArchivePassword? _) =>
             {
                 selections.Add(selected);
                 var action = await resolve!(["inside.txt"], token);

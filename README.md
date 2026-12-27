@@ -236,6 +236,8 @@ Mac Explorer opens supported archives (`.7z`, `.zip`, `.rar`, `.tar`, `.tar.gz`,
 
 ZIP archives work without 7-Zip. All other formats need it, and so do ZIP archives with a password or an unusual compression method. When 7-Zip is installed, it is used for ZIP archives too.
 
+When an archive has a password, Mac Explorer asks for it and checks it before extracting anything. The password is kept only while the archive window is open and is never saved. Archives with a password cannot be created.
+
 Creating, changing and extracting show a percentage and can be cancelled. A cancelled new archive is removed, and a cancelled change leaves the archive as it was.
 
 An archive with an entry that points outside the destination folder is refused before anything is extracted.

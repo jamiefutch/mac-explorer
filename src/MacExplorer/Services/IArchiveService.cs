@@ -34,15 +34,19 @@ public interface IArchiveService
     string? ExecutablePath { get; }
     bool IsAvailable { get; }
     string? DetectionMessage { get; }
-    Task<ArchiveInfo> ListAsync(string archivePath, CancellationToken cancellationToken = default);
+    Task<ArchiveInfo> ListAsync(string archivePath, CancellationToken cancellationToken = default,
+        ArchivePassword? password = null);
     Task<ArchiveExtraction> ExtractAsync(string archivePath, IReadOnlyList<string>? entryPaths, string destination,
-        ArchiveConflictResolver? resolveConflicts, IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default);
+        ArchiveConflictResolver? resolveConflicts, IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default,
+        ArchivePassword? password = null);
     Task CreateAsync(string archivePath, IReadOnlyList<string> sourcePaths, ArchiveFormat format,
         IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default);
     Task AddAsync(string archivePath, IReadOnlyList<string> sourcePaths,
-        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default);
+        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default,
+        ArchivePassword? password = null);
     Task DeleteAsync(string archivePath, IReadOnlyList<string> entryPaths,
-        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default);
+        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellationToken = default,
+        ArchivePassword? password = null);
     Task<ArchiveInstallResult> InstallAsync(IProgress<string>? progress = null, CancellationToken cancellationToken = default);
 }
 

@@ -1038,7 +1038,8 @@ public partial class MainWindowViewModel : ViewModelBase
             try
             {
                 var extraction = await _archiveService.ExtractAsync(selected.Path, null, destination,
-                    _dialogs.ResolveArchiveConflictsAsync, progress, cancellation);
+                    _dialogs.ResolveArchiveConflictsAsync, progress, cancellation,
+                    new ArchivePassword((wasWrong, token) => _dialogs.PromptArchivePasswordAsync(selected.Path, wasWrong, token)));
                 await browser.RefreshAsync(cancellation);
                 browser.StatusMessage = extraction.Message;
                 return true;

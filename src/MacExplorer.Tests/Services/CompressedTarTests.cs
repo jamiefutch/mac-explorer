@@ -17,7 +17,7 @@ public class CompressedTarTests
         private readonly ArchiveProcessRunner _runner = new();
         public List<string> TemporaryFolders { get; } = [];
         public async Task<ArchiveProcessResult> RunAsync(string executable, IReadOnlyList<string> arguments,
-            IProgress<string>? output, CancellationToken cancellationToken)
+            IProgress<string>? output, CancellationToken cancellationToken, string? input = null)
         {
             if (arguments.Contains("-tgzip")) TemporaryFolders.Add(arguments.Single(argument => argument.StartsWith("-o", StringComparison.Ordinal))[2..]);
             if (before is not null) await before(arguments);
