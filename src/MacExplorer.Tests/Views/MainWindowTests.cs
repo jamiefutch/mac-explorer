@@ -274,7 +274,8 @@ public class MainWindowTests
         await left.NavigateToAsync(f.Root);
         await right.NavigateToAsync(rightPath);
         var vm = new MainWindowViewModel(left, new SidebarViewModel(), Mock.Of<IDualPaneService>(), left, right)
-            { IsDualPaneVisible = true, ViewModeIndex = mode };
+            { IsDualPaneVisible = true };
+        left.ViewModeIndex = right.ViewModeIndex = mode;
         var window = new MainWindow(vm);
         var primary = ExplorerShortcuts.IsMacOS ? RawInputModifiers.Meta : RawInputModifiers.Control;
         try

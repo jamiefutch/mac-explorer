@@ -1,6 +1,8 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace MacExplorer.Services;
 
@@ -24,7 +26,15 @@ public class SettingsService
         try
         {
             var json = File.ReadAllText(_configPath);
-            return JsonSerializer.Deserialize<T>(json) ?? defaults;
+            try { return JsonSerializer.Deserialize<T>(json) ?? defaults; }
+            catch (JsonException ex) when (JsonNode.Parse(json) is JsonObject settings)
+            {
+                Serilog.Log.Warning(ex, "Ignoring damaged values in {ConfigPath}", _configPath);
+                TryBackupCorruptFile();
+                foreach (var name in settings.Select(entry => entry.Key).ToArray())
+                    if (!IsReadable<T>(name, settings[name])) settings.Remove(name);
+                return settings.Deserialize<T>() ?? defaults;
+            }
         }
         catch (Exception ex)
         {
@@ -32,6 +42,12 @@ public class SettingsService
             TryBackupCorruptFile();
             return defaults;
         }
+    }
+
+    private static bool IsReadable<T>(string name, JsonNode? value)
+    {
+        try { return new JsonObject { [name] = value?.DeepClone() }.Deserialize<T>() is not null; }
+        catch (JsonException) { return false; }
     }
 
     public void Save<T>(T settings)

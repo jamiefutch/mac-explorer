@@ -174,6 +174,9 @@ public partial class FolderPaneView : UserControl
         AddHandler(PointerMovedEvent, OnPanePointerMoved, RoutingStrategies.Bubble, true);
         AddHandler(PointerReleasedEvent, OnPanePointerReleased, RoutingStrategies.Bubble, true);
         _details.AddHandler(PointerPressedEvent, OnDetailsPointerPressed, RoutingStrategies.Bubble, true);
+        _details.AddHandler(PointerReleasedEvent, (_, _) => { if (_pressedHeader is not null) CheckColumnLayout(); }, RoutingStrategies.Bubble, true);
+        _details.ColumnReordered += (_, _) => CheckColumnLayout();
+        _columnLayout = GetColumnLayout();
         _details.AddHandler(DoubleTappedEvent, OnDetailsDoubleTapped, RoutingStrategies.Bubble, true);
         DataContextChanged += (_, _) => AttachBrowser(DataContext as FileBrowserViewModel);
         if (OperatingSystem.IsMacOS()) this.FindControl<TextBox>("FilterTextBox")!.PlaceholderText = "Filter this folder, or type tag:red";
@@ -269,6 +272,7 @@ public partial class FolderPaneView : UserControl
         // The DataGrid resize grip occupies the trailing edge; double taps elsewhere remain header sorting.
         if (_pressedHeaderX < header.Bounds.Width - 8 || _pressedHeaderX > header.Bounds.Width + 1) return;
         column.Width = new DataGridLength(MeasureColumnContent(column, header));
+        CheckColumnLayout();
         e.Handled = true;
     }
 
@@ -362,7 +366,8 @@ public partial class FolderPaneView : UserControl
         if (_browser is not null) _browser.PropertyChanged += BrowserPropertyChanged;
         if (_browser is not null) _browser.ItemRevealed += OnItemRevealed;
         if (_browser is not null) _browser.InlineRename = RequestRename;
-        UpdateColumnVisibility();
+        if (_browser is not null) ApplyVisibleColumns(_browser.VisibleColumns);
+        else UpdateColumnVisibility();
         if (_selectionSource is not null) _selectionSource.CollectionChanged += BrowserSelectionChanged;
         _busyDelay.Stop();
         _busyOverlay.IsVisible = false;
@@ -377,6 +382,7 @@ public partial class FolderPaneView : UserControl
     {
         if (e.PropertyName == nameof(FileBrowserViewModel.CurrentPath)) _typeAhead.Clear();
         if (e.PropertyName == nameof(FileBrowserViewModel.ShowsLocation)) UpdateColumnVisibility();
+        if (e.PropertyName == nameof(FileBrowserViewModel.VisibleColumns) && _browser is not null) ApplyVisibleColumns(_browser.VisibleColumns);
         if (e.PropertyName == nameof(FileBrowserViewModel.Files)) ReplaceItemsSource();
         if (e.PropertyName == nameof(FileBrowserViewModel.ShowBusyMessage)) Dispatcher.UIThread.Post(UpdateBusyOverlay);
         if (e.PropertyName == nameof(FileBrowserViewModel.SelectedItems))

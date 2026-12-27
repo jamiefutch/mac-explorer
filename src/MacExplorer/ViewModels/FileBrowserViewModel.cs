@@ -202,7 +202,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
     }
     private void LeaveLocationSort()
     {
-        if (!ShowsLocation && SortColumn == ExplorerColumnCatalog.Location) (SortColumn, SortDescending) = _listingSort;
+        if (!ShowsLocation && SortColumn == ExplorerColumnCatalog.Location) Apply(() => SetSort(_listingSort.Column, _listingSort.Descending));
     }
     partial void OnIsSearchingChanged(bool value) => NotifyAvailability();
     partial void OnIsWorkingChanged(bool value)
@@ -479,6 +479,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
                 IsFilterVisible = false;
             }
             IsShowingSearchResults = false;
+            if (!same) ApplyView(target);
             await ReplaceFilesBatchedAsync(loaded, same ? null : Array.Empty<string>(), cancellationToken);
             // Commit history only after a successful load. Failed Back/Forward does not lose its entry.
             if (historyDirection < 0) _history.GoBack();
@@ -494,6 +495,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             IsShowingSearchResults = false;
+            ApplyView(CurrentPath);
             ReplaceFiles(_listing);
             return;
         }
@@ -576,6 +578,7 @@ public partial class FileBrowserViewModel : ViewModelBase, IDisposable
                 AccessProblem = null;
                 _history.NavigateTo(parent);
                 _listing = loaded;
+                ApplyView(parent);
                 ReplaceFiles(loaded, Array.Empty<string>());
                 _ = AnnotateAsync();
                 return true;

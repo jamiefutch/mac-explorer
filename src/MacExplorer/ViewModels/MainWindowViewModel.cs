@@ -47,7 +47,6 @@ public partial class MainWindowViewModel : ViewModelBase
     private static readonly TimeSpan FolderCheckTimeout = TimeSpan.FromSeconds(3);
 
     [ObservableProperty] private string _title = "Mac Explorer";
-    [ObservableProperty] private int _viewModeIndex;
     [ObservableProperty] private string _addressText = string.Empty;
     [ObservableProperty] private bool _isAddressEditing;
     [ObservableProperty] private bool _isDualPaneVisible;
@@ -81,7 +80,6 @@ public partial class MainWindowViewModel : ViewModelBase
     public bool IsDetailsView => ViewModeIndex == 0;
     public bool IsListView => ViewModeIndex == 1;
     public bool IsIconView => ViewModeIndex == 2;
-    public IReadOnlyList<string> VisibleColumns => ExplorerColumnCatalog.Normalize(_locations.VisibleColumns ?? ExplorerColumnCatalog.Defaults);
     public bool ShowDotFiles => ActiveBrowser.ShowDotFiles;
     public bool LiveRefreshEnabled => _locations.LiveRefreshEnabled;
     public event EventHandler? CloseWindowRequested;
@@ -101,7 +99,7 @@ public partial class MainWindowViewModel : ViewModelBase
         _dialogs = dialogs;
         _locations = locations ?? ExplorerLocations.CreateDefault();
         _locations.VisibleColumns ??= new List<string>(ExplorerColumnCatalog.Defaults);
-        _locations.VisibleColumnsChanged += OnVisibleColumnsChanged;
+        _locations.ViewsChanged += OnViewsChanged;
         _sidebarViewModel.DrivesChanged += OnDrivesChanged;
         _browserFactory = browserFactory;
         _settingsService = settingsService;
@@ -122,9 +120,6 @@ public partial class MainWindowViewModel : ViewModelBase
         RightBrowser.ShowStatusMessages = _locations.ShowStatusMessages;
         LeftBrowser.LiveRefreshEnabled = _locations.LiveRefreshEnabled;
         RightBrowser.LiveRefreshEnabled = _locations.LiveRefreshEnabled;
-        ViewModeIndex = Math.Clamp(_locations.ViewModeIndex, 0, 2);
-        ApplySort(leftBrowser);
-        ApplySort(rightBrowser);
         _isPreviewVisible = _locations.IsPreviewVisible;
         IsDualPaneVisible = _locations.IsDualPaneVisible;
         _showStatusMessages = _locations.ShowStatusMessages;
@@ -141,7 +136,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public void Dispose()
     {
-        _locations.VisibleColumnsChanged -= OnVisibleColumnsChanged;
+        _locations.ViewsChanged -= OnViewsChanged;
         _sidebarViewModel.DrivesChanged -= OnDrivesChanged;
         if (_driveEjector is not null)
         {
@@ -157,23 +152,6 @@ public partial class MainWindowViewModel : ViewModelBase
             DetachBrowser(tab.RightBrowser);
         }
     }
-
-    public void ToggleColumn(string columnId)
-    {
-        if (!ExplorerColumnCatalog.All.Any(column => column.Id == columnId) || columnId == ExplorerColumnCatalog.Name) return;
-        var columns = VisibleColumns.ToList();
-        if (!columns.Remove(columnId)) columns.Add(columnId);
-        _locations.SetVisibleColumns(columns);
-        PersistUiSettings();
-    }
-
-    public void ResetColumns()
-    {
-        _locations.SetVisibleColumns(ExplorerColumnCatalog.Defaults);
-        PersistUiSettings();
-    }
-
-    private void OnVisibleColumnsChanged(object? sender, EventArgs e) => OnPropertyChanged(nameof(VisibleColumns));
 
     public async Task InitializeAsync()
     {
@@ -251,9 +229,6 @@ public partial class MainWindowViewModel : ViewModelBase
         PersistUiSettings();
         OnPropertyChanged(nameof(RestoreSession));
     }
-
-    private void ApplySort(FileBrowserViewModel browser) =>
-        (browser.SortColumn, browser.SortDescending) = (_locations.SortColumn, _locations.SortDescending);
 
     [RelayCommand]
     private void TogglePreview() => IsPreviewVisible = !IsPreviewVisible;
@@ -396,8 +371,6 @@ public partial class MainWindowViewModel : ViewModelBase
         Tabs.Add(tab);
         AttachBrowser(left);
         AttachBrowser(right);
-        ApplySort(left);
-        ApplySort(right);
         return tab;
     }
 
@@ -584,6 +557,8 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         if (_browserSubscriptions.ContainsKey(browser)) return;
         foreach (var path in _ejecting) browser.ReleaseVolume(path);
+        browser.ViewFor = _locations.ViewFor;
+        browser.ApplyView(browser.CurrentPath);
         PropertyChangedEventHandler propertyChanged = (_, args) =>
         {
             if (args.PropertyName == nameof(FileBrowserViewModel.IsBusy))
@@ -594,13 +569,7 @@ public partial class MainWindowViewModel : ViewModelBase
             if (browser == OtherBrowser && args.PropertyName is nameof(FileBrowserViewModel.IsBusy) or nameof(FileBrowserViewModel.CurrentPath))
                 UpdateCommands();
             if (args.PropertyName == nameof(FileBrowserViewModel.CurrentPath)) _locations.AddRecentFolder(browser.CurrentPath);
-            if (args.PropertyName is nameof(FileBrowserViewModel.SortColumn) or nameof(FileBrowserViewModel.SortDescending)
-                && browser.SortColumn != ExplorerColumnCatalog.Location
-                && (_locations.SortColumn, _locations.SortDescending) != (browser.SortColumn, browser.SortDescending))
-            {
-                (_locations.SortColumn, _locations.SortDescending) = (browser.SortColumn, browser.SortDescending);
-                PersistUiSettings();
-            }
+            OnBrowserViewChanged(browser, args);
             if (browser != ActiveBrowser) return;
             if (args.PropertyName == nameof(FileBrowserViewModel.SelectedFile)) UpdatePreview();
             if (args.PropertyName == nameof(FileBrowserViewModel.CurrentPath)) SynchronizeChrome();
@@ -661,6 +630,7 @@ public partial class MainWindowViewModel : ViewModelBase
         var path = ActiveBrowser.CurrentPath;
         AddressText = path;
         IsAddressEditing = false;
+        NotifyView();
         SynchronizeSidebarSelection();
         UpdatePreview();
         Title = string.IsNullOrWhiteSpace(path) ? "Mac Explorer" : $"{new DirectoryInfo(path).Name} — Mac Explorer";
@@ -868,18 +838,9 @@ public partial class MainWindowViewModel : ViewModelBase
         PersistUiSettings();
     }
 
-    partial void OnViewModeIndexChanged(int value)
-    {
-        OnPropertyChanged(nameof(IsDetailsView));
-        OnPropertyChanged(nameof(IsListView));
-        OnPropertyChanged(nameof(IsIconView));
-        PersistUiSettings();
-    }
-
     private void PersistUiSettings()
     {
         if (_settingsService is null || _suppressUiPersist) return;
-        _locations.ViewModeIndex = Math.Clamp(ViewModeIndex, 0, 2);
         _locations.IsDualPaneVisible = IsDualPaneVisible;
         _locations.IsPreviewVisible = IsPreviewVisible;
         _locations.ShowStatusMessages = ShowStatusMessages;

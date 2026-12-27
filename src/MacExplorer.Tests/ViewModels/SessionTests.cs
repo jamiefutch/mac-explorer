@@ -43,6 +43,7 @@ public class SessionTests
         await vm.LeftBrowser.NavigateToAsync(b);
         vm.LeftBrowser.SortColumn = ExplorerColumnCatalog.Size;
         vm.LeftBrowser.SortDescending = true;
+        vm.UseViewAsDefault();
         vm.SaveSession();
         vm.Dispose();
         Directory.Delete(gone);

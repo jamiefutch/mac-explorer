@@ -202,7 +202,7 @@
       </Grid>
     </Border>
 
-    <Grid Grid.Row="2">
+    <Grid Grid.Row="2" x:Name="BodyGrid">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="184" MinWidth="140" MaxWidth="340" />
         <ColumnDefinition Width="5" />
@@ -238,7 +238,7 @@
         <!-- Pane identities never follow ActiveBrowser: selection stays independent. -->
         <views:FolderPaneView Grid.Column="0" x:Name="LeftPane" DataContext="{Binding LeftBrowser}"
                               AutomationProperties.Name="Left folder pane"
-                              ViewModeIndex="{Binding $parent[Window].DataContext.ViewModeIndex}"
+                              ViewModeIndex="{Binding $parent[Window].DataContext.LeftBrowser.ViewModeIndex}"
                               IsActive="{Binding $parent[Window].DataContext.IsLeftActive}"
                               Activated="OnPaneActivated" ActionRequested="OnPaneActionRequested" OpenRequested="OnPaneOpenRequested"
                               RenameRequested="OnPaneRenameRequested" DeleteRequested="OnPaneDeleteRequested"
@@ -253,7 +253,7 @@
                       IsVisible="{Binding IsDualPaneVisible}" />
         <views:FolderPaneView Grid.Column="2" x:Name="RightPane" DataContext="{Binding RightBrowser}"
                               AutomationProperties.Name="Right folder pane"
-                              ViewModeIndex="{Binding $parent[Window].DataContext.ViewModeIndex}"
+                              ViewModeIndex="{Binding $parent[Window].DataContext.RightBrowser.ViewModeIndex}"
                               IsActive="{Binding $parent[Window].DataContext.IsRightActive}"
                               IsVisible="{Binding $parent[Window].DataContext.IsDualPaneVisible}"
                               Activated="OnPaneActivated" ActionRequested="OnPaneActionRequested" OpenRequested="OnPaneOpenRequested"
